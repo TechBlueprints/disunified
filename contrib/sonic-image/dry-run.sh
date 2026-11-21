@@ -28,11 +28,13 @@ declare -A URL=(
   [sonic-utilities]=https://github.com/sonic-net/sonic-utilities.git
   [sonic-l2mcd]=https://github.com/jasper-hou-micas/sonic-l2mcd-micas.git
   [sonic-mgmt-common]=https://github.com/sonic-net/sonic-mgmt-common.git
+  [sonic-sairedis]=https://github.com/sonic-net/sonic-sairedis.git
 )
 declare -A LOCAL=(
   [sonic-buildimage]=sonic-buildimage [sonic-swss]=sonic-swss
   [sonic-swss-common]=sonic-swss-common [sonic-utilities]=sonic-utilities
   [sonic-l2mcd]=sonic-l2mcd-micas [sonic-mgmt-common]=sonic-mgmt-common
+  [sonic-sairedis]=sonic-sairedis
 )
 
 FAILS=0
@@ -77,7 +79,7 @@ extract() {    # extract <repo> <tree> <dest> <paths...>
 
 echo "== 1. the series applies to its bases (git apply --cached, no fuzz)"
 declare -A TREE
-for r in sonic-buildimage sonic-swss sonic-swss-common sonic-utilities sonic-l2mcd sonic-mgmt-common; do
+for r in sonic-buildimage sonic-swss sonic-swss-common sonic-utilities sonic-l2mcd sonic-mgmt-common sonic-sairedis; do
   if t=$(apply_series "$r"); then
     TREE[$r]=$t; pass "$r: $(wc -l < "$SERIES/$r/series" | tr -d ' ') patch(es) -> tree ${t:0:12}"
     if [ -d "$SRC/${LOCAL[$r]}/.git" ]; then

@@ -124,6 +124,11 @@ type Collector struct {
 
 	zones []zone // the switch's time zones and their POSIX rules, read once per run (zones.go)
 
+	// Ports syncd does not poll (counters_repair.go, §11.41): the last
+	// collect's, and what the repair keeps between collects.
+	unpolled  map[string]string
+	ctrRepair counterRepairState
+
 	// chrony left offline by its boot hook (§10.6, chronyNudge): the
 	// snapshot the last `chronyc onoffline` ran for (once per collect), and
 	// whether an episode of every source unreachable is on (logged once).
@@ -352,8 +357,10 @@ func (c *Collector) Collect(ctx context.Context) (*devicemodel.Snapshot, error) 
 		}
 	}
 	sort.Ints(snap.LayoutWritten)
+	unpolled := c.unpolled
 	c.mu.Unlock()
 	c.verifyACL(st)
+	c.repairCounters(ctx, unpolled, now)
 	return snap, nil
 }
 
@@ -415,6 +422,10 @@ func (c *Collector) build(out string, now time.Time) (*devicemodel.Snapshot, err
 	c.mu.Unlock()
 	_, plat := parsePlatform(sec["platform_json"])
 	ports := buildPorts(db, c.NativeVLAN, plat)
+	unpolled := unpolledPorts(db)
+	c.mu.Lock()
+	c.unpolled = unpolled
+	c.mu.Unlock()
 	if len(ports) == 0 {
 		return nil, fmt.Errorf("sonic: CONFIG_DB PORT is empty")
 	}

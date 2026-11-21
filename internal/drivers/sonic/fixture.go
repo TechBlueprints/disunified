@@ -130,6 +130,12 @@ type FixtureRunner struct {
 	// read). Empty = the switch has no working sfputil (the VS).
 	SfpRead  string
 	SfpReads []string // the scripts run
+	// CounterResends are the oids each counterRepairCommand re-sent to
+	// syncd (counters_repair.go). CountersAfterResend, when set, is the
+	// COUNTERS_DB hash a re-sent port then has (a port's hash captured
+	// after such a re-send); nil leaves COUNTERS_DB as it was (unmodelled).
+	CounterResends      [][]string
+	CountersAfterResend map[string]string
 	// LEDWorks models a platform whose API sets the chassis status LED (the
 	// DX010); otherwise LED writes fail as on the VS, whose platform API
 	// raises FileNotFoundError for its chassis metadata. LED is the colour
@@ -232,6 +238,9 @@ func (f *FixtureRunner) Run(_ context.Context, command, stdin string) (string, e
 			return "", fmt.Errorf("sfputil: no capture")
 		}
 		return f.SfpRead, nil
+	case command == counterRepairCommand:
+		f.Commands = append(f.Commands, command)
+		return f.resendCounters(stdin)
 	case command == zonesCommand:
 		f.ZoneReads++
 		if f.Zones == "" {
@@ -1147,4 +1156,38 @@ func (f *FixtureRunner) vlanDel(ids []string) error {
 		}
 	}
 	return nil
+}
+
+// resendCounters models counterRepairScript: syncd probes each re-sent
+// port alone and polls it with what it can read.
+func (f *FixtureRunner) resendCounters(script string) (string, error) {
+	var oids []string
+	for _, line := range strings.Split(script, "\n") {
+		if rest, ok := strings.CutPrefix(line, "OIDS = "); ok {
+			if err := json.Unmarshal([]byte(rest), &oids); err != nil {
+				return "", fmt.Errorf("counter repair: %w", err)
+			}
+		}
+	}
+	if len(oids) == 0 {
+		return "", fmt.Errorf("counter repair: no OIDS line")
+	}
+	f.CounterResends = append(f.CounterResends, oids)
+	var out strings.Builder
+	for _, oid := range oids {
+		out.WriteString("resent " + oid + "\n")
+	}
+	if f.CountersAfterResend == nil {
+		return out.String(), nil
+	}
+	return out.String(), f.update("counters", func(t table) error {
+		for _, oid := range oids {
+			m := make(map[string]string, len(f.CountersAfterResend))
+			for k, v := range f.CountersAfterResend {
+				m[k] = v
+			}
+			t["COUNTERS:"+oid] = m
+		}
+		return nil
+	})
 }

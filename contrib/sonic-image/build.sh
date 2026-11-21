@@ -132,7 +132,7 @@ do_prepare() {
   make -C "$bi" init
 
   local sub dir want have
-  for sub in sonic-swss sonic-swss-common sonic-utilities sonic-l2mcd sonic-mgmt-common; do
+  for sub in sonic-swss sonic-swss-common sonic-utilities sonic-l2mcd sonic-mgmt-common sonic-sairedis; do
     dir=$bi/src/$sub
     have=$(git -C "$dir" rev-parse HEAD)
     want=$(base_of "$sub")
@@ -149,7 +149,7 @@ do_prepare() {
     echo "dx010_sai  $DX010_SAI"
     echo "follow     $FOLLOW_HEAD"
     echo "buildimage $(git -C "$bi" rev-parse HEAD) on $base"
-    for sub in sonic-swss sonic-swss-common sonic-utilities sonic-l2mcd sonic-mgmt-common; do
+    for sub in sonic-swss sonic-swss-common sonic-utilities sonic-l2mcd sonic-mgmt-common sonic-sairedis; do
       echo "$sub $(git -C "$bi/src/$sub" rev-parse HEAD) on $(base_of "$sub")"
     done
     echo "series sha256:"; (cd "$SERIES" && find . -name '*.patch' | sort | xargs sha256sum)

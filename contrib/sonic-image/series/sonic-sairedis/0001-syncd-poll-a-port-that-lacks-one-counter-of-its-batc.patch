@@ -1,0 +1,189 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Clint Goudie-Nice <clint-goudie-nice@example.net>
+Date: Sat, 21 Nov 2026 10:42:51 -0700
+Subject: [PATCH] syncd: poll a port that lacks one counter of its batch with
+ its own
+
+bulkAddObject takes the supported counters of a whole batch from its
+first object: updateSupportedCounters(rids[0], ...) asks the SAI's stats
+capability, and where the SAI answers none (Broadcom's Tomahawk-1
+libsaibcm 13.2.1.100: "stats capablity not supported for object 1") it
+probes that one object counter by counter. Where the SAI has no bulk
+stats either ("Bulk Object Stats get not supported on this device"),
+each object of the batch is then read once with that whole set, and an
+object that fails the read is dropped with "can't provide the statistic"
+and never polled.
+
+orchagent hands syncd every port it has at start in one such batch. On a
+Celestica DX010 a QSFP28 cage split 4x25G before swss starts has four
+lanes that lack SAI_PORT_STAT_IF_IN_FEC_SYMBOL_ERRORS, which a 100G port
+has: all four are dropped, and COUNTERS_DB keeps only the two buffer
+drop counters another group polls. CounterCheckOrch then logs "Could not
+retreive PFC frame count" for each lane's eight queues every five
+minutes. A cage split at runtime is added by addObject, which probes the
+new port alone, and its lanes are polled with 67 counters.
+
+When an object fails the read of the batch's set, probe that object's
+counters one by one, as addObject does for an object alone, and poll it
+with those it can read. An object that reads none is still dropped with
+the old warning. The other single-call fallback, for counters that do
+not support bulk on some objects, is left as it is.
+
+Upstream's per-port discovery (sonic-net/sonic-sairedis#1774, behind a
+syncd argument that is off by default since #2000) addresses the same
+gap with a rework of the add paths; neither is on 202511.
+---
+ syncd/FlexCounter.cpp              | 51 ++++++++++++++++++++++-
+ unittest/syncd/TestFlexCounter.cpp | 67 ++++++++++++++++++++++++++++++
+ 2 files changed, 117 insertions(+), 1 deletion(-)
+
+diff --git a/syncd/FlexCounter.cpp b/syncd/FlexCounter.cpp
+index 958f7509..78439c0a 100644
+--- a/syncd/FlexCounter.cpp
++++ b/syncd/FlexCounter.cpp
+@@ -985,7 +985,7 @@ public:
+                         m_objectIdsMap.emplace(vid, counter_data);
+ 
+                         SWSS_LOG_INFO("Fallback to single call for object 0x%" PRIx64, vid);
+-                    } else {
++                    } else if (!addObjectWithOwnCounters(vid, rid, counter_ids, effective_stats_mode)) {
+                         SWSS_LOG_WARN("%s RID %s can't provide the statistic",  m_name.c_str(), sai_serialize_object_id(rid).c_str());
+                     }
+                 }
+@@ -1498,6 +1498,55 @@ private:
+         return found;
+     }
+ 
++    /*
++     * bulkAddObject takes the supported counters from the first object of
++     * its batch (updateSupportedCounters on rids[0]: with no stats
++     * capability query, that is a probe of that one object). An object of
++     * the batch that lacks one of them fails the read of the whole set.
++     * Probe that object's counters one by one and poll it with the ones it
++     * can read, as addObject would for the object alone, rather than leave
++     * it unpolled.
++     */
++    bool addObjectWithOwnCounters(
++            _In_ sai_object_id_t vid,
++            _In_ sai_object_id_t rid,
++            _In_ const std::vector<StatType>& counter_ids,
++            _In_ sai_stats_mode_t stats_mode)
++    {
++        SWSS_LOG_ENTER();
++
++        std::vector<StatType> ownIds;
++        std::vector<uint64_t> value(1);
++
++        for (const auto &counter : counter_ids)
++        {
++            std::vector<StatType> one {counter};
++
++            if (collectData(rid, one, stats_mode, false, value))
++            {
++                ownIds.push_back(counter);
++            }
++        }
++
++        if (ownIds.empty())
++        {
++            return false;
++        }
++
++        auto it_vid = m_objectIdsMap.find(vid);
++        if (it_vid != m_objectIdsMap.end())
++        {
++            m_objectIdsMap.erase(it_vid);
++        }
++
++        m_objectIdsMap.emplace(vid, std::make_shared<CounterIds<StatType>>(rid, ownIds));
++
++        SWSS_LOG_NOTICE("%s RID %s provides %zu of the %zu counters of its batch, polling it with those",
++                m_name.c_str(), sai_serialize_object_id(rid).c_str(), ownIds.size(), counter_ids.size());
++
++        return true;
++    }
++
+     bool checkBulkCapability(
+             _In_ sai_object_id_t vid,
+             _In_ sai_object_id_t rid,
+diff --git a/unittest/syncd/TestFlexCounter.cpp b/unittest/syncd/TestFlexCounter.cpp
+index afa6d77a..ed92d593 100644
+--- a/unittest/syncd/TestFlexCounter.cpp
++++ b/unittest/syncd/TestFlexCounter.cpp
+@@ -959,6 +959,73 @@ TEST(FlexCounter, noSupportedCounters)
+     EXPECT_EQ(fc.isEmpty(), true);
+ }
+ 
++TEST(FlexCounter, bulkAddPortLackingOneCounterOfItsBatch)
++{
++    // No stats capability query and no bulk stats, as on a Broadcom
++    // Tomahawk-1 SAI: the batch's counters are probed on its first port.
++    // The second port (a breakout lane) cannot read one of them.
++    sai_object_id_t wholePort{0x1000000000000};
++    sai_object_id_t lanePort{0x1000000000001};
++
++    sai->mock_queryStatsCapability = [](sai_object_id_t, sai_object_type_t, sai_stat_capability_list_t *) {
++        return SAI_STATUS_NOT_SUPPORTED;
++    };
++    sai->mock_bulkGetStats = [](sai_object_id_t, sai_object_type_t, uint32_t, const sai_object_key_t *, uint32_t,
++                                const sai_stat_id_t *, sai_stats_mode_t, sai_status_t *, uint64_t *) {
++        return SAI_STATUS_NOT_SUPPORTED;
++    };
++    sai->mock_getStats = [lanePort](sai_object_type_t, sai_object_id_t rid, uint32_t number_of_counters, const sai_stat_id_t *ids, uint64_t *counters) {
++        for (uint32_t i = 0; i < number_of_counters; i++)
++        {
++            if (rid == lanePort && ids[i] == SAI_PORT_STAT_IF_IN_FEC_SYMBOL_ERRORS)
++            {
++                return SAI_STATUS_FAILURE;
++            }
++            counters[i] = (ids[i] == SAI_PORT_STAT_IF_IN_OCTETS) ? 100 : 7;
++        }
++        return SAI_STATUS_SUCCESS;
++    };
++
++    FlexCounter fc("test", sai, "COUNTERS_DB");
++    std::vector<swss::FieldValueTuple> values;
++    values.emplace_back(PORT_COUNTER_ID_LIST, "SAI_PORT_STAT_IF_IN_OCTETS,SAI_PORT_STAT_IF_IN_FEC_SYMBOL_ERRORS");
++
++    test_syncd::mockVidManagerObjectTypeQuery(SAI_OBJECT_TYPE_PORT);
++
++    std::vector<sai_object_id_t> oids = {wholePort, lanePort};
++    fc.bulkAddCounter(SAI_OBJECT_TYPE_PORT, oids, oids, values);
++    EXPECT_EQ(fc.isEmpty(), false);
++
++    values.clear();
++    values.emplace_back(POLL_INTERVAL_FIELD, "1000");
++    values.emplace_back(FLEX_COUNTER_STATUS_FIELD, "enable");
++    values.emplace_back(STATS_MODE_FIELD, STATS_MODE_READ);
++    fc.addCounterPlugin(values);
++
++    swss::DBConnector db("COUNTERS_DB", 0);
++    swss::RedisPipeline pipeline(&db);
++    swss::Table countersTable(&pipeline, COUNTERS_TABLE, false);
++
++    waitForCounterKeys(countersTable, 2);
++
++    std::string value;
++    EXPECT_TRUE(countersTable.hget(toOid(wholePort), "SAI_PORT_STAT_IF_IN_FEC_SYMBOL_ERRORS", value));
++    EXPECT_EQ(value, "7");
++    EXPECT_TRUE(countersTable.hget(toOid(lanePort), "SAI_PORT_STAT_IF_IN_OCTETS", value));
++    EXPECT_EQ(value, "100");
++    EXPECT_FALSE(countersTable.hget(toOid(lanePort), "SAI_PORT_STAT_IF_IN_FEC_SYMBOL_ERRORS", value));
++
++    fc.removeCounter(wholePort);
++    fc.removeCounter(lanePort);
++    EXPECT_EQ(fc.isEmpty(), true);
++    countersTable.del(toOid(wholePort));
++    countersTable.del(toOid(lanePort));
++    countersTable.del("TIME_STAMP");
++
++    sai->mock_queryStatsCapability = nullptr;
++    sai->mock_bulkGetStats = nullptr;
++}
++
+ void testAddRemovePlugin(const std::string& pluginFieldName)
+ {
+     SWSS_LOG_ENTER();
+-- 
+2.50.1 (Apple Git-155)
+
