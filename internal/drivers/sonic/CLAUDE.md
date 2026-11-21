@@ -1133,6 +1133,22 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   `IFP_STORM_CONTROL_METERS` are token buckets with no counter; the SDK's
   one debug trigger (`bcmDbgCntRxStormControlDrop`) covers all three types
   together. Do not report a total as a type.
+- **A cage split before swss starts has lanes with no port counters**
+  (`counters_repair.go`, `docs/drivers/sonic.md` §11.41, 2026-11-21).
+  syncd's start-up batch takes its counter set from the first port, because
+  this SAI answers no stats capability query. It reads each port once with
+  that set, because there are no bulk stats. A 25G lane lacks
+  `IF_IN_FEC_SYMBOL_ERRORS`, so the lane is dropped: COUNTERS_DB keeps two
+  buffer-drop fields, `portstat` says N/A, and orchagent's PFC check warns
+  every 5 min. A runtime split is probed per port and is fine. Facts that
+  cost time:
+  - **`counterpoll port` off/on does nothing**: orchagent hands the ports
+    over once per run.
+  - **What works**: a `ProducerTable` set of the port's own
+    `FLEX_COUNTER_TABLE` entry into FLEX_COUNTER_DB. syncd still reads that
+    queue and takes the entry as a per-port add.
+  - **The driver re-sends** an entry unpolled in two collects. The real
+    fix is the kit's sonic-sairedis 0001, not yet in an image.
 - **A fresh capture** is `ssh <switch> 'python3 -' < internal/drivers/sonic/collect.py
   > raw` (as the login user, read-only), then `scripts/sanitize-sonic.py raw
   <image dir>/collect-<name>.txt` beside that image's `config-help.txt`. A

@@ -11162,6 +11162,123 @@ cage when it is broken out: `fdbLeave` takes its entry out too (it is in
 admits a host), but its hostapd session ends with the netdev; a MAC filter
 with a host cabled on a lane other than lane 1; a lane switch's own cage.
 
+### 11.41 A split cage's lanes without port counters (2026-11-21)
+
+**What was seen** (a health check, 2026-11-21, image
+`igmp-202511.20261116-6c8eb1cf7`, bridge `a7a2c60`). Cage 3 has been split
+`4x25G[10G]` since before the swss restart of 2026-11-18 22:59 MST.
+COUNTERS_DB held two fields for each of its lanes, Ethernet8-11:
+`SAI_PORT_STAT_IN_DROPPED_PKTS` and `SAI_PORT_STAT_OUT_DROPPED_PKTS`. Every
+whole port, up or down, held 68. `portstat -i Ethernet8` printed N/A.
+FLEX_COUNTER_DB had each lane's `PORT_STAT_COUNTER` entry, with the same
+85-id list as a whole port's. The lane switch `dx010-cage3` reported its
+counters from that empty hash. orchagent logged `Could not retreive PFC
+frame count on queue N port EthernetN` for the eight queues of each lane
+every five minutes (`CounterCheckOrch::pfcFrameCounterCheck`, which reads
+`SAI_PORT_STAT_PFC_N_RX_PKTS` from the port's hash).
+
+**Why: syncd's start-up batch** (sonic-sairedis at the image's commit
+`4a595359`, `syncd/FlexCounter.cpp`; the clone is
+`~/techblueprints/sonic/igmp-build/src/sonic-sairedis`). At start,
+orchagent hands syncd every port in one `start_poll` batch
+(`bulkAddObject`). Three things in it decide the outcome:
+
+1. `updateSupportedCounters(rids[0], …)` asks the SAI's stats capability
+   for the batch. The comment beside it says `rids[0]` "is not really
+   used", but this SAI answers no capability query (syncd's log:
+   `sai_query_stats_capability:920 stats capablity not supported for
+   object 1`). syncd then falls back to `getSupportedCounters`, which
+   probes the batch's first port counter by counter. The set is that one
+   port's: a 100G port's 66.
+2. The SAI has no bulk stats (`Bulk Object Stats get not supported on
+   this device`), so `checkAndUpdateBulkCapability` reads each port of the
+   batch once with that whole set.
+3. A port that fails the read is dropped with a warning and is never
+   polled. Every start with cage 3 split logged it for the four lanes'
+   RIDs: `Port Counter RID oid:0x10000004c can't provide the statistic`,
+   and the same for `…4d`, `…4e` and `…4f` (2026-11-16 20:34:47, the
+   image's first boot; 2026-11-18 23:00:54, the swss restart).
+
+A port added later goes through `addObject`, which probes that port
+alone. So a cage split at runtime is polled. Cage 26, split at 2026-11-18
+09:34:34, logged the PFC warning once for Ethernet101-103, two seconds
+after the lanes were made and before their first poll, and never again.
+(The register item dated the warning flood from that split. The flood that
+lasted came from cage 3's lanes, from 23:05 on 2026-11-18, the first check
+after the swss restart.) The two buffer-drop fields come from another
+group (`PORT_BUFFER_DROP_STAT`), which probes on its own.
+
+**The counter a lane lacks.** Re-adding Ethernet8 alone (below) gave it 67
+fields. A diff against a whole port leaves exactly one:
+`SAI_PORT_STAT_IF_IN_FEC_SYMBOL_ERRORS`. Ethernet12 (100G, no FEC
+configured, down) has it. Whether the lane lacks it for its 25G speed or
+for its `fc` FEC was not determined: either way, the one getStats call of
+66 counters fails.
+
+**Probes (2026-11-21, under the lock).**
+- `counterpoll port disable`, then `enable`, cannot help, and was not run
+  live. `FLEX_COUNTER_STATUS` only switches the group's polling.
+  orchagent's `PortsOrch::generatePortCounterMap` hands the ports to syncd
+  once per orchagent run (`m_isPortCounterMapGenerated`), so the entries
+  are not sent again.
+- **A re-send of the lane's own entry works.** syncd still consumes
+  FLEX_COUNTER_DB's `FLEX_COUNTER_TABLE` queue beside the ASIC channel
+  (`Syncd::processFlexCounterEvent(ConsumerTable&)`), and takes each key
+  there as one `addCounter`, a per-port probe. A `ProducerTable` set of
+  `PORT_STAT_COUNTER:oid:0x10000000005ce` with the `PORT_COUNTER_ID_LIST`
+  that FLEX_COUNTER_DB already held gave Ethernet8 67 fields within the
+  poll interval. The PFC warning stopped for it from the next check.
+- A re-split of cage 3 was not run: it is the adopted lane switch's cage.
+  Cage 26 shows what a runtime split gets.
+
+**The fix: the image kit's sonic-sairedis 0001** (new in
+`contrib/sonic-image/series/sonic-sairedis/`, base `4a595359` in `BASES`;
+`build.sh` and `dry-run.sh` patch that repository now too). Where a port
+fails the read of the batch's set, syncd probes that port's counters one
+by one and polls it with those it can read (`addObjectWithOwnCounters`).
+A port that reads none is dropped with the old warning, as before. The
+other single-call fallback (counters without bulk support on some
+objects) is unchanged. The change comes with a unit test,
+`FlexCounter.bulkAddPortLackingOneCounterOfItsBatch`. Both files compiled
+with `-Wall -Wextra -Werror` in the build host's bookworm slave, against
+the 2026-11-16 tree's headers. The test has not been run: the image build
+packages sairedis with `nocheck`, and the suite needs the package's own
+build with a Redis. Upstream's per-port discovery
+(sonic-net/sonic-sairedis#1774) addresses the same gap with a 1250-line
+rework of the add paths. Since #2000 it sits behind a syncd argument that
+is off by default, its author noting it "worked well for some platforms,
+not so much for some others". Neither is on 202511. **Not built into an
+image yet.**
+
+**Until then, the driver re-sends** (`counters_repair.go`). The collect
+already reads every port's hash. An Ethernet port in CONFIG_DB without
+`SAI_PORT_STAT_IF_IN_OCTETS`, while another port has it (so polling is on),
+is unpolled. One seen so in two collects at least 5 s apart gets its own
+FLEX_COUNTER_TABLE entry re-sent through the consumer queue: one `sudo
+python3 - disunified-counters` call for all of them. The script skips a
+port without an entry and does nothing while the group's status is not
+`enable`. The same port is sent again only after 30 minutes. On an image
+with 0001, or with no cage split at start, nothing is unpolled and nothing
+runs. The FixtureRunner gives a re-sent port Ethernet8's hash, captured
+after its re-send (`collect-lane-counters.txt`: Ethernet8 at 67 fields,
+Ethernet9-11 at 2).
+
+**Verified live** (2026-11-21, bridge `904e551`, installed 10:45:31 MST).
+At the second collect, 10:46:11, the bridge logged:
+
+    sonic host-1: no port counters for Ethernet9, Ethernet10, Ethernet11; flex counter entries re-sent to syncd (docs/drivers/sonic.md §11.41): resent oid:0x10000000005cf; resent oid:0x10000000005d0; resent oid:0x10000000005d1;
+
+All four lanes then held 67 fields. `portstat` printed 0 where it had
+printed N/A. The PFC check at 10:50:41 logged nothing; the one at 10:45:41
+had logged Ethernet9-11. Both devices kept `0 of 32` and `0 of 5 ports
+changed`, HTTP 200. The lane switch's payload carries each lane's
+`rx_bytes`, `tx_bytes`, packets, errors and drops. Those are now readings
+from the chip. They are 0 because no lane has link (nothing is on the
+DAC's far ends), so a non-zero count needs a cabled lane.
+
+**Left:** building 0001 into an image, and an install, which is a reboot.
+The driver's re-send then has nothing to do.
+
 ## 12. The bridge on the switch itself (2026-11-02)
 
 Once the SONiC switch is the LAN's core, a bridge that reaches it over SSH
