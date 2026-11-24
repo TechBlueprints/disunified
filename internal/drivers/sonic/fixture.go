@@ -207,8 +207,28 @@ func (d *dialled) Run(ctx context.Context, command, stdin string) (string, error
 func (d *dialled) Close() error { return nil }
 
 // NewFixtureRunner loads a capture file and, when present, the help texts
-// beside it.
+// beside it, with FEATURE|dhcp_relay as this build holds it on a switch
+// that relays nothing: disabled (dhcp_relay.go). Every capture before
+// 2026-11-24 has the image's enabled, which the driver's first reconcile
+// turns off; the tests of other features start after that, as CurrentL2d
+// starts a replay after the l2d install. NewRawFixtureRunner keeps the
+// capture as taken.
 func NewFixtureRunner(path string) (*FixtureRunner, error) {
+	f, err := NewRawFixtureRunner(path)
+	if err != nil {
+		return nil, err
+	}
+	if f.table("cfg_feature")["FEATURE|"+dhcpRelayFeature]["state"] == "enabled" {
+		if err := f.featureState(dhcpRelayFeature, "disabled"); err != nil {
+			return nil, err
+		}
+	}
+	return f, nil
+}
+
+// NewRawFixtureRunner loads a capture file as taken and, when present, the
+// help texts beside it.
+func NewRawFixtureRunner(path string) (*FixtureRunner, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

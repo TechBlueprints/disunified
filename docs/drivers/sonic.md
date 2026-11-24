@@ -6546,7 +6546,14 @@ not a `Port.Fault`, which names a fault keeping the port down.
   of forwarding it), policed `sr_tcm` at a CIR and CBS of 100 packets, red
   dropped (`APPL_DB COPP_TABLE:queue4_group3`, from the image's
   `copp_cfg.json`). One policer serves the whole switch, so its drops cannot
-  be attributed to a port. Not tested: a flood above 100 packets/s on one port
+  be attributed to a port. **Not drawn here until 2026-11-24: a trapped
+  DHCP frame is not forwarded at all.** The chip does not forward it, and
+  the image's ebtables `FORWARD -d Multicast -j DROP` keeps the kernel bridge
+  from flooding the CPU's copy of a broadcast, so while that trap is
+  installed no client's DISCOVER crosses the switch on any VLAN. It went
+  unseen while no client took DHCP across the DX010; the day it became the
+  LAN's hub, none got a lease (§11.42). l2d's group below traps no longer:
+  it copies. Not tested: a flood above 100 packets/s on one port
   should starve DHCP and LLDP on every port. **Measured 2026-11-14 (below):
 the CPU sees exactly 100 DHCP frames a second from a 400/s sender.**
 
@@ -6600,18 +6607,29 @@ switch can see it per port, at the CPU (`l2d.py`, class `DhcpRate`):
   100 a second for the whole switch. While the detector runs, l2d moves the
   image's `dhcp_relay` trap into a group of its own, as the ECS keeps DHCP:
   CONFIG_DB `COPP_GROUP|queue3_group1` (queue 3, `sr_tcm`, 600/600 packets,
-  red drop, trap priority 3) first -- the trap's `trap_group` is a leafref
-  sonic-yang checks on every breakout (§11.8) -- then `COPP_TRAP|dhcp_relay`
-  with the image's `trap_ids` and that group. **The rate departs from the
+  red drop, trap priority 3, **`trap_action copy`** since 2026-11-24; `trap`
+  until then) first -- the trap's `trap_group` is a leafref sonic-yang
+  checks on every breakout (§11.8), and the trap takes the group's action
+  -- then `COPP_TRAP|dhcp_relay` with `trap_ids dhcp`, that group and
+  `always_enabled true` (until 2026-11-24: the image's `dhcp,dhcpv6` and no
+  `always_enabled`). With copy the chip forwards every DHCP frame and the
+  CPU still gets one; `always_enabled` makes coppmgr install the trap
+  whatever `FEATURE|dhcp_relay` says, which the driver keeps off unless a
+  VLAN relays (§11.42). DHCPv6 is no longer trapped: it is not counted, and
+  the driver relays IPv4 only. l2d writes the rows only while
+  `DEVICE_METADATA synchronous_mode` is `enable` and reads STATE_DB
+  `COPP_TRAP_TABLE|dhcp hw_status` back 10 s after a write (§11.42.3). **The rate departs from the
   ECS's 256 for a code reason**: below 300 the alert's threshold could never
   be seen. 600 fits one port at 300 with room for the rest; LLDP and UDLD
   keep the image's group at 100, so a DHCP flood no longer starves them.
   Stopping (the config's `dhcp_rate.enabled` false, `--teardown`) deletes
   the trap row, coppmgr restores the image's from `copp_cfg.json`, and the
   group goes two seconds later. A trap row left behind by an l2d that died
-  is removed the same way on the next start with the detector off. With
-  `FEATURE|dhcp_relay` disabled the trap is not installed at all (DHCP is
-  forwarded in the ASIC, never seen): l2d logs that once and counts nothing.
+  is removed the same way on the next start with the detector off. Until
+  2026-11-24, with `FEATURE|dhcp_relay` disabled the trap was not installed
+  at all (DHCP forwarded in the ASIC, never seen) and l2d counted nothing;
+  that is the DX010's state since the hand fix of that day, until a build
+  with the copy trap is deployed (§11.42).
   coppmgr moves the trap but does not rewrite the image's group row, whose
   APPL_DB `trap_ids` keeps naming `dhcp,dhcpv6` while the ASIC's DHCP trap
   is in the new group (read live); harmless, and gone once the trap is back.
@@ -11278,6 +11296,161 @@ DAC's far ends), so a non-zero count needs a cabled lane.
 
 **Left:** building 0001 into an image, and an install, which is a reboot.
 The driver's re-send then has nothing to do.
+
+### 11.42 Transit DHCP died at the image's DHCP trap (2026-11-24)
+
+**What was seen** (image `igmp-202511.20261116-6c8eb1cf7`, the first day
+the DX010 was the LAN's hub). No client got a DHCP lease through the
+switch: the DISCOVERs of many clients arrived on a front-panel port at the
+CPU and left nowhere. `FEATURE|dhcp_relay` was enabled, as the image ships
+it, so coppmgr had installed the `dhcp_relay` trap; l2d had moved it into
+its own `queue3_group1` for the DHCP-rate count (§11.17), with that group's
+`trap_action trap`. A trapped frame is not forwarded by the chip, and the
+image's ebtables `FORWARD -d Multicast -j DROP` keeps the kernel bridge from
+flooding the CPU's copy of a broadcast. Nobody had taken DHCP across the
+switch before that day.
+
+**The hand fix** (16:07 MST): `sudo config feature state dhcp_relay
+disabled`, then `sudo config save -y` (the saved file still said enabled).
+ASIC_DB then held no DHCP trap and clients leased at once. What the switch
+held afterwards, read-only, is
+`sonic-igmp-202511.20261116-6c8eb1cf7/dhcp-trap-20261124.txt`
+(`TestDHCPTrapCaptureOf20261124`): no `SAI_HOSTIF_TRAP_TYPE_DHCP` in
+ASIC_DB, STATE_DB `COPP_TRAP_TABLE|dhcp hw_status not-installed`, l2d's
+`COPP_TRAP|dhcp_relay` still naming `queue3_group1` (gated off with the
+feature), the `dhcp_relay` unit `masked`, `synchronous_mode enable`, the ARP
+and ND traps `SAI_PACKET_ACTION_COPY`, and the FORWARD chain's four rules.
+Cost of the hand fix: l2d's DHCP-rate count sees nothing, and a relay on a
+switch-routed network does not run.
+
+#### 11.42.1 What the source says (202511 clones, `~/techblueprints/sonic/igmp-build/src`)
+
+- **coppmgr gates a trap by the feature of its own name** (sonic-swss
+  `cfgmgr/coppmgr.cpp`: `isTrapIdDisabled`, `setFeatureTrapIdsStatus`): a
+  `COPP_TRAP|<name>` row is installed while `FEATURE|<name>` is
+  `enabled`/`always_enabled` **or the row says `always_enabled true`**. A
+  CONFIG_DB row overrides the same key's `copp_cfg.json` fields
+  (`mergeConfig`). A group none of whose traps is enabled is held back from
+  APPL_DB (`checkTrapGroupPending`): the capture's `queue3_group1` is in
+  CONFIG_DB, not in APPL_DB. l2d's `COPP_TRAP|stp` and `dui_eapol` already
+  rely on `always_enabled` (§11.5, §11.26).
+- **The trap takes the group's `trap_action`** (`copporch.cpp`
+  `getAttribsFromTrapGroup`: `SAI_HOSTIF_TRAP_ATTR_PACKET_ACTION` from
+  `trap_action`, `copy` = `SAI_PACKET_ACTION_COPY`). A trap moved into a
+  group is removed and created again with the new group's attributes
+  (`trapGroupProcessTrapIdChange`); a changed action on an existing group is
+  set on each of its traps. The image's own `queue4_group2` is `copy`
+  (`files/image_config/copp/copp_cfg.j2`), and on the DX010 the chip runs
+  ARP and ND that way (the capture's ASIC_DB): this SAI takes COPY on a
+  hostif trap. DHCP with COPY on it is not yet seen.
+- **A SAI refusal on this image** (`orchagent/saihelper.cpp`): a failed
+  `create_hostif_trap` goes to `handleSaiCreateStatus`, whose default case
+  is `handleSaiFailure(..., abort_on_failure=false)`: orchagent sets
+  `gOrchUnhealthy` (an ERR line every select loop until it restarts,
+  `orchdaemon.cpp`), asks syncd for a SAI dump, publishes a
+  `sai-operation-failure` event, and goes on; `applyAttributesToTrapIds`
+  then returns without the trap (`parseHandleSaiStatusFailure(task_failed)`
+  is "no retry"), so DHCP is forwarded and nothing is counted. The old trap
+  was already removed by then. Moving back later removes the stale object
+  (`ITEM_NOT_FOUND` on remove is success, `handleSaiRemoveStatus`) and
+  installs the image's. **That holds in synchronous mode only**: in
+  asynchronous mode syncd throws on a failed create (sonic-sairedis
+  `syncd/Syncd.cpp`, "throw only when sync mode is not enabled") and swss
+  restarts with it. The DX010 is synchronous (capture), but the image's
+  `init_cfg.json.j2` sets it only with p4rt, and `orchagent.sh` is
+  asynchronous by default, so l2d checks.
+- **Stock SONiC has no per-VLAN DHCP trap** (item 3 of the task). The trap
+  is one SAI object per trap type for the whole switch (copporch keeps
+  `m_syncdTrapIds` by type, and sets no port or VLAN attribute on it). The
+  image enables `dhcp_relay` unless `DEVICE_METADATA type` is one it names
+  as not a ToR (`init_cfg.json.j2`): its model is a ToR whose every VLAN is
+  routed and relayed, so nothing crosses it in L2. With the stock trap, a
+  relay on one routed network takes DHCP from every L2 VLAN beside it, and
+  the stock CLI cannot scope it. On this image it is solvable only by the
+  action: a copy trap serves the relay (dhcrelay reads the copy through
+  the kernel bridge's local delivery to `Vlan<id>`) and forwards in the
+  chip everywhere. Not captured: whether the switch's own busybox udhcpd on
+  a routed network (§11.13) receives a DISCOVER with no DHCP trap at all;
+  it was verified live on 2026-11-07, while the feature's trap was there.
+- **The relay CLI fails while the feature is off**: `config vlan
+  dhcp_relay add|del` writes the VLAN row, then `systemctl stop`,
+  `reset-failed` and `start dhcp_relay`, each exiting on failure
+  (sonic-buildimage `dockers/docker-dhcp-relay/cli/config/plugins/
+  dhcp_relay.py`, `restart_dhcp_relay_service`), and the unit is masked
+  then (the capture). The FixtureRunner models it.
+
+#### 11.42.2 What the driver does
+
+- **`FEATURE|dhcp_relay` is off unless a VLAN relays** (`dhcp_relay.go`,
+  every reconcile, after the L3 batch): `config feature state dhcp_relay
+  disabled` and `config save -y`, logged with the reason. A VLAN whose
+  CONFIG_DB row names relay servers, the driver's or anyone's, keeps it on,
+  but only while disunified-l2d holds the copy (next item).
+- **A relay is written only while l2d holds the DHCP trap as a copy**
+  (`dhcpCopy`: the service active, this build's `l2d.py`, the detector in
+  its config, orchagent synchronous). Then the L3 batch turns the feature
+  on before its first relay command and logs what it costs the L2 VLANs.
+  Without it the relay is refused with the reason and the feature stays off:
+  one network without its relay is a smaller failure than DHCP gone from
+  every L2 VLAN (Clint prefers fail-closed for security settings; a relay is
+  not one, and a switch that drops every client's DHCP is broken, not
+  safe). A relay already configured when the copy goes (l2d stopped or torn
+  down) loses the feature at the next reconcile, with a warning.
+- **l2d's group copies** (§11.17, `l2d.py` `DhcpRate`): `queue3_group1`
+  `trap_action copy`, `COPP_TRAP|dhcp_relay` `trap_ids dhcp`,
+  `always_enabled true`. With the feature off and the detector on, DHCP is
+  forwarded by the chip and counted at the CPU. A teardown (`--teardown`,
+  the dead-man) deletes the row and coppmgr restores the image's: with the
+  feature on (a relay) that is the image's trapping trap again until the
+  driver's next reconcile turns the feature off. A plain stop of the
+  service keeps the rows.
+- **Copied unicast DHCP is bridged by the kernel a second time.** The
+  FORWARD chain drops a copied broadcast and ARP, not a unicast (the
+  capture; the bridge learns and floods unknown unicast, `brport` learning
+  and `unicast_flood` 1): a server's unicast OFFER/ACK or a client's renewal
+  goes out once from the chip and once more from the kernel, to the learnt
+  port or flooded in the VLAN, at most at the group's 600/s. The image does
+  the same to copied unicast ND today. ebtables cannot match a UDP port
+  inside the 802.1Q form that bridged frames carry (its `ip` match needs
+  `-p IPv4`; l2d's EAPOL rule pair, §11.26, needs both forms), and the
+  switch has no `nft` (capture), so a precise drop is not built: only a
+  drop of every bridged IPv4 frame would do, and nothing shows yet that the
+  duplicates matter. The live test below counts them.
+
+#### 11.42.3 The live test, for Clint's approval (not run)
+
+The DX010 carries the LAN: every step below needs his yes in the session
+that runs it, and the switch lock (`/tmp/dui-dx010.lock`, noclobber).
+
+1. **Before:** read-only, the capture's commands again (`dhcp-trap-*.txt`),
+   plus `sudo ebtables -L FORWARD --Lc`; a client renews its lease (it must
+   work, as now).
+2. **Deploy** the branch's `.deb` (`dpkg -l disunified` first). The first
+   reconcile installs the new l2d and restarts it; it rewrites
+   `queue3_group1` with `copy` and `COPP_TRAP|dhcp_relay` with `always_enabled`.
+   The feature is already off, so the driver writes nothing to it.
+3. **Within 10 s, read:** ASIC_DB `SAI_HOSTIF_TRAP_TYPE_DHCP
+   SAI_PACKET_ACTION_COPY` in the group whose policer is 600; STATE_DB
+   `COPP_TRAP_TABLE|dhcp hw_status installed`; l2d's journal `the DHCP trap
+   is installed as a copy`; orchagent's syslog: no `Failed to create trap`,
+   no `Encountered failure`. **Abort** (go back to the deployed build: its
+   l2d deletes the copy rows, and with the feature off DHCP is forwarded) if
+   orchagent logs a SAI failure, or a client cannot lease.
+4. **Forwarding:** a client on another port releases and renews
+   (`ipconfig set en0 DHCP` on the Mac): it must lease in the usual time.
+   With `tcpdump` on that client, count each OFFER/ACK: twice for a unicast
+   reply is the kernel's copy (11.42.2); once is the chip alone.
+5. **The count:** the §11.17 burst, 400 BOOTREQUESTs/s for 5 s to the
+   switch's own address, must log `received ... DHCP requests in one
+   second` and grow `DUI_DHCP_RATE_TABLE|Ethernet<n> over`, and the client
+   of step 4 keeps its lease through it.
+6. **Kept or undone:** if 3-5 pass, the build stays. Nothing else changes on
+   the switch: no relay is configured, so the feature stays off.
+
+Not covered by that run: a relay on a routed network (no relay network is
+configured on the site; a relay test needs a test network, as §11.13's did,
+with a DHCP client in it and one on an L2 VLAN beside it), and the switch's
+udhcpd without any DHCP trap.
 
 ## 12. The bridge on the switch itself (2026-11-02)
 

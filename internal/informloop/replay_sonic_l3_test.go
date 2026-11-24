@@ -61,14 +61,20 @@ func TestReplaySonicDX010L3(t *testing.T) {
 	})
 	r.cycle("the routes")
 
+	// The relay is refused: this rig runs without disunified-l2d, so
+	// nothing holds the image's DHCP trap as a copy, and turning
+	// FEATURE|dhcp_relay on for the relay would trap DHCP on every VLAN
+	// (docs/drivers/sonic.md §11.42; the held path is sonic's
+	// TestRelayTurnsTheFeatureOnFirst). Isolation is written all the same.
 	got = r.push("system_cfg-dx010-l3-3-relay-isolated.txt", "80cdf51bad9b9fcc")
 	joined := strings.Join(got, "\n")
 	if !containsInOrder(got,
-		"sudo config vlan dhcp_relay add 3999 192.0.2.2 198.18.253.1",
-		brkSave,
 		"sudo config acl add table DUI_IP_ACL L3 -p "+ports32()+" -s ingress",
-	) || !strings.Contains(joined, `{"iface":"Vlan3999"}`) {
+	) || !strings.Contains(joined, `{"iface":"Vlan3999"}`) || strings.Contains(joined, "dhcp_relay") {
 		t.Errorf("relay and isolation wrote\n  %s", strings.Join(got, "\n  "))
+	}
+	if s := r.log.String(); !strings.Contains(s, "DHCP relay on VLAN 3999: not written: disunified-l2d is off for this device") {
+		t.Errorf("the refused relay was not logged:\n%s", s)
 	}
 	for _, rule := range []string{
 		`'ACL_RULE|DUI_IP_ACL|ISO_1' DST_IP '198.18.3.1/32' IP_TYPE 'IPV4ANY' PACKET_ACTION 'FORWARD' PRIORITY '9870'`,
@@ -87,10 +93,8 @@ func TestReplaySonicDX010L3(t *testing.T) {
 	got = r.push("system_cfg-dx010-l3-4-none.txt", "dc8ba61700d24aaa")
 	joined = strings.Join(got, "\n")
 	if !containsInOrder(got,
-		"sudo config vlan dhcp_relay del 3999 192.0.2.2 198.18.253.1",
-		brkSave,
 		"sudo config acl remove table DUI_IP_ACL",
-	) || strings.Contains(joined, "disunified-dhcpd") {
+	) || strings.Contains(joined, "disunified-dhcpd") || strings.Contains(joined, "dhcp_relay") {
 		t.Errorf("DHCP none, isolation off wrote\n  %s", strings.Join(got, "\n  "))
 	}
 	r.cycle("DHCP none")

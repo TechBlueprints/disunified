@@ -156,7 +156,10 @@ type swState struct {
 	// the driver added to the default route for a routed network's
 	// transit (from the managed record: not a CONFIG_DB fact, so the
 	// management gateway beside it is still found).
-	bgp        string // FEATURE|bgp state: FRR, which installs STATIC_ROUTE
+	bgp string // FEATURE|bgp state: FRR, which installs STATIC_ROUTE
+	// dhcpRelay is FEATURE|dhcp_relay's state ("" = the image has no such
+	// row): while it is on, the image traps DHCP switch-wide (dhcp_relay.go).
+	dhcpRelay  string
 	vlanRelay  map[int][]string
 	dhcpd      map[string]dhcpdUnit
 	dhcpdKnown bool
@@ -351,6 +354,7 @@ func newState(db map[string]table, sec map[string]string) *swState {
 	_, s.stpFeature = db["cfg_feature"]["FEATURE|stp"]
 	s.psample = strings.TrimSpace(sec["genl_psample"]) == "yes"
 	s.bgp = db["cfg_feature"]["FEATURE|bgp"]["state"]
+	s.dhcpRelay = db["cfg_feature"]["FEATURE|dhcp_relay"]["state"]
 	s.l2 = parseL2Inst(sec["l2d"])
 	s.platformJSON, s.platform = parsePlatform(sec["platform_json"])
 	s.brkout = map[string]string{}
@@ -457,7 +461,7 @@ func copyFields(f map[string]string) map[string]string {
 
 func (s *swState) clone() *swState {
 	c := &swState{
-		vlanRelay: map[int][]string{}, dhcpd: map[string]dhcpdUnit{}, dhcpdKnown: s.dhcpdKnown, l3Hop: s.l3Hop, bgp: s.bgp,
+		vlanRelay: map[int][]string{}, dhcpd: map[string]dhcpdUnit{}, dhcpdKnown: s.dhcpdKnown, l3Hop: s.l3Hop, bgp: s.bgp, dhcpRelay: s.dhcpRelay,
 		frrKnown: s.frrKnown, frrBGP: copySet(s.frrBGP), ospf: s.ospf,
 		port: map[string]map[string]string{}, vlans: map[int]bool{}, members: map[string]map[int]bool{},
 		lags: map[string]map[string]bool{}, mirrors: map[string]map[string]string{},
