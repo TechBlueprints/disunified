@@ -2353,6 +2353,16 @@ differs is withheld, not overwritten). On 2026-11-24 the four overrides
 were alike (Default native, every tagged VLAN blocked, named `Eth20/1..4`
 by port), so nothing had to move with its leg.
 
+**Deployed on the DX010 the same evening** (17:54:49 MST, `dpkg -i`, the
+bridge alone restarted; no leg of cages 3, 20 or 22 had link). The lane
+switch resumed adopted, logged its four ports as changed
+(`1(Ethernet79/Ethernet79) ... 4(Ethernet76/Ethernet76)`), reconciled
+with 0 of 5 ports changed and released them all at the next cycle; the
+parent wrote nothing to the switch. The controller's `port_table` then
+read port 1 `Ethernet79` to port 4 `Ethernet76`, names `Eth20/1..4`
+unchanged, and the three lane switches stayed connected. The gateway
+answered 120 pings of 120 from a LAN host through the restart.
+
 **Still unobserved, and the test for each.**
 - Cage 20 legs 2-4: plug leg 2 in alone; it should link as `Ethernet78`,
   lane switch port 2.
