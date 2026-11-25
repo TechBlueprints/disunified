@@ -2271,3 +2271,35 @@ joined (port 26 forced 100G through REST, no `fec_mode`), retired and
 forgotten by the bridge at 22:35 (4 collects over 4m0s, HTTP 200), state
 removed, port 26's override put back as found. Cage 3's adopted lane
 switch: its uplink up at 100G, its mode untouched.
+
+### 16.16 A breakout cable's leg N is lane N (DX010, live 2026-11-24)
+
+**The report.** A 4x25G breakout DAC on a split cage, legs printed 1-4:
+"1 is plugged in right now, but it says port 4 on the virtual switch is
+lit". Checked before any code, and the numbering is right; nothing was
+changed.
+
+- **Live, cage 20 (`4x25G[10G]`, FEC `fc`):** the leg printed 1 links as
+  `Ethernet76` (lanes `109`, alias `Eth20/1`), the lane switch's port 1;
+  the leg printed 4, plugged into another switch for six minutes, linked
+  as `Ethernet79` (lane `112`, `Eth20/4`), port 4. "Port 4 lit" was read
+  in that window, while leg 4 was in, and the lane switch's Port Manager
+  and picture show port 1 lit with leg 1 alone. The operator's labels,
+  the switch's link state (`show interfaces status`, LLDP on the lane)
+  and the controller's `port_table` agree.
+- **Why it holds for every cage:** `platform.json` lists each cage's
+  lanes in ascending order (`Ethernet76`: `109,110,111,112`) and the
+  breakout modes name them `Eth<cage>/1..4` in that order; the board's
+  PCB lane swaps are undone below SONiC by the Broadcom config's
+  per-port `xgxs_tx_lane_map_<n>` / `xgxs_rx_lane_map_<n>` and polarity
+  flips (`th-seastone-dx010-config-flex-all.bcm`; cage 20's core
+  `0x2031`/`0x2301`, cage 3's `0x0132`/`0x0123`, cage 22's
+  `0x0132`/`0x1023`): the maps differ by core, and that is what they are
+  for, so the lowest SONiC lane is the module's lane 1 in each. The
+  driver takes the lanes in SONiC interface order (§3) and
+  names them from the alias. Cages 3 and 22 are split too but no leg
+  there has a far end, so their order is the platform's rule, not
+  observed.
+- **The UI draws a `USFXG` in index order:** ports 1-4 left to right as
+  SFP slots, port 5 (the cage, QSFP28) last. A lit lane is the one with
+  link; an aggregate built on legs 1-3 is ports 1-3.
