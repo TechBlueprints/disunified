@@ -23,6 +23,12 @@ DX010's cage 3. The Arista parent is fixture-tested only.
   uses for the attachment; the name is `options.name` (main passes the
   entry's name). A cage attached to a different MAC does not answer. A test
   that attaches a made-up MAC must pass the same one in the options.
+- **Port N is the cable's leg N**, as the parent orders its lanes
+  (`LaneView.Lanes`; sonic `legs.go`, `docs/drivers/breakout.md` §16.16):
+  this driver numbers them as given and labels them with the parent's
+  `LaneAliases`. A parent whose order changes renumbers the ports; the
+  loop's fresh-port check (`layout.json`) keeps each moved leg from taking
+  another port's stored config.
 - **A `setdefault` drops the stored push** (`device.Session`, every driver):
   a forgotten device stops reconciling, and its next adoption's first push
   is held as a first push again. Without it a forgotten lane switch tried to

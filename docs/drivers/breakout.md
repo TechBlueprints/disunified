@@ -567,7 +567,8 @@ controller takes the FEC the drawer sends with it only from a QSFP28
 ```go
 // LaneProvider is a device whose broken-out cages can be presented as
 // lane switches (the breakout driver). Lane indexes are 1..N in the
-// device's lane order; a PortDesired's Index is a lane index.
+// cable's leg order (lane N = the leg printed N, §16.16); a
+// PortDesired's Index is a lane index.
 type LaneProvider interface {
 	// Lanes returns the cage's lanes from the last snapshot, each a Port
 	// of its own (Index = lane number, Interfaces = its one interface),
@@ -2272,34 +2273,100 @@ forgotten by the bridge at 22:35 (4 collects over 4m0s, HTTP 200), state
 removed, port 26's override put back as found. Cage 3's adopted lane
 switch: its uplink up at 100G, its mode untouched.
 
-### 16.16 A breakout cable's leg N is lane N (DX010, live 2026-11-24)
+### 16.16 A breakout cable's leg N is the lane switch's port N (DX010, 2026-11-24)
 
-**The report.** A 4x25G breakout DAC on a split cage, legs printed 1-4:
-"1 is plugged in right now, but it says port 4 on the virtual switch is
-lit". Checked before any code, and the numbering is right; nothing was
-changed.
+**The report.** A 4x25G breakout DAC (legs printed 1-4) in cage 20 of
+the DX010, split `4x25G[10G]`, presented as a `USFXG` lane switch: "1 is
+plugged in right now, but it says port 4 on the virtual switch is lit".
 
-- **Live, cage 20 (`4x25G[10G]`, FEC `fc`):** the leg printed 1 links as
-  `Ethernet76` (lanes `109`, alias `Eth20/1`), the lane switch's port 1;
-  the leg printed 4, plugged into another switch for six minutes, linked
-  as `Ethernet79` (lane `112`, `Eth20/4`), port 4. "Port 4 lit" was read
-  in that window, while leg 4 was in, and the lane switch's Port Manager
-  and picture show port 1 lit with leg 1 alone. The operator's labels,
-  the switch's link state (`show interfaces status`, LLDP on the lane)
-  and the controller's `port_table` agree.
-- **Why it holds for every cage:** `platform.json` lists each cage's
-  lanes in ascending order (`Ethernet76`: `109,110,111,112`) and the
-  breakout modes name them `Eth<cage>/1..4` in that order; the board's
-  PCB lane swaps are undone below SONiC by the Broadcom config's
-  per-port `xgxs_tx_lane_map_<n>` / `xgxs_rx_lane_map_<n>` and polarity
-  flips (`th-seastone-dx010-config-flex-all.bcm`; cage 20's core
-  `0x2031`/`0x2301`, cage 3's `0x0132`/`0x0123`, cage 22's
-  `0x0132`/`0x1023`): the maps differ by core, and that is what they are
-  for, so the lowest SONiC lane is the module's lane 1 in each. The
-  driver takes the lanes in SONiC interface order (§3) and
-  names them from the alias. Cages 3 and 22 are split too but no leg
-  there has a far end, so their order is the platform's rule, not
-  observed.
-- **The UI draws a `USFXG` in index order:** ports 1-4 left to right as
-  SFP slots, port 5 (the cage, QSFP28) last. A lit lane is the one with
-  link; an aggregate built on legs 1-3 is ports 1-3.
+**What the switch recorded** (syslog, `swss#orchagent`): at 16:48:53 MST
+`Ethernet79` (lane 112, SONiC alias `Eth20/4`, the cage's fourth child)
+came up at 25G, with LLDP from the far end's port, the moment the leg
+printed 1 went in; it went down at 16:54:55 when that leg was pulled. A
+second leg, in since the morning's re-rack, was up on `Ethernet76` (lane
+109, `Eth20/1`) the whole time; its printed number was never read. So
+**the leg printed 1 is `Ethernet79`**, and the lane switch, which took its
+ports in SONiC's order, showed it as port 4.
+
+**The first pass got it wrong** (commit 4e11263, "not reversed, no code
+change"). It identified the legs by an assumption: it took the leg in the
+other switch's port to be leg 1 and the one Clint had plugged in to be
+leg 4, and recorded his answers that way, instead of reading which
+interface came up when he plugged the leg in. The cabling timeline in
+syslog settles it in one line; an operator's report of what they just
+plugged in is the observation, never a claim to argue with. It also read
+the Broadcom lane maps as proof (next item), which they are not.
+
+**What the platform files can and cannot say.** `port_config.ini` and
+`platform.json` list each cage's serdes lanes ascending (cage 20:
+`109,110,111,112`) and the breakout modes name the children `Eth20/1..4`
+in that order. The Broadcom config (`th-seastone-dx010-config-flex-all.bcm`,
+the same file on the switch and in the 202511 clone) sets per-core
+`xgxs_tx_lane_map` / `xgxs_rx_lane_map` and polarity flips that differ on
+every core (cage 20 `0x2031`/`0x2301`, cage 3 `0x0132`/`0x0123`, cage 22
+`0x0132`/`0x1023`, and each of the other 29 cages its own). They route
+each logical lane's transmit and receive to some serdes; whether logical
+lane 0 lands on the module's lane 1 is the board's wiring, which no SONiC
+file states. A 100G link cannot reveal it either: 100GBASE-R's PCS
+reorders its lanes, so a cage links at 100G under any lane permutation.
+Only a leg plugged in alone says which child carries it. (No public
+report of the DX010's breakout order was found.)
+
+**The rule (`internal/drivers/sonic/legs.go`).** One table, per platform
+and cage: on `x86_64-cel_seastone-r0` cage 20's legs run opposite SONiC's
+order (leg N = child n+1-N: four 25G legs `Ethernet79, 78, 77, 76`; two
+50G legs `Ethernet78, Ethernet76`). Only leg 1 is observed; legs 2 to 4
+are taken to mirror it, the one permutation that puts leg 1 there and
+keeps the legs' order. Every cage not listed keeps SONiC's order, which is
+the old rule: not contradicted there, not observed either. A cage goes in
+the table only from a leg seen to link.
+
+**What follows the leg.** The fold (`model.go`) builds a split cage's
+lanes and puts them in leg order (`legLanes`) before anything reads them,
+so everything keyed by the lane's index follows it: the lane switch's
+port numbers and names (`Eth20/N` for leg N, from the cage's label and
+the leg), the plan's per-lane writes (state, description, VLANs, speed,
+FEC, MTU, storm control), lane aggregates (`PortChannel<100*cage+lag>`,
+members by leg), lane mirror sessions (`dui<100*cage+N>`), the MAC table
+and LLDP neighbour per lane, the counters, the optic's channel k (leg k),
+and a re-split's new lanes (`swState.legs`). The cage itself is still
+read and written through its first SONiC port (`Ethernet76`: the optic,
+the breakout). **SONiC's own alias is left as it is**: a breakout writes
+it from `platform.json` again, and it names SONiC's port, not the leg. So
+on cage 20 `show interfaces status`'s `Eth20/1` is leg 4: read that output
+by `EthernetN`. The tests are `legs_test.go` (cage 20's order and labels,
+cages 3 and 22 unchanged, a write to port 1 landing on `Ethernet79`, an
+aggregate of ports 1-2 on `Ethernet79`/`Ethernet78`, a re-split to 2x50G)
+against the switch read at 17:20 that day
+(`sonic-igmp-202511.20261116-6c8eb1cf7/collect-cage20-legs.txt`), and
+`informloop/replay_lane_legs_test.go`.
+
+**Through the renumbering.** The controller keeps a lane switch's config
+by port number, and the new build moves every leg of cage 20 to a new
+number. The loop already handles that: the lane switch's `layout.json`
+records each port's interface, the first collect after the restart finds
+all four changed, and each is a fresh port, written only once the
+controller's config for its new number matches what the leg has (the
+replay runs the lane switch's real `layout.json` and its last recorded
+push through it: three legs alike are released, a leg whose state
+differs is withheld, not overwritten). On 2026-11-24 the four overrides
+were alike (Default native, every tagged VLAN blocked, named `Eth20/1..4`
+by port), so nothing had to move with its leg.
+
+**Still unobserved, and the test for each.**
+- Cage 20 legs 2-4: plug leg 2 in alone; it should link as `Ethernet78`,
+  lane switch port 2.
+- Cages 3 and 22 (split, no far end): plug leg 1 in alone and read
+  `show interfaces status | grep Eth3/` (or `Eth22/`): `Ethernet8` (cage
+  3) or `Ethernet84` (cage 22) means SONiC's order holds; the last child
+  means the cage goes in the table. Every other cage of the board is the
+  same question when it is split.
+- The Arista parent (`arista-eos`): EOS names a split cage's lanes
+  `Ethernet<cage>/1..4` and the lane switch takes them in that order
+  (§7b). Whether EOS's `/1` is the module's lane 1 on the 7160 is not
+  observed: plug leg 1 into the split test cage alone and read `show
+  interfaces status`.
+
+**The UI draws a `USFXG` in index order:** ports 1-4 left to right as
+SFP slots, port 5 (the cage, QSFP28) last. A lit port is the leg with
+link; an aggregate built on legs 1-3 is ports 1-3.

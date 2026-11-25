@@ -251,15 +251,15 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 		for _, l := range lanes {
 			names = append(names, l.Interfaces[0])
 		}
-		if now := st.cagePorts(cage); len(names) >= 2 && len(now) >= 2 && !slices.Equal(names, now) && unread {
+		if now := st.legs(cage); len(names) >= 2 && len(now) >= 2 && !slices.Equal(names, now) && unread {
 			// This lane switch's own push re-split the cage (laneLayout)
 			// and the switch has not been read since: the lanes are
 			// planned once it has, a cycle later.
 			pl := &plan{sim: st.clone(), ports: map[int]devicemodel.Port{}, changed: map[int]bool{}, own: map[int]bool{}, owned: map[int]bool{}, layout: map[int]bool{}, laneCage: cage, pcBase: lanePCBase(cage)}
 			return pl, nil
 		}
-		if len(names) < 2 || !slices.Equal(names, st.cagePorts(cage)) {
-			return nil, fmt.Errorf("sonic apply: cage %d is not split as the last collect saw it (lanes %v, CONFIG_DB %v)", cage, names, st.cagePorts(cage))
+		if len(names) < 2 || !slices.Equal(names, st.legs(cage)) {
+			return nil, fmt.Errorf("sonic apply: cage %d is not split as the last collect saw it (lanes %v, CONFIG_DB %v)", cage, names, st.legs(cage))
 		}
 		var optic *devicemodel.Optic
 		for _, p := range snap.Ports {

@@ -590,10 +590,10 @@ func (pl *plan) laneLayout(ds []devicemodel.PortDesired) []devicemodel.PortDesir
 	}
 	pl.resplit = true
 	// The new lanes are the plan's ports from here: lane i is the mode's
-	// i-th port, with the old lane i's reading where it had one (its
+	// port that carries leg i (legs.go), with the old lane i's reading where it had one (its
 	// counters and module do not matter to a plan) and the mode's speeds
 	// until the switch has read the new interfaces.
-	after := pl.sim.cagePorts(cage)
+	after := pl.sim.legs(cage)
 	template := pl.ports[1]
 	ports := map[int]devicemodel.Port{}
 	for i, name := range after {

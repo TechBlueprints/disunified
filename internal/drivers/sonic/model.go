@@ -49,6 +49,7 @@ func ifNum(name string) int {
 // claims every speed of its breakout modes, so the controller offers the
 // split and the join.
 func buildPorts(db map[string]table, native int, plat map[string]platformPort) []cagePort {
+	platform := db["metadata"].first()["platform"]
 	platCaps := map[int][]int{}
 	for _, pp := range plat {
 		platCaps[pp.cageIndex()] = pp.speeds()
@@ -181,6 +182,9 @@ func buildPorts(db map[string]table, native int, plat map[string]platformPort) [
 				p.Neighbor = lp.Neighbor
 			}
 		}
+		// The lanes in the cable's leg order (legs.go): the lane switch's
+		// port N is leg N, whichever child port carries it.
+		cage.lanes = legLanes(platform, idx, cage.alias, cage.lanes)
 		p := &cage.Port
 		p.Lanes = len(names)
 		if len(names) > 1 {
@@ -282,7 +286,11 @@ func laneDetail(out []cagePort, db map[string]table) {
 			}
 			src, _, _ := strings.Cut(f["src_port"], ",")
 			if s, ok := laneOf[strings.TrimSpace(src)]; ok {
-				lanes[dst-1].MirrorFrom = s
+				for j := range lanes {
+					if lanes[j].Index == dst {
+						lanes[j].MirrorFrom = s
+					}
+				}
 			}
 		}
 	}

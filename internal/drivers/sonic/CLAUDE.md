@@ -1352,6 +1352,18 @@ was restarted.
   a lane aggregate without lane 1 included -- with the cage's settings, and
   `ApplyLanes` re-derives them after a lane batch (§11.25.1, live
   2026-11-15).
+- **A lane's index is the cable's leg, not SONiC's child order (`legs.go`,
+  `docs/drivers/breakout.md` §16.16, 2026-11-24).** On the DX010's cage 20
+  the leg printed 1 links as `Ethernet79`, the fourth child: the table
+  `legsReversed` (per platform and cage) puts the lanes in leg order in
+  the fold, so every lane consumer follows. The Broadcom lane maps do not
+  settle a cage's order (a 100G link works under any lane order); only a
+  leg plugged in alone does, so a cage enters the table only from one.
+  SONiC's alias stays SONiC's (`Eth20/1` in `show` is leg 4 there); the
+  lane switch labels port N `Eth<cage>/N`. Identify a leg by the
+  interface that came up when it went in (syslog `updatePortOperStatus`),
+  never by which far end it is assumed to be in: the first pass did that
+  and got it backwards.
 - **`config portchannel del` does not look at ACL_TABLE** (§11.25.2, live
   on the DX010 2026-11-15): a deleted PortChannel a table still binds stays
   in the table, orchagent keeps the LAG (`removeLag: Failed to remove ref
