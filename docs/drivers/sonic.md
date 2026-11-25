@@ -6316,7 +6316,13 @@ fancontrol table, `x86_64-cel_seastone-r0` with F2B airflow only:
 | Mode | MINTEMP | MINSTOP / MINPWM | Duty at the floor | Source |
 |---|---|---|---|---|
 | Default | 26 | 89 | 35 % | the stock 2017 table (the lines patch 0012 removed) |
-| Quiet | 35 | 51 | 20 % | patch 0012 (Clint's standing choice; ASIC ~56 °C on the bench) |
+| Quiet | 35 | 64 | 25 % | measured as the LAN's hub, 2026-11-24 (below); 20 % (PWM 51, patch 0012) until then |
+
+Each mode's floor is the operator's to set: `options.fan_floor_default` and
+`options.fan_floor_quiet`, a percentage of full duty from 20 to 100 (PWM =
+the percentage of 255, rounded: 20 % = 51, 30 % = 77). The mode's MINTEMP
+stays. Below 20 % is refused at start: 15 % ran the ASIC past 62 °C on the
+bench without levelling.
 
 MINSTART 89, MAXTEMP 45, MAXPWM 255 and the hysteresis are the same in
 both; thermalctld's policies are untouched. A B2F unit offers nothing
@@ -6336,7 +6342,9 @@ supervisorctl restart fancontrol`). Patch 0012 stays: an image built from
 the kit boots at Quiet, and `fan_mode` moves it from there.
 
 Fixture: `sonic-igmp-202511.20261106-f2e25f54c/collect-fan.txt` (the DX010
-at Quiet); `fan_test.go`, and through the loop `TestReplaySonicFanMode`
+at 20 %, Quiet when it was taken; the tests read it under
+`fan_floor_quiet` 20, and under the driver's own floors as no mode);
+`fan_test.go`, and through the loop `TestReplaySonicFanMode`
 (a bridge restart included).
 
 **Verified live on the DX010, 2026-11-07 20:48-21:07 MST** (deb
@@ -6359,6 +6367,35 @@ intake):
 - the ASIC at Quiet, sampled each minute: 49.6, 50.9, 51.6, 52.1, 52.6,
   53.3, 53.4, 53.8, 54.1 °C -- climbing toward the bench's 56-58 °C,
   nothing near the 70 °C high threshold. The switch is left on Quiet.
+
+**Quiet moved to 25 %, and the floors became options (2026-11-25).** The
+bench figure did not hold once the DX010 carried the LAN: on 2026-11-24 at
+Quiet's 20 % the ASIC read 68.25 °C with the intake at 26.5 °C, under two
+degrees from the high threshold. Measured the same evening and night, by
+hand with `fan_mode` unset:
+
+| Floor | ASIC | Intake |
+|---|---|---|
+| 20 % (PWM 51) | 68.25 °C | 26.5 °C |
+| 25 % (PWM 64) | 56.25 -> 58.6 °C in ten minutes, then 58.5-58.9 °C for 35; 58.6-60.1 °C over the next eleven hours (sensord's half-hourly lines) | 27.1-27.9 °C |
+| 30 % (PWM 77) | 51.75 °C after an hour | 25 °C |
+
+All ten fans stayed OK at each. Deployed 2026-11-25 with `fan_mode: quiet`
+back in the config and no floor option: the switch, already at PWM 64 in
+all three files, read as Quiet, nothing was written (fancontrol's process
+was the one from the evening before) and the inform carried
+`sys_fan_mode {caps: 3, mode: "quiet"}`.
+
+Two things the hand run showed. **Restart fancontrol once and check for
+one process**: three `supervisorctl restart fancontrol` within a minute
+left a second `/usr/sbin/fancontrol` alive with the older table, and the
+two overwrote each other's PWMs every two seconds for two hours (the
+drawers alternating 26 % and 31 %). `ps -eo pid,lstart,args | grep
+"[u]sr/sbin/fancontrol"` shows it; the PWM registers
+(`/sys/bus/i2c/devices/13-002e/pwm[1-5]`, `13-004d/pwm[1-5]`) say more
+than `show platform fan`. And **an image from the kit still boots at 20 %**
+(patch 0012): the bridge's first cycle reads no mode and writes the
+configured floor.
 
 ### 11.16 Routed ports and aggregates, DHCP fixed IPs, and VRRP (2026-11-08)
 

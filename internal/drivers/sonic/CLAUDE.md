@@ -979,8 +979,12 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   the DX010 2026-11-07).** The device's `fan_mode: default | quiet` (the
   controller keeps Fan Mode only for a gateway). Only
   `x86_64-cel_seastone-r0` with F2B airflow: Default = the stock table
-  (MINTEMP 26, MINSTOP/MINPWM 89), Quiet = patch 0012's (35, 51/51 = 20 %;
-  never lower). **Write `fancontrol-<airflow>`, not just `fancontrol`**:
+  (MINTEMP 26, MINSTOP/MINPWM 89 = 35 %), Quiet = MINTEMP 35 and 64/64 =
+  25 % (2026-11-25; patch 0012's 20 % ran the ASIC at 68 °C once the switch
+  carried the LAN). `options.fan_floor_default` / `fan_floor_quiet` set a
+  mode's floor in percent, 20 to 100, never lower; the read-back compares
+  against the configured floors. Restart fancontrol once and check one
+  `/usr/sbin/fancontrol` runs: quick repeated restarts left two fighting. **Write `fancontrol-<airflow>`, not just `fancontrol`**:
   `/etc/init.d/fancontrol.sh` copies the direction file (from the CPLD's
   GPIO, recorded in `fan_airflow`) over `fancontrol` at boot, and pmon
   copies that into its `/etc/fancontrol` at start; the driver writes the
