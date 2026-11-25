@@ -14,10 +14,13 @@ import (
 	"github.com/jamesbraid/unifi-emu/inform"
 )
 
-// The DX010's fan mode through the loop, on its capture (Quiet in all three
-// files): fan_mode default writes once and the collects after it write
-// nothing; a bridge restart (a new collector and loop on the same switch)
-// reads the mode back and writes nothing; fan_mode quiet puts 20 % back.
+// The DX010's fan mode through the loop, on its capture (20 % in all three
+// files, the Quiet floor it was taken under: options.fan_floor_quiet 20):
+// fan_mode default writes once and the collects after it write nothing; a
+// bridge restart (a new collector and loop on the same switch) reads the
+// mode back and writes nothing; fan_mode quiet puts 20 % back. Then the
+// option is dropped: the driver's own Quiet is 25 %, so the 20 % switch
+// reads as no mode, is written once and reads Quiet after.
 // The inform carries sys_fan_mode in the gateway's shape throughout.
 func TestReplaySonicFanMode(t *testing.T) {
 	fr, err := sonic.NewFixtureRunner(filepath.Join("..", "..", "docs", "fixtures", "sonic-igmp-202511.20261106-f2e25f54c", "collect-fan.txt"))
@@ -27,10 +30,12 @@ func TestReplaySonicFanMode(t *testing.T) {
 	var buf strings.Builder
 	logger := log.New(&buf, "", 0)
 	ctx := context.Background()
+	floors := map[devicemodel.FanMode]int{devicemodel.FanModeQuiet: 20}
 	start := func(want devicemodel.FanMode) (*Loop, *device.Session) {
 		t.Helper()
 		coll := sonic.NewCollector(fr)
 		coll.Log = logger
+		coll.FanFloors = floors
 		snap, err := coll.Start(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -78,5 +83,24 @@ func TestReplaySonicFanMode(t *testing.T) {
 	}
 	if fm := sysFanModeOf(t, sess); fm["mode"] != "quiet" {
 		t.Errorf("sys_fan_mode %v after Quiet", fm)
+	}
+
+	// The driver's own floors: Quiet is 25 %.
+	floors = nil
+	l, sess = start(devicemodel.FanModeQuiet)
+	l.collect(ctx)
+	if fm := sysFanModeOf(t, sess); fm["caps"] != float64(3) || fm["mode"] != nil {
+		t.Errorf("a 20 %% switch under a 25 %% Quiet reports %v, want no mode", fm)
+	}
+	l.collect(ctx)
+	l.collect(ctx)
+	if writes() != 3 || !strings.Contains(buf.String(), "fan mode unknown -> quiet") {
+		t.Fatalf("Quiet at 25 %%: %d writes, want 3 in all; log: %s", writes(), buf.String())
+	}
+	if scripts := fr.FanScripts; !strings.Contains(scripts[len(scripts)-1], `"MINPWM":"64"`) {
+		t.Errorf("the last write: %s", scripts[len(scripts)-1])
+	}
+	if fm := sysFanModeOf(t, sess); fm["mode"] != "quiet" {
+		t.Errorf("sys_fan_mode %v after Quiet at 25 %%", fm)
 	}
 }

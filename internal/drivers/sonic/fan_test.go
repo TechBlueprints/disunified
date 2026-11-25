@@ -11,7 +11,8 @@ import (
 )
 
 // The DX010 on the kit's image, captured 2026-11-07 with the fancontrol
-// section: F2B airflow, all three files at the Quiet floor (patch 0012).
+// section: F2B airflow, all three files at patch 0012's 20 % floor, which
+// was Quiet until 2026-11-25 and is options.fan_floor_quiet: 20 since.
 const fixtureFan = "../../../docs/fixtures/sonic-igmp-202511.20261106-f2e25f54c/collect-fan.txt"
 
 var both = []devicemodel.FanMode{devicemodel.FanModeDefault, devicemodel.FanModeQuiet}
@@ -25,9 +26,15 @@ func fanCollect(t *testing.T, r *controlRig) devicemodel.System {
 	return snap.System
 }
 
-// The capture reads as Quiet with both modes offered.
+// quiet20 is the operator's setting the capture was taken under.
+var quiet20 = map[devicemodel.FanMode]int{devicemodel.FanModeQuiet: 20}
+
+// The capture reads as Quiet where the operator's Quiet floor is 20 %, with
+// both modes offered. Under the driver's own floors (Quiet 25 %) a switch
+// booted from the kit's image reads as no mode, so the loop writes Quiet.
 func TestFanModeReadBack(t *testing.T) {
 	r := rig20261106(t, fixtureFan)
+	r.c.FanFloors = quiet20
 	sys := fanCollect(t, r)
 	if !slices.Equal(sys.FanModes, both) || sys.FanMode != devicemodel.FanModeQuiet {
 		t.Fatalf("FanModes %v FanMode %q, want %v quiet", sys.FanModes, sys.FanMode, both)
@@ -35,12 +42,46 @@ func TestFanModeReadBack(t *testing.T) {
 	if strings.Contains(r.log.String(), "fan mode not offered") {
 		t.Errorf("log: %s", r.log)
 	}
+	r = rig20261106(t, fixtureFan)
+	if sys := fanCollect(t, r); !slices.Equal(sys.FanModes, both) || sys.FanMode != "" {
+		t.Fatalf("driver floors: FanModes %v FanMode %q, want %v and no mode", sys.FanModes, sys.FanMode, both)
+	}
+}
+
+// The floors: Default 35 %, Quiet 25 %, each the operator's to set from 20
+// to 100 %; a percentage is fancontrol's 0-255 value rounded to the nearest.
+func TestFanFloors(t *testing.T) {
+	for pct, pwm := range map[int]string{20: "51", 25: "64", 30: "77", 35: "89", 100: "255"} {
+		if got := fanPWM(pct); got != pwm {
+			t.Errorf("%d %% = PWM %s, want %s", pct, got, pwm)
+		}
+	}
+	fs := parseFan(sections(rig20261106(t, fixtureFan).fr.Fixture)["fancontrol"])
+	got := fs.floors(nil)
+	if got[devicemodel.FanModeDefault] != (fanFloor{"26", "89", "89"}) || got[devicemodel.FanModeQuiet] != (fanFloor{"35", "64", "64"}) {
+		t.Errorf("driver floors %v", got)
+	}
+	got = fs.floors(map[devicemodel.FanMode]int{devicemodel.FanModeDefault: 40, devicemodel.FanModeQuiet: 30})
+	if got[devicemodel.FanModeDefault] != (fanFloor{"26", "102", "102"}) || got[devicemodel.FanModeQuiet] != (fanFloor{"35", "77", "77"}) {
+		t.Errorf("operator's floors %v", got)
+	}
+	for v, want := range map[string]int{"": 0, "25": 25, " 30% ": 30, "20": 20, "100": 100} {
+		if n, err := fanFloorOption("fan_floor_quiet", v); err != nil || n != want {
+			t.Errorf("option %q: %d, %v", v, n, err)
+		}
+	}
+	for _, v := range []string{"19", "15", "101", "quiet", "25.5", "-30"} {
+		if _, err := fanFloorOption("fan_floor_quiet", v); err == nil || !strings.Contains(err.Error(), "fan_floor_quiet must be a percentage from 20 to 100") {
+			t.Errorf("option %q accepted: %v", v, err)
+		}
+	}
 }
 
 // Default writes the stock floor to the direction file, copies it over
 // fancontrol and into pmon and restarts only fancontrol; the next collect
-// reads Default from all three. Quiet puts 0012's floor back. Neither
-// touches MINSTART, MAXTEMP or MAXPWM.
+// reads Default from all three. Quiet then writes its 25 % floor, and the
+// operator's own Quiet floor when one is set. None touches MINSTART,
+// MAXTEMP or MAXPWM.
 func TestFanModeApply(t *testing.T) {
 	r := rig20261106(t, fixtureFan)
 	fanCollect(t, r)
@@ -78,23 +119,39 @@ func TestFanModeApply(t *testing.T) {
 	if err := r.c.ApplyFanMode(ctx, devicemodel.FanModeQuiet); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(r.fr.FanScripts[1], `vals = {"MINPWM":"51","MINSTOP":"51","MINTEMP":"35"}`) {
+	if !strings.Contains(r.fr.FanScripts[1], `vals = {"MINPWM":"64","MINSTOP":"64","MINTEMP":"35"}`) {
 		t.Errorf("Quiet script: %s", r.fr.FanScripts[1])
 	}
 	if sys := fanCollect(t, r); sys.FanMode != devicemodel.FanModeQuiet {
 		t.Fatalf("after Quiet the switch reads %q", sys.FanMode)
 	}
+	// The operator moves Quiet's floor: the switch no longer matches, and
+	// the write carries the new one.
+	r.c.FanFloors = map[devicemodel.FanMode]int{devicemodel.FanModeQuiet: 30}
+	if sys := fanCollect(t, r); sys.FanMode != "" {
+		t.Fatalf("a 25 %% switch under fan_floor_quiet 30 reads %q", sys.FanMode)
+	}
+	if err := r.c.ApplyFanMode(ctx, devicemodel.FanModeQuiet); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.fr.FanScripts[2], `vals = {"MINPWM":"77","MINSTOP":"77","MINTEMP":"35"}`) {
+		t.Errorf("Quiet at 30 %% script: %s", r.fr.FanScripts[2])
+	}
+	if sys := fanCollect(t, r); sys.FanMode != devicemodel.FanModeQuiet {
+		t.Fatalf("after Quiet at 30 %% the switch reads %q", sys.FanMode)
+	}
 }
 
-// A file out of step -- pmon running a hand-set 25 % floor, or the boot
-// file left at stock while fancontrol is quiet -- reads as no mode, so the
+// A file out of step with the other two (here one at 25 % under a 20 %
+// Quiet floor) -- pmon's running copy, or the boot file -- reads as no mode, so the
 // loop writes the configured one again.
 func TestFanModeOutOfStepReadsAsNone(t *testing.T) {
 	for name, re := range map[string]*regexp.Regexp{
-		"pmon at 25 %":       regexp.MustCompile(`("pmon": \{[^}]*"MINPWM": ")51`),
-		"boot file at stock": regexp.MustCompile(`("fancontrol-F2B": \{[^}]*"MINPWM": ")51`),
+		"pmon at 25 %":      regexp.MustCompile(`("pmon": \{[^}]*"MINPWM": ")51`),
+		"boot file at 25 %": regexp.MustCompile(`("fancontrol-F2B": \{[^}]*"MINPWM": ")51`),
 	} {
 		r := rig20261106(t, fixtureFan)
+		r.c.FanFloors = quiet20
 		if !re.MatchString(r.fr.Fixture) {
 			t.Fatalf("%s: the capture no longer has the line", name)
 		}

@@ -115,6 +115,18 @@ func (Driver) Open(ctx context.Context, cfg devicemodel.DriverConfig) (devicemod
 	default:
 		return nil, fmt.Errorf("sonic: igmp must be on or off, got %q", v)
 	}
+	for m, name := range map[devicemodel.FanMode]string{devicemodel.FanModeDefault: "fan_floor_default", devicemodel.FanModeQuiet: "fan_floor_quiet"} {
+		pct, err := fanFloorOption(name, cfg.Options[name])
+		if err != nil {
+			return nil, err
+		}
+		if pct != 0 {
+			if c.FanFloors == nil {
+				c.FanFloors = map[devicemodel.FanMode]int{}
+			}
+			c.FanFloors[m] = pct
+		}
+	}
 	c.configHost = c.Dial
 	if err := c.loadManaged(); err != nil {
 		return nil, err

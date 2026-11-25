@@ -172,7 +172,12 @@ type Collector struct {
 	// (docs/drivers/sonic.md §8.14: the claim waits for the traffic test),
 	// and the snooping intent of the last push.
 	IGMP bool
-	igmp igmpWant
+
+	// FanFloors are the operator's fan floors by mode, in percent of full
+	// duty (options.fan_floor_default, options.fan_floor_quiet); a mode
+	// without one runs the platform's (fan.go).
+	FanFloors map[devicemodel.FanMode]int
+	igmp      igmpWant
 	// sshFrom / sshTo are the last collect's SSH connection as the switch
 	// saw it (collect.py's ssh section): the bridge's address and the
 	// switch address it dialled; "" when not reported.
