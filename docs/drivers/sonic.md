@@ -6311,14 +6311,17 @@ the mode from the UI once the controller keeps it for a switch is
 [TechBlueprints/disunified#2](https://github.com/TechBlueprints/disunified/issues/2).
 
 **The tables** (`fan.go`), on every one of the ten PWMs of the platform's
-fancontrol table, `x86_64-cel_seastone-r0` with F2B airflow only. fancontrol
-follows one temperature per PWM; a mode names that sensor, the ramp over it
-and the floor:
+fancontrol table, `x86_64-cel_seastone-r0` with F2B airflow only. A mode
+names the sensors each PWM follows, the ramp over each and the floor. The
+image's fancontrol follows one sensor per PWM; the kit's sonic-buildimage
+0016 lets it follow several and write the highest duty any of them asks
+for (below, "Quiet follows every board sensor"):
 
-| Mode | Sensor (`FCTEMPS`) | MINTEMP - MAXTEMP | THYST | MINSTOP / MINPWM | Duty at the floor | Source |
+| Mode | Sensors (`FCTEMPS`) | MINTEMP - MAXTEMP | THYST | MINSTOP / MINPWM | Duty at the floor | Source |
 |---|---|---|---|---|---|---|
 | Default | the intake, front-panel sensor 1 (`5-0048`) | 26 - 45 | 3 | 89 | 35 % | the stock 2017 table (the lines patch 0012 removed) |
-| Quiet | the board sensor beside the switch chip, the platform's "ASIC temp sensor" (`7-004a`) | 61 - 68 | 1 | 64 | 25 % | since 2026-11-25 (below). Until then the intake, 35 - 45, with the same floor; 20 % (PWM 51, patch 0012) until 2026-11-24 |
+| Quiet, fancontrol with 0016 | all five: front-panel 1 and 2 (`5-0048`, `6-0049`), the sensor beside the switch chip (`7-004a`), rear-panel 1 and 2 (`14-0048`, `15-004e`) | each sensor's read high limit less 9, to that limit: 41-50, 41-50, 61-70, 61-70, 61-70 | 1 on each | 64 | 25 % | since 2026-11-26 (below) |
+| Quiet, the image's fancontrol | the sensor beside the switch chip, the platform's "ASIC temp sensor" (`7-004a`) | 61 - its read limit (70) | 1 | 64 | 25 % | since 2026-11-26. 61 - 68 from 2026-11-25; until then the intake, 35 - 45, with the same floor; 20 % (PWM 51, patch 0012) until 2026-11-24 |
 
 Each mode's floor is the operator's to set: `options.fan_floor_default` and
 `options.fan_floor_quiet`, a percentage of full duty from 20 to 100 (PWM =
@@ -6326,10 +6329,14 @@ the percentage of 255, rounded: 20 % = 51, 30 % = 77). Below 20 % is refused
 at start: 15 % ran the ASIC past 62 °C on the bench without levelling. So is
 each mode's ramp: `options.fan_ramp_default` and `options.fan_ramp_quiet`,
 `<start>-<full>` in whole °C at the mode's sensor (`fan_ramp_quiet: 58-66`).
-A ramp is refused at start unless it spans 5 °C or more and reaches full
-speed under the platform's high threshold for the sensor: Quiet from
-40 °C, full by 68 °C (the threshold is 70); Default from 20 °C, full by
-48 °C (the intake's is 50).
+Quiet's names the chip sensor's ramp, and every other sensor takes its span
+under its own limit (58-66 is a span of 8: the front-panel sensors 42-50,
+the rear-panel ones 62-70); unset, it is 61 to the chip sensor's read limit.
+A ramp is refused at start unless it spans 5 °C or more and stays inside
+the platform's table: Quiet from 40 °C, full by 70 °C (the chip sensor's
+limit); Default from 20 °C, full by 48 °C (the intake's limit is 50). At
+each collect Quiet is refused, with the reason logged once, when its full
+speed is past the chip sensor's read limit.
 
 MINSTART 89 and MAXPWM 255 are the same in both; thermalctld's policies are
 untouched. A B2F unit offers nothing (nothing was measured on one) and logs
@@ -6337,24 +6344,37 @@ why once; so does any other platform, and the VS has no table at all.
 
 **Read and write.** `collect.py`'s `fancontrol` section prints the airflow
 the boot script recorded (`fan_airflow`) and the lines a mode sets (`FCTEMPS`, `MINTEMP`,
-`MAXTEMP`, `THYST`, `MINSTOP`, `MINPWM`) of
+`MAXTEMP`, `THYST`, `MINSTOP`, `MINPWM`; a list of several sensors is one
+`+`-joined value) of
 `fancontrol`, `fancontrol-<airflow>` and pmon's running `/etc/fancontrol`
-(`docker exec pmon cat`); the mode is the one all three match on every
+(`docker exec pmon cat`). Since 2026-11-26 it also prints every i2c sensor's
+`temp1_max` (`temp_max`) and whether pmon's `/usr/sbin/fancontrol` carries
+0016's `MULTISENSOR=1` (`pmon_multisensor`: `yes`, `no`, absent when pmon
+could not be asked, which counts as no). The mode is the one all three
+files match on every
 line, so a file out of step (a hand-set 25 % in pmon, a boot file left at
-stock, a table still on the other sensor) reads as none and the configured
+stock, a table still on the other sensor, a limit that moved) reads as none and the configured
 mode is written again. The write rewrites
 `fancontrol-<airflow>` in place (the file `/etc/init.d/fancontrol.sh`
 copies over `fancontrol` at every boot), copies it over `fancontrol` and
 into pmon, and restarts only fancontrol there (`docker exec pmon
 supervisorctl restart fancontrol`). Nothing is written unless pmon can read
-the sensor the table names, and after the restart the script checks that
+every sensor the table names, nor a table of several sensors unless pmon's
+fancontrol has the marker (the image's own refuses such a file at start),
+and after the restart the script checks that
 one fancontrol runs (below). Patch 0012 stays: an image built from the kit
 boots on its intake table at 20 %, which is no mode, and the bridge's first
 cycle writes the configured one.
 
-Fixtures: `sonic-igmp-202511.20261116-6c8eb1cf7/collect-fan-intake.txt`
+Fixtures: `sonic-igmp-202511.20261116-6c8eb1cf7/collect-fan-limits.txt`
+(the DX010 on 2026-11-26 after 0015's hand install: the chip-only 61-68
+table at a 20 % floor, the five limits 50, 50, 70, 70, 70, pmon's
+fancontrol without the marker; the marker-present tests use this capture
+with `pmon_multisensor` changed to `yes`, that one field, because no
+capture of an installed 0016 exists yet),
+`collect-fan-intake.txt` beside it
 (the DX010 on 2026-11-25, on the intake table Quiet wrote until that day:
-no mode now) and `sonic-igmp-202511.20261106-f2e25f54c/collect-fan.txt`
+no mode now; it has no limits, so Quiet is refused on it) and `sonic-igmp-202511.20261106-f2e25f54c/collect-fan.txt`
 (2026-11-07, from a collector that read neither the sensor nor the
 hysteresis line: no mode either); `fan_test.go`, and through the loop
 `TestReplaySonicFanMode` (a bridge restart included).
@@ -6458,7 +6478,7 @@ with hysteresis 1:
   it touches a PWM. Either way the fans are left at full, never at the
   last duty.
 
-*The curve.* Quiet is 25 % until the chip reaches 61 °C, 10.7 points of
+*The curve* (2026-11-25 to 11-26; since then the chip sensor is full at 70, below). Quiet is 25 % until the chip reaches 61 °C, 10.7 points of
 duty per degree above that, and full at 68 °C; on the way down it is one
 degree behind, on the floor again at 60 °C. Why these:
 
@@ -6468,8 +6488,9 @@ degree behind, on the floor again at 60 °C. Why these:
   tolerates. The ramp is steep, so the start is in effect the temperature
   the fans hold: a cooler chip is a lower start (`fan_ramp_quiet`), with
   the fans above the floor in every room.
-- **68 °C for full**: two degrees under the high threshold, so the
-  platform's own policy (next) is a backstop and not the control.
+- **68 °C for full** (2026-11-25 to 11-26): two degrees under the high
+  threshold, so the platform's own policy (next) was a backstop and not the
+  control. Replaced on 2026-11-26 by full speed at the limit itself (below).
 - **Hysteresis 1** (the stock tables have 3): with 3 the fans return to
   the floor only at 58 °C, which the chip does not reach on the floor in a
   cool room, so they would rest a few points above it after every warm
@@ -6548,7 +6569,8 @@ stops being enough (by the same fit, an intake near 40 °C, where the chip
 table runs about 40 % and the old intake table ran 62 %) the policy above
 takes over: full speed until the sensor is under 50 °C again, then
 fancontrol restarted. That is noise in steps, not a risk to the switch: the
-power cycle is at 75 °C. fancontrol has no "highest of several sensors".
+power cycle is at 75 °C. The image's fancontrol has no "highest of several
+sensors" (this paragraph is of 2026-11-25; 0016 added it the next day).
 
 *Image patch 0012* still boots a kit image on the intake table at 20 %.
 It should follow the chip table once that has run for a while; until then
@@ -6558,6 +6580,109 @@ Not yet applied to the DX010 when this was written: built and
 fixture-tested, the write script's file rewrite run on a copy of the
 switch's table, its sensor check and its process listing run on the switch
 (one process, the pid file naming it).
+
+**Quiet follows every board sensor, each at full speed on its own limit
+(2026-11-26).** Clint's instruction: weigh all of the temperatures against
+the limits Celestica's thermal engineers set, and have the ramp at 100 %
+right on each sensor's number; the temperature the fans hold on the chip
+sensor stays 61 °C. "That number" is each sensor's high threshold, above
+which the platform's policy stops fancontrol for full speed. So each ramp
+ends where the policy would take over, and the fans are already at full
+when it acts. Before this, a warm sensor got the policy's full speed in
+steps.
+
+*fancontrol, kit patch 0016.* pmon's `/usr/sbin/fancontrol` is Celestica's
+script (`platform/broadcom/sonic-platform-modules-cel/services/fancontrol/fancontrol`).
+The DX010 package installs it as `/usr/local/bin/fancontrol`, and its
+`fancontrol.sh install` copies it over every container layer's
+`sbin/fancontrol`. With 0016, `FCTEMPS`, `MINTEMP`, `MAXTEMP` and `THYST`
+may each be a `+`-joined list for a PWM, one entry per sensor. Each cycle
+every sensor's duty is computed exactly as for a lone sensor (the floor,
+full, or the PWM's last value held between that sensor's warming and
+cooling lines), and the highest is written. It fails closed:
+
+- a sensor that cannot be read, or reads anything but a number, ends it
+  through `restorefans` (every PWM at full). Before 0016, a reading that
+  was not a number counted as 0 °C and dropped the PWM to its floor;
+- the start-up file check covers every listed sensor;
+- lists of different lengths, an entry that is not a whole number or a
+  MINTEMP not under its MAXTEMP refuse the file before any PWM is touched.
+
+`MULTISENSOR=1` near the script's top is the marker the driver reads.
+
+It was run on a Mac (bash 3.2) and on the build VM (bash 5.2.15, the
+version in pmon's Debian 12), the 2026-11-25 way: the script's own
+functions against fake sensor, PWM and fan files. Every result was the
+same on both:
+
+- one sensor per PWM, old script against new, on four tables: 61-68 with
+  hysteresis 1 at PWM 64; 61-70 at PWM 51; the stock 26-45 with hysteresis
+  3 at PWM 89; 30-50 with no `THYST` line. Each ran a 0.125 °C ramp up and
+  down (561 cycles), a 1,500-cycle random walk, a stopped fan (the
+  `MINSTART` kick) and an unreadable sensor. The PWMs were the same at
+  every cycle. The two scripts differ only on a non-numeric reading (old:
+  the floor; new: full, and exit);
+- the five-sensor table (41-50, 41-50, 61-70, 61-70, 61-70, hysteresis 1,
+  PWM 51), each sensor alone rising from 15 °C under its limit to 2 °C past
+  it and back: cycle for cycle, the old script's PWMs for that sensor
+  alone. Full speed came exactly at 50 or 70, and the floor one degree
+  under the start on the way down;
+- two sensors moving at once (the intake 41-51 °C and the chip sensor
+  58-71 °C, out of phase, 400 cycles): every PWM between the highest
+  warming line and the highest cooling line;
+- an unreadable or non-numeric sensor left every PWM at 255. A missing
+  sensor file at start, lists of different lengths, a non-numeric entry
+  and an inverted ramp each refused the file. The image's own script
+  refuses the five-sensor file at its start-up file check.
+
+Not run in pmon: when this was written the patched script had not been
+installed on the switch.
+
+*The driver's table.* Each sensor's full speed is its `temp1_max` as read
+at every collect, rounded down to a whole degree: the kernel's limit, which
+`thermal.py` reads before its own table and the policy acts on. Each
+sensor's start is that limit less the chip sensor's span. The chip ramp
+runs from 61 to its limit, a span of 9 at 70. So at the platform's limits
+the table is 41-50, 41-50, 61-70, 61-70, 61-70, hysteresis 1, with the
+floor (`fan_floor_quiet`, 25 % unless set) below every ramp. At a 20 %
+floor every ramp climbs 22.7 PWM per °C (the 61-68 table climbed 29.1), so
+the chip sensor holds a little higher for the same heat. The start, the
+temperature the fans hold, is still 61.
+
+- A read limit that is not the platform table's (`thermal.py`: 50, 50, 70,
+  70, 70 on F2B) is logged once, naming the sensor and the `sensors.conf`
+  collision of issue #6, and the read limit is used, because it is the one
+  the policy acts on. A rear-panel sensor 1 back at 50 °C (an image
+  without 0015) runs 41-50.
+- Quiet is refused, with the reason logged once, when a limit cannot be
+  read or reads zero, when the chip limit leaves less than 5 °C above the
+  start, or when an operator's full speed is past the chip sensor's read
+  limit. Default is still offered.
+- On an image without 0016 (`pmon_multisensor` not `yes`), Quiet is the
+  chip sensor alone, 61 to its read limit, logged once. Suppose pmon is
+  re-created from such an image while the switch runs the five-sensor
+  table. The image's script then refuses the file, and the fans stay at
+  full (the policy's start each minute fails the same way). The next cycle
+  writes the chip table.
+
+*What it asks for on the DX010* (the 2026-11-26 capture, Clint's 20 %
+floor, PWM 51). The readings: the intake 30.1 °C, front-panel sensor 2
+35.9, the chip sensor 61.25, rear-panel 1 and 2 42.9 and 42.5. Only the
+chip sensor is inside its ramp. It asks for PWM 56 (22 %) when warming into
+it, or 79 (31 %) right after a fancontrol start, which begins at full and
+comes down the cooling line (the harness, run on those readings). The other
+four sensors are 5.1 to 18.5 °C under their starts. At that moment the
+switch, on the 61-68 table, read PWM 54 and 58.
+
+*Not established:*
+
+- that 50 and 70 °C are what Celestica's thermal design intends, beyond
+  the platform files that say so;
+- how the switch settles on the five-sensor table (no run on the switch
+  yet);
+- the patched script's run in pmon and at a boot;
+- that `fancontrol.sh install` on an image built with 0016 puts it there
+  (the platform package's own path, read, not run).
 
 ### 11.16 Routed ports and aggregates, DHCP fixed IPs, and VRRP (2026-11-08)
 

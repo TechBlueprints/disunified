@@ -275,11 +275,17 @@ which offers it only for a gateway. It is the device's own `fan_mode:
 default | quiet` in `config.yaml` (unset leaves the fans alone), applied
 each cycle where the driver can set it. What Quiet means differs by device.
 On `sonic` (DX010) it is a lower floor that the fan control still raises:
-35 % at Default, following the intake sensor, and 25 % at Quiet, following
-the board sensor beside the switch chip from 61 °C to full speed at 68 °C. Each floor
+35 % at Default, following the intake sensor, and 25 % at Quiet. Quiet
+follows all five board sensors, each at full speed exactly at its own high
+limit as the switch reads it (the board sensor beside the switch chip from
+61 °C to full at 70, the other four over the same 9 °C span below theirs),
+on an image whose fancontrol takes several sensors (the image kit's
+sonic-buildimage 0016); on any other image it follows the chip sensor
+alone, 61 °C to its limit. Each floor
 is settable from 20 to 100 with `options.fan_floor_default` and
 `options.fan_floor_quiet`, each ramp with `options.fan_ramp_default` and
-`options.fan_ramp_quiet` (`<start>-<full>` in °C).
+`options.fan_ramp_quiet` (`<start>-<full>` in °C; Quiet's is the chip
+sensor's, and the other sensors take its span).
 On `arista-eos` it is EOS's fixed `environment fan-speed override 30`, and
 the switch does not speed the fans up as it heats under it; only the
 overheat shutdown is left
