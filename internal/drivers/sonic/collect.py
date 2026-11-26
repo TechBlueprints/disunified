@@ -246,6 +246,31 @@ def bridge_ports(name):
 
 bridge_ports("asic_bridge_port")
 
+
+def vlan_stp(name):
+    """Each VLAN's spanning-tree instance in the chip, by name: {"stp":
+    "own"} once StpOrch has moved it into an instance of its own (the
+    instance disunified-l2d maps it into), {"stp": "default"} while it is in
+    the switch's default one (ASIC_DB's COLDVIDS: the objects the SAI made
+    at start), which forwards on every port whatever spanning tree holds
+    (docs/drivers/sonic.md 11.44)."""
+    s(name)
+    try:
+        cold = DB.get_all("ASIC_DB", "COLDVIDS")
+    except Exception:
+        cold = {}
+    out = {}
+    for k in table("ASIC_DB", ["ASIC_STATE:SAI_OBJECT_TYPE_VLAN:*"]).items():
+        f = k[1]
+        vid = f.get("SAI_VLAN_ATTR_VLAN_ID", "")
+        if vid:
+            inst = f.get("SAI_VLAN_ATTR_STP_INSTANCE", "")
+            out["Vlan" + vid] = {"stp": "own" if inst and inst not in cold else "default"}
+    dump(out)
+
+
+vlan_stp("asic_vlan_stp")
+
 # Port isolation, port security and egress shaping (docs/drivers/sonic.md
 # 11.12): the driver's isolation group, the provisioned FDB entries (only
 # provisioning writes APPL_DB FDB_TABLE; learnt MACs are STATE_DB's), the
@@ -502,12 +527,13 @@ try:
     sys.stdout.write(json.dumps(_l2, sort_keys=True) + "\n")
 except Exception:
     sys.stdout.write("error\n")
-# The fan floor (fan.go, docs/drivers/sonic.md 11.14): on a platform whose
+# The fan table (fan.go, docs/drivers/sonic.md 11.15): on a platform whose
 # fan control is fancontrol, the airflow the boot script detected and, for
 # the platform's fancontrol, its fancontrol-<airflow> (copied over it at
 # boot) and pmon's running /etc/fancontrol, the per-PWM values of the lines
-# the fan modes set, each as its distinct values joined by ",". Empty on a
-# platform without the files (the VS).
+# the fan modes set (FCTEMPS is the sensor file each PWM follows), each as
+# its distinct values joined by ",". Empty on a platform without the files
+# (the VS).
 s("fancontrol")
 _fc = {}
 try:
@@ -525,7 +551,7 @@ try:
             _v = {}
             for _l in body.splitlines():
                 _k, _eq, _rest = _l.partition("=")
-                if _eq and _k in ("MINTEMP", "MINSTART", "MINSTOP", "MINPWM", "MAXTEMP", "MAXPWM"):
+                if _eq and _k in ("FCTEMPS", "MINTEMP", "MAXTEMP", "THYST", "MINSTART", "MINSTOP", "MINPWM", "MAXPWM"):
                     _v[_k] = ",".join(sorted(set(_t.rpartition("=")[2] for _t in _rest.split())))
             return _v
         _names = ["fancontrol"] + (["fancontrol-" + _fc["airflow"]] if _fc.get("airflow") else [])

@@ -4293,7 +4293,7 @@ deb that carries a changed `l2d.py` restarts l2d, and the restart adopts
 mstpd -- `stp_up` finds it running, `stp_state` already 2 and `Bridge` already
 mstpd's, so nothing is started, `addbridge` is skipped and no sysfs is
 written; the first sync rewrites each port's kernel state (the state it
-holds) and re-maps the VLANs after the settle (`TestL2dRestartAdoptsRunningMstpd`,
+holds) and re-maps the VLANs (after a 6 s settle until 2026-11-26, at once since: §11.44) (`TestL2dRestartAdoptsRunningMstpd`,
 from the capture with l2d running). **mstpd's liveness is read in-process**
 (`/run/mstpd.pid` and `/proc/<pid>/comm`, else a `/proc` scan), not with
 `pidof`: sysvinit's pidof logs a process that exits between its `/proc`
@@ -4409,7 +4409,7 @@ switch:
 | mstpd built on the switch with `build-mstpd.sh` (twice, by hand) | static, identical BuildIDs, `mstpd -V` 0.2.0; with libtool installed the link went dynamic against musl's loader, hence the `INTERP` check |
 | `COPP_TRAP\|stp` alone | `COPP_TRAP_TABLE\|stp` installed, `queue4_group1` = `bgp,bgpv6,lacp,stp`; the core's RSTP BPDUs (802.1w, every 2 s) on Ethernet0's netdev (tcpdump shows them tagged 4094; mstpd parses them, below) |
 | l2d starts mstpd on `Bridge` | `stp_state` 2; designated root the ECS (`2.000.<its MAC>`, 8192), root port Ethernet0, path cost 200; Ethernet0 blocking → learning → forwarding 1.5 s after start |
-| port states, then the VLAN | after the 6 s settle: a new SAI STP object, 32 `STP_PORT` objects (Ethernet0 FORWARDING, the 31 down ports BLOCKING), Vlan4094's `SAI_VLAN_ATTR_STP_INSTANCE` on it; the FDB stayed full (145 entries), the gateway answered |
+| port states, then the VLAN | after the 6 s settle (gone since 2026-11-26, §11.44): a new SAI STP object, 32 `STP_PORT` objects (Ethernet0 FORWARDING, the 31 down ports BLOCKING), Vlan4094's `SAI_VLAN_ATTR_STP_INSTANCE` on it; the FDB stayed full (145 entries), the gateway answered |
 | l2d restarted, mstpd kept (`KillMode=process`) | the same mstpd adopted, no port transition, the mapping re-asserted (a restart that also restarts mstpd cost Ethernet0 0.4 s) |
 | a topology change: a veth port added to `Bridge` (kernel only), non-edge, forwarding after the timers | mstpd's TC count 1 → 2, mstpd flushed Ethernet0, l2d wrote `STP_FASTAGEING_FLUSH_TABLE:Vlan4094`: the ASIC's FDB 150 → 20 entries, 58 six seconds later |
 | BPDU guard on the veth port, one inferior BPDU (root 61440, never a root candidate) injected from its peer | `bpdu guard error yes`, the port shut (admin down); `ip link set up` cleared the error |
@@ -6312,42 +6312,54 @@ shape, because it is true and a later controller may store it. Driving
 the mode from the UI once the controller keeps it for a switch is
 [TechBlueprints/disunified#2](https://github.com/TechBlueprints/disunified/issues/2).
 
-**The floors** (`fan.go`), on every one of the ten PWMs of the platform's
-fancontrol table, `x86_64-cel_seastone-r0` with F2B airflow only:
+**The tables** (`fan.go`), on every one of the ten PWMs of the platform's
+fancontrol table, `x86_64-cel_seastone-r0` with F2B airflow only. fancontrol
+follows one temperature per PWM; a mode names that sensor, the ramp over it
+and the floor:
 
-| Mode | MINTEMP | MINSTOP / MINPWM | Duty at the floor | Source |
-|---|---|---|---|---|
-| Default | 26 | 89 | 35 % | the stock 2017 table (the lines patch 0012 removed) |
-| Quiet | 35 | 64 | 25 % | measured as the LAN's hub, 2026-11-24 (below); 20 % (PWM 51, patch 0012) until then |
+| Mode | Sensor (`FCTEMPS`) | MINTEMP - MAXTEMP | THYST | MINSTOP / MINPWM | Duty at the floor | Source |
+|---|---|---|---|---|---|---|
+| Default | the intake, front-panel sensor 1 (`5-0048`) | 26 - 45 | 3 | 89 | 35 % | the stock 2017 table (the lines patch 0012 removed) |
+| Quiet | the board sensor beside the switch chip, the platform's "ASIC temp sensor" (`7-004a`) | 61 - 68 | 1 | 64 | 25 % | since 2026-11-25 (below). Until then the intake, 35 - 45, with the same floor; 20 % (PWM 51, patch 0012) until 2026-11-24 |
 
 Each mode's floor is the operator's to set: `options.fan_floor_default` and
 `options.fan_floor_quiet`, a percentage of full duty from 20 to 100 (PWM =
-the percentage of 255, rounded: 20 % = 51, 30 % = 77). The mode's MINTEMP
-stays. Below 20 % is refused at start: 15 % ran the ASIC past 62 °C on the
-bench without levelling.
+the percentage of 255, rounded: 20 % = 51, 30 % = 77). Below 20 % is refused
+at start: 15 % ran the ASIC past 62 °C on the bench without levelling. So is
+each mode's ramp: `options.fan_ramp_default` and `options.fan_ramp_quiet`,
+`<start>-<full>` in whole °C at the mode's sensor (`fan_ramp_quiet: 58-66`).
+A ramp is refused at start unless it spans 5 °C or more and reaches full
+speed under the platform's high threshold for the sensor: Quiet from
+40 °C, full by 68 °C (the threshold is 70); Default from 20 °C, full by
+48 °C (the intake's is 50).
 
-MINSTART 89, MAXTEMP 45, MAXPWM 255 and the hysteresis are the same in
-both; thermalctld's policies are untouched. A B2F unit offers nothing
-(nothing was measured on one) and logs why once; so does any other
-platform, and the VS has no table at all.
+MINSTART 89 and MAXPWM 255 are the same in both; thermalctld's policies are
+untouched. A B2F unit offers nothing (nothing was measured on one) and logs
+why once; so does any other platform, and the VS has no table at all.
 
 **Read and write.** `collect.py`'s `fancontrol` section prints the airflow
-the boot script recorded (`fan_airflow`) and the floor lines of
+the boot script recorded (`fan_airflow`) and the lines a mode sets (`FCTEMPS`, `MINTEMP`,
+`MAXTEMP`, `THYST`, `MINSTOP`, `MINPWM`) of
 `fancontrol`, `fancontrol-<airflow>` and pmon's running `/etc/fancontrol`
-(`docker exec pmon cat`); the mode is the one all three match, so a file
-out of step (a hand-set 25 % in pmon, a boot file left at stock) reads as
-none and the configured mode is written again. The write rewrites
+(`docker exec pmon cat`); the mode is the one all three match on every
+line, so a file out of step (a hand-set 25 % in pmon, a boot file left at
+stock, a table still on the other sensor) reads as none and the configured
+mode is written again. The write rewrites
 `fancontrol-<airflow>` in place (the file `/etc/init.d/fancontrol.sh`
 copies over `fancontrol` at every boot), copies it over `fancontrol` and
 into pmon, and restarts only fancontrol there (`docker exec pmon
-supervisorctl restart fancontrol`). Patch 0012 stays: an image built from
-the kit boots at Quiet, and `fan_mode` moves it from there.
+supervisorctl restart fancontrol`). Nothing is written unless pmon can read
+the sensor the table names, and after the restart the script checks that
+one fancontrol runs (below). Patch 0012 stays: an image built from the kit
+boots on its intake table at 20 %, which is no mode, and the bridge's first
+cycle writes the configured one.
 
-Fixture: `sonic-igmp-202511.20261106-f2e25f54c/collect-fan.txt` (the DX010
-at 20 %, Quiet when it was taken; the tests read it under
-`fan_floor_quiet` 20, and under the driver's own floors as no mode);
-`fan_test.go`, and through the loop `TestReplaySonicFanMode`
-(a bridge restart included).
+Fixtures: `sonic-igmp-202511.20261116-6c8eb1cf7/collect-fan-intake.txt`
+(the DX010 on 2026-11-25, on the intake table Quiet wrote until that day:
+no mode now) and `sonic-igmp-202511.20261106-f2e25f54c/collect-fan.txt`
+(2026-11-07, from a collector that read neither the sensor nor the
+hysteresis line: no mode either); `fan_test.go`, and through the loop
+`TestReplaySonicFanMode` (a bridge restart included).
 
 **Verified live on the DX010, 2026-11-07 20:48-21:07 MST** (deb
 `f40f47f`, image `igmp-202511.20261106-f2e25f54c`, room ~24 °C at the
@@ -6398,6 +6410,127 @@ drawers alternating 26 % and 31 %). `ps -eo pid,lstart,args | grep
 than `show platform fan`. And **an image from the kit still boots at 20 %**
 (patch 0012): the bridge's first cycle reads no mode and writes the
 configured floor.
+
+**Quiet follows the sensor beside the switch chip (2026-11-25).** A day
+after the floor moved, the rack got warmer: the intake read 33 °C, the fans
+sat on the 25 % floor, and the platform's "ASIC temp sensor" read 67.9 °C
+against its 70 °C high threshold, with the rear-panel sensor 1 at 47.5 °C
+against 50. The intake table could not help:
+it holds the floor up to 35 °C at the intake, and the chip is no input to
+it. The chip follows the air the switch breathes, not that table:
+
+| Fan duty | Chip | Intake | When |
+|---|---|---|---|
+| 25 % (PWM 64) | 58.5-60.1 °C | 27.1-27.9 °C | the night of 2026-11-24 |
+| 25 % (PWM 64) | 67.4-68.4 °C | 33.0 °C | 2026-11-25, the rack warm |
+
+So Quiet now names that sensor (`7-004a`, an lm75b like the intake's) in
+`FCTEMPS`, with a ramp in its degrees. Default stays the stock table on the
+intake: it is the platform's own, and its 35 % floor and 26 °C start
+already run the chip far cooler.
+
+*What the sensor is, and is not.* It is a board sensor near the chip, not
+the die. The chip's own eight monitors (`sudo bcmcmd "show temp" <
+/dev/null`; each read clears the peak it prints) read 91.5-95.9 °C,
+average 93.0, while the board sensor read 67.9 °C: about 25 °C apart at
+25 % duty with the rack warm. The 70 °C high and 75 °C critical thresholds
+are the platform's own for that board sensor (`sensors.conf` `temp1_max
+70` on `lm75b-i2c-*-4a`; the platform's `thermal.py`), not a figure from
+the chip's specification, and no such figure was read here. fancontrol
+reads a file, and the die's monitors have none (STATE_DB's
+`ASIC_TEMPERATURE_INFO` is all zeros on this SAI), so the board sensor is
+the input and the die is what a measurement checks beside it.
+
+*How this fancontrol ramps.* pmon's `/usr/sbin/fancontrol` is not Debian's
+stock script: it applies `THYST`. Read there, and run on a Mac against a
+temperature sweep with its own `UpdateFanSpeeds` function and a 61-68 table
+with hysteresis 1:
+
+- warming, the duty stays on the floor up to `MINTEMP` and then follows a
+  straight line to `MAXPWM` at `MAXTEMP` (62 °C: PWM 91; 64: 145; 66: 200;
+  68: 255);
+- cooling, it follows the same line `THYST` degrees behind: full until
+  `MAXTEMP - THYST`, back on the floor at `MINTEMP - THYST` (66 °C on the
+  way down gives 67's 227; 60 °C the floor). Between the two lines the duty
+  does not move, so a reading that wanders by less than `THYST` changes
+  nothing;
+- `MINSTOP` is read and never used; `MINPWM` is the floor;
+- a sensor that cannot be read ends fancontrol through its `restorefans`
+  (every PWM to 255), and at a start a missing sensor file ends it before
+  it touches a PWM. Either way the fans are left at full, never at the
+  last duty.
+
+*The curve.* Quiet is 25 % until the chip reaches 61 °C, 10.7 points of
+duty per degree above that, and full at 68 °C; on the way down it is one
+degree behind, on the floor again at 60 °C. Why these:
+
+- **61 °C to start**: in a cool room the sensor settles at 58.5-60.1 °C on
+  the floor, so the fans stay there. It is the lowest start that leaves
+  them on the floor in a cool room, not a figure from what the chip
+  tolerates. The ramp is steep, so the start is in effect the temperature
+  the fans hold: a cooler chip is a lower start (`fan_ramp_quiet`), with
+  the fans above the floor in every room.
+- **68 °C for full**: two degrees under the high threshold, so the
+  platform's own policy (next) is a backstop and not the control.
+- **Hysteresis 1** (the stock tables have 3): with 3 the fans return to
+  the floor only at 58 °C, which the chip does not reach on the floor in a
+  cool room, so they would rest a few points above it after every warm
+  spell. One degree is eight of the sensor's 0.125 °C steps, enough that
+  a flickering reading moves nothing.
+- Where the warm rack settles is an estimate from four readings taken at
+  different intakes. A power-law fit of the three measured floors (the
+  sensor's rise over the intake goes as duty to the -1.1) says 60.6-61.5 °C
+  with the fans near 31 %; putting the readings at one intake first (the
+  two 25 % rows give about 1.5 °C of sensor per 1 °C of intake, so 30 %
+  with the rack warm is about 64 °C) says about 62 °C near 35 %. A model
+  of the loop with the fit, a four-minute chip lag and a sensor lag
+  settled without cycling. The measurement decides.
+
+*The platform's thermal policy* (`thermal_policy.json`, the platform's
+`thermal_manager.py` and `thermal_infos.py`, thermalctld's 60 s loop; read,
+not seen happen):
+
+- any sensor **above** its high threshold: `service fancontrol stop`. The
+  init script signals the process the pid file names, fancontrol's trap
+  sets every PWM to 255 and exits 0, and supervisord (`autorestart
+  unexpected`) leaves it stopped. The fans stay at full;
+- any sensor above its critical threshold (75 °C, every sensor): the
+  platform's power cycle;
+- every sensor good and every fan present and good: `service fancontrol
+  start`, **every minute**. With the pid file naming a running process it
+  does nothing; after a stop it starts fancontrol again, outside
+  supervisord (supervisord keeps showing it `EXITED`).
+
+That every-minute start is where a second fancontrol comes from (the two
+that fought on 2026-11-24): fancontrol removes its pid file as it stops and
+writes it about a second into its start, and its own check for a running
+one tests the file's name instead of its contents, so it never refuses. A
+`supervisorctl restart` that crosses thermalctld's minute, or one made
+after the policy brought fancontrol back outside supervisord, leaves two.
+The policy's stop then ends only the one the pid file names. So after its
+restart the driver's script lists the fancontrol processes in pmon that
+are not another one's child, ends any that is not supervisord's, and puts
+supervisord's pid back in the pid file; it fails if that does not leave
+exactly one.
+
+*The rear-panel sensor.* A chip-only table does not watch rear-panel
+sensor 1 (high threshold 50 °C). On an F2B unit it reads the air after the
+chassis has heated it, so its rise over the intake falls with the airflow
+as the chip's does: the duty the chip asks for lowers both. Where that
+stops being enough (by the same fit, an intake near 40 °C, where the chip
+table runs about 40 % and the old intake table ran 62 %) the policy above
+takes over: full speed until the sensor is under 50 °C again, then
+fancontrol restarted. That is noise in steps, not a risk to the switch: the
+power cycle is at 75 °C. fancontrol has no "highest of several sensors".
+
+*Image patch 0012* still boots a kit image on the intake table at 20 %.
+It should follow the chip table once that has run for a while; until then
+the bridge's first cycle replaces it.
+
+Not yet applied to the DX010 when this was written: built and
+fixture-tested, the write script's file rewrite run on a copy of the
+switch's table, its sensor check and its process listing run on the switch
+(one process, the pid file naming it).
 
 ### 11.16 Routed ports and aggregates, DHCP fixed IPs, and VRRP (2026-11-08)
 
@@ -11317,6 +11450,191 @@ DAC's far ends), so a non-zero count needs a cabled lane.
 
 **Left:** building 0001 into an image, and an install, which is a reboot.
 The driver's re-send then has nothing to do.
+
+### 11.44 A VLAN in the default STP instance: the windows, and closing them (2026-11-26)
+
+**The question** (Clint, after §11.43): does a port that spanning tree holds
+blocking now block everything, VLAN traffic included? It does once each
+VLAN is in its own STP instance. It did not in the windows below, where a
+VLAN was still in the switch's default instance. Those windows were real.
+The longest were 2.0-2.7 s at a boot and 0.7-1.7 s for a VLAN made at run
+time. Both are closed now, without an image change. A residue of a few tens
+of milliseconds at a boot or a swss restart remains. No link has been up
+during it on any boot measured, and only orchagent could close it.
+
+#### 11.44.1 What the source and the chip say
+
+- **A VLAN is born in the default instance.** portsorch's `addVlan`
+  (sonic-swss 202511 `orchagent/portsorch.cpp` 7381-7420) creates the SAI
+  VLAN with its id alone. StpOrch never writes a port state into the
+  default instance (`m_defaultStpId`, `stporch.cpp` 37). A VLAN moves out
+  of it only by an `STP_VLAN_INSTANCE_TABLE` row (`addVlanToStpInstance`,
+  115-163), and back into it when the row goes.
+- **The default instance forwards on every port.** On the DX010, read-only:
+  `bcmcmd "stg stp 1"` lists `Forward: ce,...`, every 100G port, while each
+  mapped VLAN's STG lists the ports mstpd holds as `Block`. So a member of
+  a VLAN in STG 1 forwards in the chip whatever mstpd holds, a blocking
+  port included. The kernel is not the gap. Its port state applies to every
+  VLAN, and mstpd holds it from the moment l2d takes the bridge.
+- **A port with no state in a VLAN's own instance blocks.** `addStpPort`
+  creates every STP port `BLOCKING` (`stporch.cpp` 244-245). A port with no
+  STP port at all reads Disable in its STG, as STG 0 does for every port.
+  So a port new to the Bridge, in a VLAN that is already mapped, fails
+  closed until l2d writes its state. l2d's netlink handler does that within
+  milliseconds.
+- **VLANs and members exist only once every port is ready.** portsorch
+  takes `VLAN_TABLE` and `VLAN_MEMBER_TABLE` only after `allPortsReady()`
+  (`portsorch.cpp` 6492-6505), and StpOrch waits for the same
+  (`stporch.cpp` 578). At a boot, then, l2d can map a VLAN as soon as it is
+  in the chip.
+- **ASIC_DB tells the two instances apart.** A VLAN's
+  `SAI_VLAN_ATTR_STP_INSTANCE` is absent until it is first mapped. The
+  default instance is among the objects the SAI made at start, and those
+  are listed in `ASIC_DB` hash `COLDVIDS` (`oid:...` -> `SAI_OBJECT_TYPE_STP`,
+  read on the DX010).
+
+#### 11.44.2 The windows, measured
+
+Read-only, from the DX010's syslog of every boot since 2026-11-01
+(`docs/fixtures/sonic-igmp-202511.20261116-6c8eb1cf7/stp-map-boots-20261126.txt`),
+and on the lab VS (the kit's `igmp-202511.20261101-de9675d44` under KVM on
+the build VM). On the VS, l2d ran as the driver installs it, with the
+DX010's own mstpd binary, under a Redis `MONITOR`. Its reduced timelines
+are `docs/fixtures/sonic-vs-igmp-202511.20261101-de9675d44/vlan-stp-order-20261126.txt`
+(the scripts: `contrib/sonic-image/vs-vlan-map/`). A third swss restart, for
+the old l2d, was refused by systemd's start limit. The DX010's syslog has that case.
+
+| Window | Cause | Measured | Now |
+|---|---|---|---|
+| A VLAN made at run time, given a member before l2d's next pass | the driver adds members right after `config vlan add`; l2d looks every 2 s | VS, a port already in the Bridge: 0.70, 0.82, 1.71 s. VS, a port new to the Bridge: 43, 52 ms (its join wakes l2d). DX010 logs, members before the mapping: 0.97 s (2026-11-03, a test cage), 0.26 and 0.32 s (2026-11-14, a test cage), 5-50 ms (2026-11-16, cage 3's lanes, each new to the Bridge). Bound: 2 s plus `map_vlan`'s wait of up to 10 s. Unbounded while a bridge port had no state written (a PortChannel waiting for `repair_strays`): `map_vlan` returned and the VLAN stayed in the default instance | 0 (VS, three runs): the member is added after the mapping, which came 0.10-0.12 s after the VLAN |
+| A boot | l2d mapped every VLAN only after a 6 s settle following "spanning tree on" (6.7-7.8 s after it, measured); the first link comes 4.2-6.2 s after the first VLAN member (5.1-6.2 s on 202511) | 202511 boots: 1.99-2.71 s (five boots, 2026-11-14/15). 202505 boots: 2.65-4.01 s. 0 when the links came later (2026-11-12, 2026-11-24) | the mapping comes in l2d's first pass (rig: 0.00 s). The first link is seconds later |
+| A swss restart | the same settle, from "Bridge was recreated" | 2.63 s (2026-11-02). 0.02 s (2026-11-18: StpOrch took no state for 15 s, below, and the links came up with it) | VS: Vlan4094 in its own instance 72 ms after orchagent made it, 31 ms after its first member, no link yet |
+| StpOrch late with the states | `map_vlan` waited 10 s per VLAN and pass, then left the VLAN unmapped | 2026-11-18: "ASIC holds 0 STP ports, expected 232" for 10 s. The VLANs stayed in the default instance until 23:01:05 | mapped after one 2 s wait for all VLANs. A port whose state is late blocks in the new instance until it lands |
+| "ASIC lost STP ports" rewrite | the chip lost the instances under a running l2d | once, 2026-11-01, at an l2d start, nothing forwarding | the remap is in the same pass as before. Source: up to one 2 s pass between the loss and the rewrite |
+
+Not windows: a VLAN with no member forwards nothing. A restart of l2d
+alone keeps the chip's mapping (the APPL_DB rows stay), so it opens none.
+A port joining a VLAN that is already mapped blocks until its state is
+written (11.44.1).
+
+#### 11.44.3 The fix
+
+**The driver** (`stpwait.go`). A port batch that adds a member to a VLAN
+the chip does not yet hold in an instance of its own starts with two lines.
+The first, `sudo systemctl reload disunified-l2d`, makes l2d run a pass now.
+The second, `stpMapWait`, a read-only Python line, waits until ASIC_DB
+shows each such VLAN with an STP instance that is not in `COLDVIDS`. The
+wait also passes when l2d's STATE_DB row says spanning tree is off. After
+20 s it fails the batch before any member is added, with the reason. The
+loop retries on the next cycle. The VLANs come from the plan's own member
+adds (`plan.joins`), less those `collect.py`'s new `asic_vlan_stp` section
+read as `own`. A VLAN made since the last collect is never `own`. A capture
+without the section takes its VLANs as `own`. The wait is planned only
+where l2d's installed config runs spanning tree and the image has no STP
+daemon of its own. Live, on the DX010, the same line passed at once for
+Vlan4094 and timed out for a VLAN that does not exist (read-only).
+
+**l2d**, which also covers VLANs nobody's batch made:
+
+- No settle. A VLAN is mapped at the first pass that finds it in the chip.
+  The settle kept the uplink forwarding while a fresh mstpd converged. That
+  helps only when spanning tree is turned on while traffic flows. Then the
+  uplink now blocks until mstpd makes it the root port, at the root's next
+  BPDU (hello 2 s), or on the timers a non-edge port toward a peer without
+  STP runs anyway. A first enable's dead-man confirm retries for 50 s
+  (`confirmL2`). At a boot or a swss restart no port has link at that point
+  (11.44.2), so the settle bought nothing there.
+- `map_vlans` waits once, up to `MAP_WAIT` = 2 s, for the states to reach
+  the chip, and then maps every unmapped VLAN regardless. A port whose state
+  is not there blocks in the new instance until it lands. A VLAN mapped
+  ahead of its states is logged at WARNING with the count.
+- While a VLAN CONFIG_DB has is unmapped, `sync_stp` runs every 0.2 s, for
+  up to 30 s per VLAN. Before such a pass, l2d checks that the Bridge is
+  still in user-space STP. If it is not (swss recreated it), the full pass
+  runs at once. The first VS run, without that check, mapped the new
+  Bridge's VLAN with the kernel's STP-less states for 1.6 s.
+- The ASIC floor (the "lost STP ports" check) follows what the chip took,
+  never above what was written. Without that, a VLAN mapped ahead of its
+  states would read as a loss on the next pass.
+
+**What it costs.** A batch adding a member to a new VLAN waits for the
+mapping: 0.10-0.12 s on the VS, plus the Python start (about 0.15 s). A
+StpOrch that stalls while links are up now blocks the uplink until it
+catches up. That is the closed side. It cost nothing on 2026-11-18, when
+the links came up with the states. The rig's hypothetical 15 s stall with
+links at 3 s holds the uplink for 12 s.
+
+#### 11.44.4 What remains, and the image patch that would close it
+
+Between portsorch creating a VLAN member and l2d's mapping, the member is
+in the default instance. On the VS that took 31 ms after a swss restart.
+The member exists only after `allPortsReady`, and the links come up
+seconds after that (4.2 s at the soonest, 5.1 s on 202511, 11.44.2), so no frame has crossed
+in it on any boot measured. Only orchagent can close it: a VLAN would need
+to be born in an instance that blocks. The patch idea, not built:
+`PortsOrch::addVlan` (`portsorch.cpp` 7388-7395) creates the VLAN with
+`SAI_VLAN_ATTR_STP_INSTANCE` set to a holding instance. StpOrch would
+create that instance at start (`StpOrch::StpOrch`, `stporch.cpp` 17-43,
+after `m_defaultStpId`), with no STP port, so every port in it is Disable.
+It would do so only while an external STP daemon owns the bridge: a
+`STP|GLOBAL` mode, or the presence of l2d's rows. l2d's `map_vlan` then
+moves the VLAN out of the holding instance exactly as it moves it out of
+the default one. `removeVlanFromStpInstance` (165-204) would return a VLAN
+to the holding instance, not the default, while that mode is on.
+
+#### 11.44.5 Tests
+
+- `stpwait_test.go` (the 202511 capture, l2d's RSTP on): a member of a new
+  VLAN comes after the two wait lines, and the FixtureRunner records no
+  membership added while its VLAN was unmapped (`UnmappedJoins`). A member
+  of a VLAN that was mapped has no wait. With l2d mapping nothing, the batch
+  stops at the wait, adds no member, and goes through on the next cycle.
+  With STP off, nothing waits.
+- `TestReplaySonicDX010VLANPrune`: the DX010's own session of 2026-11-15
+  (Vlan4010 made, port 20 tagged in it at once) now waits between the two.
+- Mutation: with `stpWaits` returning nothing, all three fail, including
+  the replay (`UnmappedJoins [Vlan4010 Ethernet76]`).
+- `l2d_vlan_map_test.go` with `testdata/l2d_vlan_map.py`: orchagent and the
+  chip modelled over the DX010's captured STP tables, in simulated time.
+  - Boot: the new l2d maps at 0.00 s and nothing opens. The old one maps at
+    6.03 s and opens 1.31 s on the blocking cage.
+  - StpOrch 15 s late: the new l2d maps both VLANs at 2.05 s. The old one
+    left the cage forwarding for the whole run.
+  - Run time: the old order opens 1.71 s with either l2d. The new order
+    opens nothing.
+  Run against the old `l2d.py`, both l2d tests fail.
+- `go vet ./...`, `go test ./...` pass.
+
+What only the DX010 can show is the chip itself: the VS's data plane is the
+kernel bridge, so it shows ASIC_DB's order and not Broadcom's STGs. The
+hand test (not run: it needs Clint's yes).
+
+1. Take the lock on the switch with noclobber, as `internal/drivers/sonic/CLAUDE.md` says.
+2. Read link, module presence and LLDP for two free cages (A, B).
+3. Cable one DAC between A and B, both admin up. mstpd makes one of them
+   Backup (discarding).
+4. Start a Redis `MONITOR` filtered to `VLAN|STP`, and a loop of
+   `bcmcmd "vlan show 3997"` / `"stg stp <stg>"` with timestamps (each
+   call takes about 0.8 s, `< /dev/null`).
+5. Run the new order by hand: `config vlan add 3997`, the two wait lines,
+   `config vlan member add 3997` for A and for B.
+6. Expect: no sample shows Vlan3997 in STG 1 while B is its member. B is
+   `Block` in Vlan3997's own STG from its first sample.
+7. Remove the members, then the VLAN, then the DAC. Un-pin the cages'
+   auto edge (CLAUDE.md, the `reset-auto-edge` call). Release the lock.
+
+The old order is not run. On a looped pair a broadcast in the window would
+circle at line rate.
+
+**Deploy.** l2d is embedded in the bridge and reinstalled when its sha
+changes, which restarts the unit. The restart adopts mstpd, and the chip
+keeps its mapping (11.44.2), so it opens no window and changes no state.
+The DX010 runs `0.0.0+20261125.c972853` from the unmerged
+`claude/lane-order-2-1cfeee`, which lacks main's 0fac7d7 and 86e77cf (the
+fan's Quiet sensor). A deb with this fix must be built from a tree holding
+that branch, main and this branch. All three merge without conflict
+(checked with `git merge-tree`, 2026-11-26). A main-based deb alone would
+take the lane-order fixes off the switch.
 
 ## 12. The bridge on the switch itself (2026-11-02)
 

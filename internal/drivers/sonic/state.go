@@ -2,6 +2,7 @@ package sonic
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -143,6 +144,14 @@ type swState struct {
 	// a removal orchagent refused, which leaves the port learning nothing
 	// (§8.15). Read-only, shared by clones.
 	bridgeDown map[string]bool
+	// stpOwn are the VLANs the chip holds in a spanning-tree instance of
+	// their own (collect.py asic_vlan_stp, §11.44); the rest are in the
+	// switch's default instance, which forwards on every port whatever
+	// mstpd holds. A capture without the section (before 2026-11-26) takes
+	// every VLAN it has as its own: they were captured from a running
+	// switch. A VLAN made since is in none until a collect says so.
+	// Read-only, shared by clones.
+	stpOwn map[int]bool
 
 	// pf: isolation, port security, egress shapers and LLDP-MED
 	// (portfeat.go, §11.12); lagLearn is each PortChannel's CONFIG_DB
@@ -389,6 +398,18 @@ func newState(db map[string]table, sec map[string]string) *swState {
 			s.macBlockKnown, s.macBlock = true, strings.TrimSpace(m)
 		}
 	}
+	s.stpOwn = map[int]bool{}
+	if _, ok := sec["asic_vlan_stp"]; ok {
+		for k, f := range db["asic_vlan_stp"] {
+			if id, err := strconv.Atoi(strings.TrimPrefix(k, "Vlan")); err == nil && f["stp"] == "own" {
+				s.stpOwn[id] = true
+			}
+		}
+	} else {
+		for id := range s.vlans {
+			s.stpOwn[id] = true
+		}
+	}
 	for iface, f := range db["asic_bridge_port"] {
 		if f["admin"] == "false" {
 			if s.bridgeDown == nil {
@@ -467,7 +488,7 @@ func (s *swState) clone() *swState {
 		l2:       s.l2,
 		aclKnown: s.aclKnown, aclTables: map[string]aclTable{}, aclRules: map[string]map[string]string{},
 		aclStatus: s.aclStatus, aclCRM: s.aclCRM, aclCPU: s.aclCPU, aclCPUKnown: s.aclCPUKnown, macBlock: s.macBlock, macBlockKnown: s.macBlockKnown, gc: s.gc.clone(),
-		l2mcKnown: s.l2mcKnown, l2mcFeature: s.l2mcFeature, l2mc: map[string]map[string]string{}, bridgeDown: s.bridgeDown,
+		l2mcKnown: s.l2mcKnown, l2mcFeature: s.l2mcFeature, l2mc: map[string]map[string]string{}, bridgeDown: s.bridgeDown, stpOwn: s.stpOwn,
 		pf: s.pf.clone(), lagLearn: copyFields(s.lagLearn), vlanIfRows: s.vlanIfRows,
 	}
 	for k, v := range s.l2mc {
