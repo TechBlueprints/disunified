@@ -163,6 +163,17 @@ type FixtureRunner struct {
 	// 2026-11-15, sonic.md §11.25; orchACL releases them).
 	HeldLAGs map[string]bool
 
+	// The VLANs' STP instances in the chip (fixture_stpwait.go, §11.44):
+	// a VLAN `config vlan add` makes is in the default instance until a
+	// stpMapWait line has seen disunified-l2d map it. UnmappedJoins are
+	// the memberships added to such a VLAN where l2d runs spanning tree
+	// ("Vlan<id> <interface>"): each forwarded in the chip whatever mstpd
+	// held. L2dMapsNothing makes the wait time out (l2d not running).
+	stpDefault     map[string]bool
+	UnmappedJoins  []string
+	L2dMapsNothing bool
+	Nudges         int // l2dNudge lines run
+
 	mu sync.Mutex // Run may be called from the locate blink's goroutine
 }
 
@@ -567,6 +578,11 @@ func (f *FixtureRunner) apply(line string) error {
 		return f.isolationWaited(isolationWaitPort(w))
 	case bridgeWaitPort(w) != "":
 		return f.bridgeWaited(bridgeWaitPort(w))
+	case stpWaitVLANs(w) != nil:
+		return f.stpWaited(stpWaitVLANs(w))
+	case line == l2dNudge:
+		f.Nudges++
+		return nil
 	case len(w) == 4 && w[0] == "sonic-db-cli" && w[1] == "CONFIG_DB" && w[2] == "del" && strings.HasPrefix(w[3], "L2MC"):
 		return f.l2mcDel(w[3])
 	case len(w) == 5 && cmd == "config feature state":
@@ -750,6 +766,7 @@ func (f *FixtureRunner) apply(line string) error {
 			if err := f.vlanNetdev(id, true); err != nil {
 				return err
 			}
+			f.vlanMade(id)
 		}
 		return nil
 
@@ -1038,6 +1055,7 @@ func (f *FixtureRunner) vlanMemberOne(op, vid, port string, untagged bool) error
 		if untagged {
 			mode = "untagged"
 		}
+		f.memberJoined(vid, port)
 		joined := !f.inAnyVLAN(port)
 		if err := f.update("cfg_vlan_member", func(t table) error { t[k] = map[string]string{"tagging_mode": mode}; return nil }); err != nil {
 			return err
@@ -1154,7 +1172,9 @@ func (f *FixtureRunner) vlanDel(ids []string) error {
 		if err := f.vlanNetdev(id, false); err != nil {
 			return err
 		}
+		delete(f.stpDefault, id)
 	}
+	f.writeVLANSTP()
 	return nil
 }
 

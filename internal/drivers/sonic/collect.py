@@ -246,6 +246,31 @@ def bridge_ports(name):
 
 bridge_ports("asic_bridge_port")
 
+
+def vlan_stp(name):
+    """Each VLAN's spanning-tree instance in the chip, by name: {"stp":
+    "own"} once StpOrch has moved it into an instance of its own (the
+    instance disunified-l2d maps it into), {"stp": "default"} while it is in
+    the switch's default one (ASIC_DB's COLDVIDS: the objects the SAI made
+    at start), which forwards on every port whatever spanning tree holds
+    (docs/drivers/sonic.md 11.44)."""
+    s(name)
+    try:
+        cold = DB.get_all("ASIC_DB", "COLDVIDS")
+    except Exception:
+        cold = {}
+    out = {}
+    for k in table("ASIC_DB", ["ASIC_STATE:SAI_OBJECT_TYPE_VLAN:*"]).items():
+        f = k[1]
+        vid = f.get("SAI_VLAN_ATTR_VLAN_ID", "")
+        if vid:
+            inst = f.get("SAI_VLAN_ATTR_STP_INSTANCE", "")
+            out["Vlan" + vid] = {"stp": "own" if inst and inst not in cold else "default"}
+    dump(out)
+
+
+vlan_stp("asic_vlan_stp")
+
 # Port isolation, port security and egress shaping (docs/drivers/sonic.md
 # 11.12): the driver's isolation group, the provisioned FDB entries (only
 # provisioning writes APPL_DB FDB_TABLE; learnt MACs are STATE_DB's), the

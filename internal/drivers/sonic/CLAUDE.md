@@ -1070,6 +1070,35 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     holds none in).
   - **Only an up port triggers it**: a down port is already disabled, so
     leaving makes no state change (Ethernet4 was clean, Ethernet0 not).
+- **A VLAN is born in the default STP instance, which forwards on every
+  port (`stpwait.go`, `l2d.py` `map_vlans`, `docs/drivers/sonic.md` §11.44,
+  2026-11-26).** portsorch creates it with its id alone; `bcmcmd "stg stp 1"`
+  on the DX010 reads `Forward: ce,...`, so a member there forwards in the
+  chip whatever mstpd holds. Measured: 2.0-2.7 s for the first linked port
+  at each 202511 boot (l2d's 6 s settle), 0.7-1.7 s on the VS for a VLAN
+  made and given a member at once. Facts that cost time:
+  - **The driver waits, l2d maps at once.** A port batch adding a member to
+    a VLAN not `own` in `collect.py`'s `asic_vlan_stp` starts with
+    `l2dNudge` and `stpMapWait`, and fails before the member after 20 s.
+    l2d has no settle, maps every VLAN after one 2 s wait for the states
+    whether or not they landed, and polls every 0.2 s while a CONFIG_DB VLAN
+    is unmapped.
+  - **ASIC_DB tells the instances apart by `COLDVIDS`**: the default STP
+    object is listed there as `SAI_OBJECT_TYPE_STP`; a VLAN never mapped has
+    no `SAI_VLAN_ATTR_STP_INSTANCE` at all.
+  - **A port new to the Bridge wakes l2d (its netlink join); one already in
+    it does not**: on the VS the window was 43-52 ms for the first and up to
+    1.7 s for the second. Test with a port that is already a member.
+  - **A quick pass after a swss restart must check `stp_state` first**:
+    the recreated Bridge has 0 until the full pass takes it, and a VLAN mapped
+    then got the STP-less kernel's forwarding states (VS, 1.6 s).
+  - **VLANs and members exist only after `allPortsReady`**, and the DX010's
+    first link came 4.2-6.2 s after the first member at every boot: at a
+    boot l2d's mapping wins without an image change. Closing the last tens of
+    milliseconds needs orchagent (a holding instance, the patch idea in
+    §11.44.4).
+  - **The VS refuses a third swss restart within minutes**
+    (`start-limit-hit`; `systemctl reset-failed swss`).
 - **A deleted VLAN's STP instance can come back with no VLAN (`l2d.py`
   `forget_vlan`, `repair_orphans`, `unmap_instance`; `docs/drivers/sonic.md`
   §11.35, 2026-11-15).** portsorch's `removeVlan` removes the instance and

@@ -1,0 +1,24 @@
+# The DX010's boots and swss restarts in its syslog (read-only, 2026-11-26), reduced to the times that
+# matter for docs/drivers/sonic.md 11.44. Each row, in seconds after orchagent's first VLAN member
+# (swss#orchagent addVlanMember): disunified-l2d's "spanning tree on", the first port oper up
+# (updatePortOperStatus ... down to up) and which port, l2d's first "Vlan<id> in STP instance", and
+# the window: how long that first linked port was in the chip while every VLAN was still in the
+# default STP instance (the mapping minus the link, 0 when the mapping came first). Episodes whose
+# l2d lines are stamped on another clock than orchagent's are left out.
+# date        what           stp_on  first_up  port          mapped  window
+2026-11-01  boot             1.03      5.03  Ethernet0       9.04    4.01
+2026-11-01  boot             1.24      4.48  Ethernet0       7.83    3.34
+2026-11-01  boot             1.10      4.52  Ethernet0       7.63    3.12
+2026-11-01  boot             0.39      4.48  Ethernet0       7.13    2.65
+2026-11-01  boot             0.73      4.42  Ethernet0       7.71    3.28
+2026-11-01  boot             0.38      4.22  Ethernet0       7.51    3.29
+2026-11-02  boot             1.03      4.40  Ethernet0       7.70    3.30
+2026-11-02  swss restart    -5.99      7.26  Ethernet0       9.89    2.63
+2026-11-12  boot             0.58     33.58  Ethernet0       7.95    0.00
+2026-11-14  boot             0.45      6.07  Ethernet0       8.26    2.19
+2026-11-14  boot             0.79      6.24  Ethernet0       8.46    2.21
+2026-11-14  boot             0.31      5.30  Ethernet0       7.40    2.10
+2026-11-14  boot             0.45      5.18  Ethernet0       7.17    1.99
+2026-11-15  boot             0.26      5.09  Ethernet0       7.80    2.71
+2026-11-18  swss restart    -9.71     15.16  Ethernet0      15.18    0.02
+2026-11-24  boot             0.28     99.89  Ethernet120     7.43    0.00
