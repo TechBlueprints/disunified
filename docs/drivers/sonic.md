@@ -6369,10 +6369,11 @@ cycle writes the configured one.
 Fixtures: `sonic-igmp-202511.20261116-6c8eb1cf7/collect-fan-limits.txt`
 (the DX010 on 2026-11-26 after 0015's hand install: the chip-only 61-68
 table at a 20 % floor, the five limits 50, 50, 70, 70, 70, pmon's
-fancontrol without the marker; the marker-present tests use this capture
-with `pmon_multisensor` changed to `yes`, that one field, because no
-capture of an installed 0016 exists yet),
-`collect-fan-intake.txt` beside it
+fancontrol without the marker: the fallback's capture),
+`collect-fan-multi.txt` beside it (the same day at 12:31 MST, after the live
+run below: the marker present, the five-sensor table at PWM 51 in all three
+files, every PWM on 51),
+`collect-fan-intake.txt`
 (the DX010 on 2026-11-25, on the intake table Quiet wrote until that day:
 no mode now; it has no limits, so Quiet is refused on it) and `sonic-igmp-202511.20261106-f2e25f54c/collect-fan.txt`
 (2026-11-07, from a collector that read neither the sensor nor the
@@ -6635,8 +6636,29 @@ same on both:
   and an inverted ramp each refused the file. The image's own script
   refuses the five-sensor file at its start-up file check.
 
-Not run in pmon: when this was written the patched script had not been
-installed on the switch.
+**Live on the DX010, 2026-11-26** (installed by hand with
+Clint's go-ahead; the patched script's sha256 `8d01f4b6…e343`):
+
+- 12:25:06 MST: the script went onto the host's `/usr/local/bin/fancontrol`
+  and pmon's `/usr/sbin/fancontrol`; the marker read 1, and `fancontrol
+  --check` was clean on the 61-68 table then in place.
+- 12:25:39: a bridge built from this driver (a local merge, not main)
+  started. No ping to the switch or the gateway was lost during it (150 of
+  150 each).
+- 12:26:42: the bridge wrote MINTEMP `41+41+61+61+61`, MAXTEMP
+  `50+50+70+70+70`, THYST `1+1+1+1+1` and MINPWM 51 (Clint's 20 % floor) on
+  every PWM. The three files were in step, one fancontrol ran with the pid
+  file naming it, the reconcile changed no port and nothing was logged as an
+  error. After the restart the PWMs came down from full to 59, then to the
+  floor of 51.
+- **A sensor other than the chip one drives the fans** (by hand, under the
+  switch lock): rear-panel sensor 1's (`14-0048`) `temp1_max` was written
+  46000 at 12:27:39, with the sensor at 41.5 °C. The bridge's next cycle
+  (12:28:29) logged the limit note and wrote 37-46 for that sensor. The PWMs
+  went 170, 164, 150, 136, 127 as it cooled from 41.1 to 39.3 °C, while the
+  chip sensor stayed under its 61 °C start (60.2 falling to 57.3). The limit
+  went back to 70000 at 12:29:31; the bridge's table was back at 12:30:06
+  and the PWMs on 51. One fancontrol process throughout.
 
 *The driver's table.* Each sensor's full speed is its `temp1_max` as read
 at every collect, rounded down to a whole degree: the kernel's limit, which
@@ -6665,8 +6687,8 @@ temperature the fans hold, is still 61.
   full (the policy's start each minute fails the same way). The next cycle
   writes the chip table.
 
-*What it asks for on the DX010* (the 2026-11-26 capture, Clint's 20 %
-floor, PWM 51). The readings: the intake 30.1 °C, front-panel sensor 2
+*What it asks for on the DX010* (worked out before the install from the
+first 2026-11-26 capture, Clint's 20 % floor, PWM 51). The readings: the intake 30.1 °C, front-panel sensor 2
 35.9, the chip sensor 61.25, rear-panel 1 and 2 42.9 and 42.5. Only the
 chip sensor is inside its ramp. It asks for PWM 56 (22 %) when warming into
 it, or 79 (31 %) right after a fancontrol start, which begins at full and
@@ -6678,11 +6700,30 @@ switch, on the 61-68 table, read PWM 54 and 58.
 
 - that 50 and 70 °C are what Celestica's thermal design intends, beyond
   the platform files that say so;
-- how the switch settles on the five-sensor table (no run on the switch
-  yet);
-- the patched script's run in pmon and at a boot;
-- that `fancontrol.sh install` on an image built with 0016 puts it there
-  (the platform package's own path, read, not run).
+- where the switch settles thermally on the five-sensor table: the rack
+  was open from about 11:40 that morning, so no reading since is a
+  baseline;
+- the patched script at a boot, 0015's init script at a boot, and that
+  `fancontrol.sh install` on an image built with 0016 puts the script in
+  pmon (the platform package's own path, read, not run).
+
+*The PSU fans are the supplies' own* (tested by hand 2026-11-26
+with Clint's yes, on one supply only; the other was never
+written). Each supply is a DPS-800AB-16 K on the kernel's generic pmbus
+driver. Its `FAN_CONFIG_1_2` reads 0x80 (duty mode) and `FAN_COMMAND_1` 0:
+
+- writing `fan1_target` 4500 made the kernel switch the fan to RPM mode
+  (config 0xc0, command 4496 rpm). For 60 s the fan ran at 5984-6928 rpm,
+  as before (6032-6384), so a command below the supply's own speed is not
+  followed;
+- `FAN_COMMAND_1` at 80 % in duty mode gave 14400-14650 rpm within 5 s, and
+  the supply's three sensors read 5-6 °C cooler within 30 s. Back at 0, the
+  fan returned to its own speed.
+
+So the command is a floor: it can raise the fan, never lower it. The driver
+offers no PSU fan setting. The platform code's full speed of 11000 rpm is
+low (80 % duty was about 14500 rpm), so `show platform fan`'s percentages
+for the supplies read high.
 
 ### 11.16 Routed ports and aggregates, DHCP fixed IPs, and VRRP (2026-11-08)
 

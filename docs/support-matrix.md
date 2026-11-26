@@ -693,7 +693,7 @@ fancontrol table (the intake sensor, 26-45 °C, PWM 89 = 35 %), Quiet
 follows all five board sensors since 2026-11-26, each at full speed on its
 read high limit (41-50, 41-50, 61-70, 61-70, 61-70 °C, PWM 64 = 25 %) on an
 image with the kit's fancontrol patch 0016, else the chip sensor alone
-(61-70 °C); not yet run on the switch with 0016. 61-68 on the chip sensor
+(61-70 °C); live on the DX010 since 2026-11-26 with 0016 installed by hand. 61-68 on the chip sensor
 from 2026-11-25
 (until then the intake from 35 °C; each floor settable from 20 to 100 %
 with `options.fan_floor_default` / `fan_floor_quiet`, each ramp with

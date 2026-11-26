@@ -989,7 +989,9 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   64 = 25 % (2026-11-26, Clint: 100 % right at each threshold). That needs
   the kit's fancontrol (sonic-buildimage 0016, `MULTISENSOR=1` in pmon's
   `/usr/sbin/fancontrol`, collect.py `pmon_multisensor`); without it Quiet
-  is `7-004a` alone, 61 to its limit, logged once. 61-68 on the chip sensor
+  is `7-004a` alone, 61 to its limit, logged once. Live since 2026-11-26
+  (0016 installed by hand; rear-panel sensor 1 on a lowered limit drove
+  the fans with the chip sensor under its start). 61-68 on the chip sensor
   alone 2026-11-25 to 11-26; the intake before (the fans sat on the floor
   with the chip sensor at 68 °C once the rack warmed).
   `options.fan_floor_<mode>` (percent, 20 to 100) and
@@ -1009,6 +1011,13 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     install`. A change to it is a kit patch to that file. The stock script
     refuses a `+`-joined sensor list at its start-up file check (fans left
     at full), so the write script checks the marker before writing one.
+  - **The PSU fans are the supplies' own** (DPS-800AB-16 K, generic pmbus,
+    tested on one supply 2026-11-26): `FAN_COMMAND_1` is a floor, never a
+    ceiling. `fan1_target` below the supply's own speed is ignored (the
+    kernel also switches it to RPM mode), and 80 % duty raised it to
+    ~14500 rpm. The driver offers no PSU fan setting, and the platform's
+    11000 rpm full speed makes `show platform fan`'s PSU percentages read
+    high.
   - **The "ASIC temp sensor" is a board lm75, not the die**: `sudo bcmcmd
     "show temp" < /dev/null` reads the chip's eight monitors, about 25 °C
     above it (93 against 67.9, 2026-11-25), and clears its peak on each
