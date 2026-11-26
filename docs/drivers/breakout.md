@@ -2413,9 +2413,19 @@ join's plan (cage 20 marked due: its lane aggregate dissolved first, then
 joined by the controller at 20:00:44, before it could be read so. The
 join decision is checked live at the next unplug of a breakout.
 
-**Not built for the Arista parent.** Its module rule (§7b,
-`arista-eos` §14) has the same gap; EOS's way to read byte 113 needs its
-own capture (the register).
+**The Arista parent: the split, by EOS's own decode (2026-11-25).** EOS
+4.26.14M decodes byte 113 in `show interfaces transceiver eeprom` (the
+command the module rule already reads): `"Far end implementation"` with
+`"Num ends"` and `"Num channels per end"` (4 and 1 on cage 50's CA-25G-S
+breakout DAC; 0 and 0, unspecified, on the CWDM4 and the CA-25G-L DAC);
+`show idprom transceiver EthernetN extended` shows the raw byte (`0x40`).
+`layout.go` `farEndSpeed`: a whole, unlinked cage on Auto whose cable
+says four far ends of one channel (or two of two) is split by `speed
+forced 25gfull` (`50gfull`) on lane 1, refused for an aggregate or a mirror
+as the module rule is. Tests: `far_end_test.go` (`far-end-20261125/`, and
+the 2026-11-17 joined state with that read of the same cable). The empty
+join is SONiC's only: EOS keeps a split cage's lanes when the module goes,
+and the Arista parent has no presence read yet (the register).
 
 **FEC on an AOC's lanes.** This AOC's code is 01h (BER 5e-5): the
 standard wants RS on its lanes, which a 25G lane here cannot run

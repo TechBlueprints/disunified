@@ -1,0 +1,698 @@
+{
+  "interfaces": {
+    "Ethernet49": {
+      "fields": {
+        "Compliance": {
+          "subfields": {
+            "Fibre Channel": {
+              "subfields": {
+                "Transmitter technology": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        135,
+                        136
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [],
+                    "decoded": "None"
+                  }
+                },
+                "Transmission media": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        137
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [
+                      "Single Mode (SM)",
+                      "Multi-mode 50um (OM3)",
+                      "Multimode, 50um (M5, M5E)",
+                      "Multimode, 62.5um (M6)",
+                      "Video Coax (TV)",
+                      "Miniture Coax (MI)",
+                      "Twisted Pair (TP)",
+                      "Twin Axial Pair (TW)"
+                    ],
+                    "decoded": "None"
+                  }
+                },
+                "Speed": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        138
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [
+                      "100 MBytes/sec",
+                      "Extended",
+                      "200 MBytes/sec",
+                      "3200 MBytes/sec",
+                      "400 MBytes/sec",
+                      "1600 MBytes/sec",
+                      "800 MBytes/sec",
+                      "1200 MBytes/sec"
+                    ],
+                    "decoded": "None"
+                  }
+                },
+                "Link length": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        135
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [
+                      "medium distance (M)",
+                      "long distance (L)",
+                      "intermediate distance (I)",
+                      "short distance (S)",
+                      "very long distance (V)"
+                    ],
+                    "decoded": "None"
+                  }
+                }
+              },
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    135,
+                    136,
+                    137,
+                    138
+                  ]
+                }
+              }
+            },
+            "Extended": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    192
+                  ]
+                }
+              },
+              "value": {
+                "raw": 6,
+                "possibleValues": [],
+                "decoded": "100G CWDM4"
+              }
+            },
+            "Gigabit": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    134
+                  ]
+                }
+              },
+              "value": {
+                "raw": 0,
+                "possibleValues": [
+                  "1000BASE-SX",
+                  "1000BASE-LX",
+                  "1000BASE-CX",
+                  "1000BASE-T",
+                  "Reserved",
+                  "Reserved",
+                  "Reserved",
+                  "Reserved"
+                ],
+                "decoded": "None"
+              }
+            },
+            "Ethernet": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    131
+                  ]
+                }
+              },
+              "value": {
+                "raw": 128,
+                "possibleValues": [
+                  "40G active cable",
+                  "40GBASE-LR4",
+                  "40GBASE-SR4",
+                  "40GBASE-CR4",
+                  "10GBASE-SR",
+                  "10GBASE-LR",
+                  "10GBASE-LRM",
+                  "Extended"
+                ],
+                "decoded": "Extended"
+              }
+            }
+          },
+          "pages": {
+            "0": {
+              "byteOffsets": [
+                131,
+                132,
+                133,
+                134,
+                135,
+                136,
+                137,
+                138,
+                192
+              ]
+            }
+          },
+          "value": {
+            "raw": 2361183241434822606854
+          }
+        },
+        "Far end implementation": {
+          "subfields": {
+            "Num ends": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    113
+                  ]
+                }
+              },
+              "value": {
+                "raw": 0,
+                "possibleValues": [],
+                "decoded": "Unknown"
+              }
+            },
+            "Num channels per end": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    113
+                  ]
+                }
+              },
+              "value": {
+                "raw": 0,
+                "possibleValues": [],
+                "decoded": "Unknown"
+              }
+            }
+          },
+          "pages": {
+            "0": {
+              "byteOffsets": [
+                113
+              ]
+            }
+          },
+          "value": {
+            "raw": 0
+          }
+        }
+      }
+    },
+    "Ethernet50": {
+      "fields": {
+        "Compliance": {
+          "subfields": {
+            "Fibre Channel": {
+              "subfields": {
+                "Transmitter technology": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        135,
+                        136
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [],
+                    "decoded": "None"
+                  }
+                },
+                "Transmission media": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        137
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [
+                      "Single Mode (SM)",
+                      "Multi-mode 50um (OM3)",
+                      "Multimode, 50um (M5, M5E)",
+                      "Multimode, 62.5um (M6)",
+                      "Video Coax (TV)",
+                      "Miniture Coax (MI)",
+                      "Twisted Pair (TP)",
+                      "Twin Axial Pair (TW)"
+                    ],
+                    "decoded": "None"
+                  }
+                },
+                "Speed": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        138
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [
+                      "100 MBytes/sec",
+                      "Extended",
+                      "200 MBytes/sec",
+                      "3200 MBytes/sec",
+                      "400 MBytes/sec",
+                      "1600 MBytes/sec",
+                      "800 MBytes/sec",
+                      "1200 MBytes/sec"
+                    ],
+                    "decoded": "None"
+                  }
+                },
+                "Link length": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        135
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [
+                      "medium distance (M)",
+                      "long distance (L)",
+                      "intermediate distance (I)",
+                      "short distance (S)",
+                      "very long distance (V)"
+                    ],
+                    "decoded": "None"
+                  }
+                }
+              },
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    135,
+                    136,
+                    137,
+                    138
+                  ]
+                }
+              }
+            },
+            "Extended": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    192
+                  ]
+                }
+              },
+              "value": {
+                "raw": 12,
+                "possibleValues": [],
+                "decoded": "25GBASE-CR CA-S"
+              }
+            },
+            "Gigabit": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    134
+                  ]
+                }
+              },
+              "value": {
+                "raw": 0,
+                "possibleValues": [
+                  "1000BASE-SX",
+                  "1000BASE-LX",
+                  "1000BASE-CX",
+                  "1000BASE-T",
+                  "Reserved",
+                  "Reserved",
+                  "Reserved",
+                  "Reserved"
+                ],
+                "decoded": "None"
+              }
+            },
+            "Ethernet": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    131
+                  ]
+                }
+              },
+              "value": {
+                "raw": 128,
+                "possibleValues": [
+                  "40G active cable",
+                  "40GBASE-LR4",
+                  "40GBASE-SR4",
+                  "40GBASE-CR4",
+                  "10GBASE-SR",
+                  "10GBASE-LR",
+                  "10GBASE-LRM",
+                  "Extended"
+                ],
+                "decoded": "Extended"
+              }
+            }
+          },
+          "pages": {
+            "0": {
+              "byteOffsets": [
+                131,
+                132,
+                133,
+                134,
+                135,
+                136,
+                137,
+                138,
+                192
+              ]
+            }
+          },
+          "value": {
+            "raw": 2361183241434822606860
+          }
+        },
+        "Far end implementation": {
+          "subfields": {
+            "Num ends": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    113
+                  ]
+                }
+              },
+              "value": {
+                "raw": 4,
+                "decoded": 4
+              }
+            },
+            "Num channels per end": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    113
+                  ]
+                }
+              },
+              "value": {
+                "raw": 1,
+                "decoded": 1
+              }
+            }
+          },
+          "pages": {
+            "0": {
+              "byteOffsets": [
+                113
+              ]
+            }
+          },
+          "value": {
+            "raw": 4
+          }
+        }
+      }
+    },
+    "Ethernet53": {
+      "fields": {
+        "Compliance": {
+          "subfields": {
+            "Fibre Channel": {
+              "subfields": {
+                "Transmitter technology": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        135,
+                        136
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [],
+                    "decoded": "None"
+                  }
+                },
+                "Transmission media": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        137
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [
+                      "Single Mode (SM)",
+                      "Multi-mode 50um (OM3)",
+                      "Multimode, 50um (M5, M5E)",
+                      "Multimode, 62.5um (M6)",
+                      "Video Coax (TV)",
+                      "Miniture Coax (MI)",
+                      "Twisted Pair (TP)",
+                      "Twin Axial Pair (TW)"
+                    ],
+                    "decoded": "None"
+                  }
+                },
+                "Speed": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        138
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [
+                      "100 MBytes/sec",
+                      "Extended",
+                      "200 MBytes/sec",
+                      "3200 MBytes/sec",
+                      "400 MBytes/sec",
+                      "1600 MBytes/sec",
+                      "800 MBytes/sec",
+                      "1200 MBytes/sec"
+                    ],
+                    "decoded": "None"
+                  }
+                },
+                "Link length": {
+                  "subfields": {},
+                  "pages": {
+                    "0": {
+                      "byteOffsets": [
+                        135
+                      ]
+                    }
+                  },
+                  "value": {
+                    "raw": 0,
+                    "possibleValues": [
+                      "medium distance (M)",
+                      "long distance (L)",
+                      "intermediate distance (I)",
+                      "short distance (S)",
+                      "very long distance (V)"
+                    ],
+                    "decoded": "None"
+                  }
+                }
+              },
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    135,
+                    136,
+                    137,
+                    138
+                  ]
+                }
+              }
+            },
+            "Extended": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    192
+                  ]
+                }
+              },
+              "value": {
+                "raw": 11,
+                "possibleValues": [],
+                "decoded": "100GBASE-CR4 or 25GBASE-CR CA-L"
+              }
+            },
+            "Gigabit": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    134
+                  ]
+                }
+              },
+              "value": {
+                "raw": 0,
+                "possibleValues": [
+                  "1000BASE-SX",
+                  "1000BASE-LX",
+                  "1000BASE-CX",
+                  "1000BASE-T",
+                  "Reserved",
+                  "Reserved",
+                  "Reserved",
+                  "Reserved"
+                ],
+                "decoded": "None"
+              }
+            },
+            "Ethernet": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    131
+                  ]
+                }
+              },
+              "value": {
+                "raw": 128,
+                "possibleValues": [
+                  "40G active cable",
+                  "40GBASE-LR4",
+                  "40GBASE-SR4",
+                  "40GBASE-CR4",
+                  "10GBASE-SR",
+                  "10GBASE-LR",
+                  "10GBASE-LRM",
+                  "Extended"
+                ],
+                "decoded": "Extended"
+              }
+            }
+          },
+          "pages": {
+            "0": {
+              "byteOffsets": [
+                131,
+                132,
+                133,
+                134,
+                135,
+                136,
+                137,
+                138,
+                192
+              ]
+            }
+          },
+          "value": {
+            "raw": 2361183241434822606859
+          }
+        },
+        "Far end implementation": {
+          "subfields": {
+            "Num ends": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    113
+                  ]
+                }
+              },
+              "value": {
+                "raw": 0,
+                "possibleValues": [],
+                "decoded": "Unknown"
+              }
+            },
+            "Num channels per end": {
+              "subfields": {},
+              "pages": {
+                "0": {
+                  "byteOffsets": [
+                    113
+                  ]
+                }
+              },
+              "value": {
+                "raw": 0,
+                "possibleValues": [],
+                "decoded": "Unknown"
+              }
+            }
+          },
+          "pages": {
+            "0": {
+              "byteOffsets": [
+                113
+              ]
+            }
+          },
+          "value": {
+            "raw": 0
+          }
+        }
+      }
+    }
+  }
+}

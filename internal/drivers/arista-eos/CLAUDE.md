@@ -270,3 +270,11 @@ that cost time on Clint's DCS-7160-48TC6-F.
   running config folds unnamed VLANs into one `vlan 69,3000,4000` section.
   The prune needs this run's `EnsureVLANs` and every attached lane
   switch's `EnsureLaneVLANs`.
+- **A breakout cable says so in byte 113, and EOS decodes it** (2026-11-25,
+  `docs/drivers/breakout.md` §16.18): `show interfaces transceiver eeprom`'s
+  `"Far end implementation"` (`"Num ends"`, `"Num channels per end"`: 4 and 1
+  on a 1x4 breakout). The compliance code of a breakout AOC or a CR4-coded
+  breakout DAC is a straight cable's; `farEndSpeed` splits a whole,
+  unlinked cage on Auto by this field. `show idprom transceiver X` prints only
+  the upper page; `... extended` prints the lower page with byte 113.
+

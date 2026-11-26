@@ -115,6 +115,23 @@ func moduleSpeed(in fecInputs, speeds map[int]int, p devicemodel.Port, d devicem
 	}
 	m, ok := moduleOf(in, p.Index, media)
 	runs, known := modulelayout.Runs(m)
+	if speed, far := farEndSpeed(in, p, runs, known); far {
+		// The cable says it is a breakout (byte 113): its compliance code
+		// is a straight cable's when it is an AOC or CR4-coded, so the
+		// code alone would leave the cage whole.
+		switch {
+		case speed == 0:
+			return 0
+		case p.LAG != "" || d.LAG > 0:
+			note("port %d: the module %q is a breakout cable, and the cage is in an aggregate; its layout is left as it is", d.Index, media)
+			return 0
+		case mirrored:
+			note("port %d: the module %q is a breakout cable, and the cage is a mirror source or destination; its layout is left as it is", d.Index, media)
+			return 0
+		}
+		note("port %d: the module %q is a breakout cable with %d far ends (SFF-8636 byte 113): split", d.Index, media, laneCountAt(speed))
+		return speed
+	}
 	if !ok || !known {
 		note("port %d: speed auto, and the module %q is not in the layout table (docs/module-layout.md); the cage is left as it is", d.Index, media)
 		return 0
@@ -141,6 +158,40 @@ func moduleSpeed(in fecInputs, speeds map[int]int, p devicemodel.Port, d devicem
 		return 0
 	}
 	return native.SpeedMbps
+}
+
+// farEndSpeed is the split a breakout cable asks for by its far-end
+// implementation (byte 113, docs/drivers/breakout.md 16.18): far is true
+// when the cable says it is a breakout with codes not stale; speed is the
+// lane speed that gives that many ports, 0 when the cage has them already
+// (or has link: a whole cage linked at 100G is no breakout).
+func farEndSpeed(in fecInputs, p devicemodel.Port, runs []modulelayout.Layout, known bool) (speed int, far bool) {
+	codes := in.codes[p.Index]
+	if !codes.ok || in.stale {
+		return 0, false
+	}
+	ports := 0
+	switch {
+	case codes.farEnds == 4 && codes.farChannels == 1:
+		ports = 4
+	case codes.farEnds == 2 && codes.farChannels == 2:
+		ports = 2
+	default:
+		return 0, false
+	}
+	if max(p.Lanes, 1) == ports || (p.Up && p.Lanes <= 1) {
+		return 0, true
+	}
+	speed = map[int]int{4: 25000, 2: 50000}[ports]
+	if known {
+		for _, r := range runs {
+			if r.Ports == ports && speedKeyword(r.SpeedMbps) != "" && laneCountAt(r.SpeedMbps) == ports {
+				speed = r.SpeedMbps
+				break
+			}
+		}
+	}
+	return speed, true
 }
 
 // mirrorPorts are the ports in a mirror session, as the switch has them
