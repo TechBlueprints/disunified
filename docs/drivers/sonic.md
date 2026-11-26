@@ -3967,9 +3967,9 @@ shows once. The capture's `last_update_time` was 21 s old. The image's `config -
   four channels, a 4x25G lane gets one each and a 2x50G lane two. The
   cage itself (the parent's port) gets any channel's fault. xcvrd keys the
   flags by the first subport only. Lane k is the cable's leg k
-  (`legs.go`, `docs/drivers/breakout.md` §16.16), so it takes the module's
-  channel k: on cage 20, SONiC's fourth child port. No fault has been seen
-  on a split module, so the channel order is the standard's, not observed.
+  (`docs/drivers/breakout.md` §16.16, observed for leg 1 on cage 20), so
+  it takes the module's channel k. No fault has been seen on a split
+  module, so the channel order is the standard's, not observed.
   A module with
   fewer channels than lanes gives every lane all its channels.
 

@@ -13,9 +13,7 @@ import (
 // a second device, in the same process, that reads the lanes from this
 // device's last snapshot and writes them through this device's own plan.
 // Nothing here is UniFi- or vendor-specific: lanes are Ports and their
-// intent is PortDesired, indexed 1..N in the order of the breakout cable's
-// legs: lane N is the leg printed N (module lane N), which a parent maps to
-// its own interfaces (sonic: legs.go; docs/drivers/breakout.md 16.16).
+// intent is PortDesired, indexed 1..N in the device's lane order.
 
 // LaneProvider is a device whose split cages can be presented as lane
 // switches.
