@@ -978,18 +978,37 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
 - **Fan mode (`fan.go`, `docs/drivers/sonic.md` §11.15, verified live on
   the DX010 2026-11-07).** The device's `fan_mode: default | quiet` (the
   controller keeps Fan Mode only for a gateway). Only
-  `x86_64-cel_seastone-r0` with F2B airflow. fancontrol follows one
-  temperature per PWM, and a mode is the sensor (`FCTEMPS`), the ramp
+  `x86_64-cel_seastone-r0` with F2B airflow. A mode is the sensors
+  (`FCTEMPS`, several `+`-joined per PWM with 0016), the ramps
   (`MINTEMP`-`MAXTEMP`), `THYST` and the floor (`MINSTOP`/`MINPWM`), all
   written and all read back: Default = the stock table (the intake
-  `5-0048`, 26-45, hysteresis 3, 89 = 35 %); Quiet = the board sensor beside the
-  switch chip, `7-004a`, 61-68, hysteresis 1, 64 = 25 % (2026-11-25: on the
-  intake table the fans sat on the floor with that sensor at 68 °C once the
-  rack warmed).
+  `5-0048`, 26-45, hysteresis 3, 89 = 35 %); Quiet = all five board
+  sensors (`5-0048`, `6-0049`, `7-004a`, `14-0048`, `15-004e`), each full
+  at its `temp1_max` as read each collect, each ramp the chip sensor's span
+  (61 to its limit): 41-50, 41-50, 61-70, 61-70, 61-70, hysteresis 1,
+  64 = 25 % (2026-11-26, Clint: 100 % right at each threshold). That needs
+  the kit's fancontrol (sonic-buildimage 0016, `MULTISENSOR=1` in pmon's
+  `/usr/sbin/fancontrol`, collect.py `pmon_multisensor`); without it Quiet
+  is `7-004a` alone, 61 to its limit, logged once. 61-68 on the chip sensor
+  alone 2026-11-25 to 11-26; the intake before (the fans sat on the floor
+  with the chip sensor at 68 °C once the rack warmed).
   `options.fan_floor_<mode>` (percent, 20 to 100) and
   `options.fan_ramp_<mode>` (`<start>-<full>` °C at the mode's sensor,
-  full under its high threshold, 5 °C or more) move them. Facts that cost
-  time:
+  Quiet's the chip sensor's; full by its high limit, 5 °C or more) move
+  them. Facts that cost time:
+  - **A limit read is the limit used.** The policy acts on the kernel's
+    `temp1_max` (`thermal.py` reads it before its own table), and the
+    platform's `sensors.conf` gave rear-panel sensor 1 the front-panel
+    sensor's 50 until kit patch 0015 (issue #6). A limit that is not the
+    platform table's is logged and used; one that cannot be read, reads 0
+    or leaves the chip sensor under 5 °C of ramp refuses Quiet.
+  - **pmon's fancontrol is Celestica's, not lm-sensors'**:
+    `platform/broadcom/sonic-platform-modules-cel/services/fancontrol/fancontrol`,
+    installed as the host's `/usr/local/bin/fancontrol` and copied over
+    every container layer's `sbin/fancontrol` by `/etc/init.d/fancontrol.sh
+    install`. A change to it is a kit patch to that file. The stock script
+    refuses a `+`-joined sensor list at its start-up file check (fans left
+    at full), so the write script checks the marker before writing one.
   - **The "ASIC temp sensor" is a board lm75, not the die**: `sudo bcmcmd
     "show temp" < /dev/null` reads the chip's eight monitors, about 25 °C
     above it (93 against 67.9, 2026-11-25), and clears its peak on each

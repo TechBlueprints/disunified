@@ -11,6 +11,7 @@
 # secrets elsewhere (TACPLUS_SERVER passkeys, RADIUS secrets, the SNMP
 # community names), so nothing here dumps a whole database, and the SNMP
 # section is key names only. Never widen this to a full redis dump.
+import glob
 import json
 import os
 import subprocess
@@ -568,6 +569,28 @@ try:
                 _fc["pmon"] = _floor(_r.stdout.decode("utf-8", "replace"))
         except Exception:
             pass
+        # Whether pmon's fancontrol follows several sensors per PWM (the
+        # image kit's sonic-buildimage 0016 marks it MULTISENSOR=1): "yes",
+        # "no", absent when pmon could not be asked.
+        try:
+            _r = subprocess.run(["docker", "exec", "pmon", "sh", "-c",
+                                 "grep -q '^MULTISENSOR=1$' /usr/sbin/fancontrol && echo yes || echo no"],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+            _m = _r.stdout.decode("utf-8", "replace").strip()
+            if _r.returncode == 0 and _m in ("yes", "no"):
+                _fc["pmon_multisensor"] = _m
+        except Exception:
+            pass
+        # Each i2c sensor's high limit (temp1_max, millidegrees) as the
+        # kernel holds it: what thermalctld's policy acts on.
+        _mx = {}
+        for _p in sorted(glob.glob("/sys/bus/i2c/devices/*/hwmon/hwmon*/temp1_max")):
+            try:
+                with open(_p) as _f:
+                    _mx[_p.split("/")[5]] = _f.read().strip()
+            except Exception:
+                pass
+        _fc["temp_max"] = _mx
 except Exception:
     pass
 dump(_fc)

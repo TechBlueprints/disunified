@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Clint Goudie-Nice <clint-goudie-nice@example.net>
+Date: Thu, 26 Nov 2026 11:43:23 -0700
+Subject: [PATCH] seastone: the two lm75b at 0x48 get their own high limits
+
+sensors.conf leaves the bus out of every chip name, and two of the DX010's
+lm75b sit at 0x48: front-panel temp sensor 1 on bus 5 and rear-panel temp
+sensor 1 on bus 14. Its two "lm75b-i2c-*-48" entries (limit 50 C and
+limit 70 C) therefore both match both sensors. libsensors walks matching
+entries from the last to the first and `sensors -s` applies every set on
+the way, so the first entry is written last: both sensors got 50 C, and
+`sensors` labelled both "Rear-panel temp sensor 1".
+
+The platform's thermal.py reads the kernel's temp1_max before its own
+table (which says 70 for the rear-panel sensor in either airflow), so
+thermalctld's policy stopped fancontrol, for full fan speed, once
+rear-panel sensor 1 passed 50 C: 20 C early. It reads about 12 C above
+the intake.
+
+A chip name cannot tell the two apart. A bus number in one needs a "bus"
+statement ("Undeclared bus id referenced" without it), and that goes by
+adapter name: bus 14's, "i2c-1-mux (chan_id 4)", is also bus 6's, and the
+parent's number in it moves between boots. So sensors.conf keeps one
+entry for 0x48 with a label for both and no limit, and the init script,
+which attaches each sensor to its numbered bus, writes the two limits by
+bus after it.
+
+Measured on a DX010 (202511, both files installed by hand, the two
+limits written as the script writes them): temp1_max 50000 on 5-0048 and
+70000 on 14-0048, unchanged by pmon's `sensors -s -c
+/etc/sensors.d/sensors.conf`; before, 50000 on both. The init script's
+own run at boot was not exercised (no reboot).
+---
+ .../x86_64-cel_seastone-r0/sensors.conf       | 19 +++++++++++--------
+ .../debian/platform-modules-dx010.init        | 13 +++++++++++++
+ 2 files changed, 24 insertions(+), 8 deletions(-)
+
+diff --git a/device/celestica/x86_64-cel_seastone-r0/sensors.conf b/device/celestica/x86_64-cel_seastone-r0/sensors.conf
+index f8e14cac6..9b2b71f8e 100644
+--- a/device/celestica/x86_64-cel_seastone-r0/sensors.conf
++++ b/device/celestica/x86_64-cel_seastone-r0/sensors.conf
+@@ -36,11 +36,18 @@ chip "dps460-i2c-*-5b"
+     set in3_crit 13.0
+     set in3_lcrit 11.0  
+ 
+-# These sensors located on Main Switch Board.
++# The two lm75b at 0x48: front-panel temp sensor 1 (bus 5, Main Switch
++# Board) and rear-panel temp sensor 1 (bus 14, CPU Board). A chip name here
++# cannot tell them apart: a bus number needs a "bus" statement, which goes
++# by adapter name, and bus 14's name is also bus 6's. Two entries with this
++# name both matched both sensors, and libsensors applied the first one's
++# limit to both (50 C on the rear-panel sensor, meant to be 70). So no
++# limit is set here: the platform's init script sets both by bus
++# (platform-modules-dx010.init).
+ chip "lm75b-i2c-*-48"
+-    label temp1 "Front-panel temp sensor 1"
+-    set temp1_max 50
++    label temp1 "Front-panel 1 or Rear-panel 1 temp sensor"
+ 
++# These sensors located on Main Switch Board.
+ chip "lm75b-i2c-*-49"
+     label temp1 "Front-panel temp sensor 2"
+     set temp1_max 50
+@@ -49,11 +56,7 @@ chip "lm75b-i2c-*-4a"
+     label temp1 "ASIC temp sensor"
+     set temp1_max 70
+ 
+-# These sensors located on CPU Board.
+-chip "lm75b-i2c-*-48"
+-    label temp1 "Rear-panel temp sensor 1"
+-    set temp1_max 70
+-
++# This sensor located on CPU Board.
+ chip "lm75b-i2c-*-4e"
+     label temp1 "Rear-panel temp sensor 2"
+     set temp1_max 70
+diff --git a/platform/broadcom/sonic-platform-modules-cel/debian/platform-modules-dx010.init b/platform/broadcom/sonic-platform-modules-cel/debian/platform-modules-dx010.init
+index 6e643e524..de9c47d72 100644
+--- a/platform/broadcom/sonic-platform-modules-cel/debian/platform-modules-dx010.init
++++ b/platform/broadcom/sonic-platform-modules-cel/debian/platform-modules-dx010.init
+@@ -114,6 +114,19 @@ start)
+         modprobe dx010_cpld
+         sleep 1
+ 
++        # The high limits of the two lm75b at 0x48. They differ only by
++        # bus, which sensors.conf cannot name (its "bus" statement goes by
++        # adapter name, and bus 14's is also bus 6's), so they are set
++        # here: front-panel sensor 1 (bus 5) 50 C, rear-panel sensor 1
++        # (bus 14) 70 C.
++        for lim in 5-0048:50000 14-0048:70000; do
++            for f in /sys/bus/i2c/devices/${lim%%:*}/hwmon/hwmon*/temp1_max; do
++                if [ -w "$f" ]; then
++                    echo ${lim##*:} > "$f"
++                fi
++            done
++        done
++
+         # Export platform gpio sysfs
+         export_gpio 10 "in" # Fan 1 present
+         export_gpio 11 "in" # Fan 2 present
+-- 
+2.50.1 (Apple Git-155)
+
