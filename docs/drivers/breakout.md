@@ -2311,4 +2311,52 @@ read, the interface that comes up); cages 3 and 22 (leg 1 alone:
 the 7160's split test cage).
 
 **The UI draws a `USFXG` in index order:** port 1 alone at the left, ports
-2-4, then port 5 (the cage, QSFP28). A lit port is the leg with link.
+2-4, then port 5. Since §16.17 port 1 is the cable and leg N is port N+1.
+
+### 16.17 The cable is port 1 (both parents, deployed 2026-11-25)
+
+**The request.** Clint, with the cage 20 lane switch's picture on screen:
+"the uplink to switch port shouldn't be the last one. it should be the
+left most one" -- the lone tile at the left of the Flex XG's picture,
+which is port 1 (it carried the aggregate's mark). Until then the lanes
+were ports 1-4 and the cable port 5, the real Flex XG's uplink index
+(`docs/breakout-lag.md` §6.6).
+
+**As built (fa3bf0c).** The breakout driver presents the cable as port 1
+and lane N (the parents' numbering, the cable's leg N) as port N+1; the
+parents keep numbering lanes 1..N, and `portOf`/`laneOf` in
+`internal/drivers/breakout/breakout.go` are the one mapping (the push's
+ports, `PlanPorts`' answer, mirror sources, MACs, aliases, a re-split's
+written slots). The lane switch's uplink is fixed to the cable
+(`Snapshot.UplinkFixed`): `UplinkPort()` had preferred any port with a
+bridge LLDP neighbour, so a lane facing another switch took the uplink
+mark and the controller placed the lane switch under that switch (cage
+20 under `access`, 2026-11-24). The controller took a USFXG with its
+uplink on port 1 without a complaint: the record shows port 1 `is_uplink`,
+100 GbE, and the lane switch under its parent's cage. The recorded
+lane-switch pushes are replayed through `lanePorts`
+(`internal/informloop/lane_layout_test.go`), which renumbers them as the
+controller does once the overrides have moved.
+
+**The deploy, and what to do differently next time.** On each parent:
+stop the bridge, move each lane switch's `port_overrides` through `PUT
+rest/device/<id>` (port 5 -> 1, N -> N+1, `aggregate_members` with them),
+install, start. On the DX010 the lane switches' `layout.json` were also
+set aside (`layout.json.pre-uplink1-20261125`) so that the moved config,
+which changed cage 20's aggregate, would not be withheld as fresh ports.
+What went wrong: **at the start each lane switch re-applied the push
+stored in its `device.json`, still in the old numbering, before the
+controller's next push**. On the DX010 that took Ethernet78/79 out of
+PortChannel2001 and wrote shifted descriptions for about 30 s until the
+new push put it right. On the Arista it wrote `Ethernet50/2` on lane 1 and
+so on; the naming step read those descriptions back into the controller
+and the next push kept them, until the names were put back through the
+API (`Ethernet50/1..4` on ports 2-5). A renumbering deploy must keep the
+stored push from being reconciled under the new numbers (renumber it in
+`device.json`, or clear it while the bridge is stopped so the controller's
+next push is the first), and check the port names in the controller after.
+End state, both parents: the cable on port 1 with the uplink mark, leg N
+on port N+1, the controller's names `Eth20/N`, `Eth22/N`, `Ethernet50/N`
+on ports N+1, no lane descriptions; cage 20's aggregate on ports 2-4
+(`PortChannel2001` = Ethernet76-78) and the trunk on port 5 (Ethernet79).
+

@@ -23,6 +23,13 @@ DX010's cage 3. The Arista parent is fixture-tested only.
   uses for the attachment; the name is `options.name` (main passes the
   entry's name). A cage attached to a different MAC does not answer. A test
   that attaches a made-up MAC must pass the same one in the options.
+- **The cable is port 1 and lane N is port N+1** (`portOf`/`laneOf`,
+  `docs/drivers/breakout.md` §16.17, 2026-11-25): the parents number lanes
+  1..N, this driver alone maps them, and the uplink is fixed to the cable
+  (`Snapshot.UplinkFixed`). A change of this numbering renumbers every
+  lane switch's ports under the controller's stored overrides: move them
+  through the API with the bridge stopped, and keep the push stored in
+  `device.json` from being re-applied in the old numbering at the start.
 - **A `setdefault` drops the stored push** (`device.Session`, every driver):
   a forgotten device stops reconciling, and its next adoption's first push
   is held as a first push again. Without it a forgotten lane switch tried to
