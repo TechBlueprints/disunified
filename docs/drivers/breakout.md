@@ -2366,49 +2366,58 @@ on ports N+1, no lane descriptions; cage 20's aggregate on ports 2-4
 automatically when a breakout dac was inserted. I also thought we had
 automatic deletion, but cage 22 is empty and has no dac". Both existed,
 for narrower cases than he expected. The split of §16.2 ran only for a
-module whose code runs split layouts alone (`CA-25G-S`, `CA-25G-N`,
-`4x10GBASE-SR`); a 100G AOC, ACC, SR4 or a CR4-coded breakout DAC runs
-whole too, so the cage stayed whole (cage 16, an AOC with one leg in a
-NIC). The retirement of §16.13 ran when the cage became whole again;
-unplugging a breakout leaves the cage split and empty, so nothing
-happened (cage 22). Clint: "Build both".
+module whose compliance code runs split layouts alone (`CA-25G-S`,
+`CA-25G-N`, `4x10GBASE-SR`); a breakout AOC or a CR4-coded breakout DAC
+carries the same code as a straight cable, so the cage stayed whole
+(cage 16, a 1x4 AOC with one leg in a NIC). The retirement of §16.13 ran
+when the cage became whole again; unplugging a breakout leaves the cage
+split and empty, so nothing happened (cage 22). Clint: "Build both".
+
+**The cable does say it: SFF-8636 byte 113.** A first build went by
+light (split a cage lit on some lanes only); Clint: "by light? This is
+crazy, the dac should report what modes it supports". It does. Byte 113
+of lower page 0, bits 6-4, is the far-end implementation: `100` = four far
+ends of one channel each (a 1x4 breakout), `101` = two far ends of two
+channels, `001` = one far end of four channels (a straight cable), `000`
+unspecified. Read on the DX010 on 2026-11-25: the 1x4 AOC in cage 16 and
+the breakout DAC in cage 20 `0x40`, the straight DACs of the uplink
+(cages 31, 32) `0x10`, every other module `0x00`. xcvrd does not store
+the byte and `sfputil show eeprom` does not print it; `sfputil show
+eeprom-hexdump -p <port> -n 0` does (the driver keeps only the first two
+bytes of the 0x70 line: bytes 123-126 on it are the module's
+password-entry area). The light build was replaced before it split
+anything.
 
 **The rules (`internal/drivers/sonic/auto_layout.go`), on Auto only, as
 the driver's own writes (never in the first-push hold's plan):**
 
-- **Split:** a whole cage, no link, holding a module that runs both whole
-  and split, with light on some of its lanes and none on the others for
-  `litHold` (2 min), is broken out to the module's split layout. A lane is
-  lit above -14 dBm (the AOC's own RxPowerLowAlarm) and dark below -18
-  (an unlit AOC lane reads about -20, no light at all -inf); a lane
-  between is not judged. A straight cable with a far end lights all four
-  lanes (and links); a breakout with some legs plugged in lights only
-  those. The receive power per lane is xcvrd's `TRANSCEIVER_DOM_SENSOR`
-  (`rx1power`..), which xcvrd keeps even for a module it has no
-  `TRANSCEIVER_INFO` for (cage 16, 2026-11-25). A module without
-  per-lane receive power (a passive DAC) never qualifies. Live on
-  2026-11-25: cage 16's AOC read 0.29 / -19.6 / -20.0 / -19.6 dBm.
+- **Split:** a whole cage with no link whose module's byte 113 says four
+  far ends (or two of two channels) is broken out to the platform mode
+  with that many ports, at once. Byte 113 is read once per module (by its
+  serial) in the driver's sfputil read, in the same pass as the EEPROM of
+  a module xcvrd has not read; a failed read is asked again at that
+  read's pace, not every collect. A module that leaves the byte `0x00`
+  keeps the rule of §16.2.
 - **Join:** a split cage, no link, no module record, and `sfputil show
   presence` saying its cage is empty for `emptyHold` (5 min), is joined
   to its whole mode; the cage then retires its lane switch (§16.13).
   Without a presence reading nothing is joined.
 
 **Tests:** `auto_layout_test.go` against the switch read on 2026-11-25
-20:30 (`collect-cage16-aoc.txt`, `sfp-read-cage16-aoc.txt`): cage 16's
-lanes, the split after the hold and not before, none under a forced
-speed or in the controller-only plan, cage 20 (split, a module) never
-joined, no join without a presence reading, and the join's plan (cage 20
-marked due: its lane aggregate dissolved first, then `1x100G[40G]`). No
-capture holds a split cage left empty: cage 22 was joined by the
-controller at 20:00:44, before it could be read so. The join decision is
-checked live at the next unplug of a breakout.
+20:40 (`collect-farend.txt`, `sfp-read-farend.txt`): byte 113 per module,
+cage 16 split to 4x25G and nothing else, none under a forced speed or in
+the controller-only plan, the byte read once per module, cage 20 (split,
+a module) never joined, no join without a presence reading, and the
+join's plan (cage 20 marked due: its lane aggregate dissolved first, then
+`1x100G[40G]`). No capture holds a split cage left empty: cage 22 was
+joined by the controller at 20:00:44, before it could be read so. The
+join decision is checked live at the next unplug of a breakout.
 
-**Not built for the Arista parent.** Its module rule (§7b, `arista-eos`
-§14) has the same gap; EOS's per-lane receive power needs its own capture
-(the register).
+**Not built for the Arista parent.** Its module rule (§7b,
+`arista-eos` §14) has the same gap; EOS's way to read byte 113 needs its
+own capture (the register).
 
 **FEC on an AOC's lanes.** This AOC's code is 01h (BER 5e-5): the
 standard wants RS on its lanes, which a 25G lane here cannot run
 (`docs/fec-by-standard.md` §5), so the module rule writes no FEC and says
 why; the far end must be set to the lane's FEC (FC or none) by hand.
-

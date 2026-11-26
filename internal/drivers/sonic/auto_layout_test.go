@@ -3,7 +3,6 @@ package sonic
 import (
 	"context"
 	"log"
-	"math"
 	"os"
 	"strings"
 	"testing"
@@ -13,12 +12,15 @@ import (
 )
 
 // The automatic split and join (auto_layout.go, docs/drivers/breakout.md
-// 16.18) against the DX010 read on 2026-11-25 at 20:30 MST
-// (collect-cage16-aoc.txt): cage 16 whole, holding a 100G AOC ("100G AOC
-// (Active Optical Cable) or 25GAUI C2M AOC") that xcvrd has not read but
-// whose DOM it keeps, lane 1 lit by a NIC on one leg (0.29 dBm), lanes 2-4
-// dark (-19.6 to -20 dBm), no link; cage 22 split 4x25G and empty. The
-// sfputil read is sfp-read-cage16-aoc.txt (presence, and cage 16's EEPROM).
+// 16.18) against the DX010 read on 2026-11-25 at 20:40 MST
+// (collect-farend.txt): cage 16 whole, holding a 100G breakout AOC ("100G
+// AOC (Active Optical Cable) or 25GAUI C2M AOC") that xcvrd has not read,
+// no link; cage 20 split 4x25G with its breakout DAC and a lane aggregate;
+// cages 31 and 32 the uplink's straight DACs. The sfputil read
+// (sfp-read-farend.txt) is presence, the EEPROM of the cages xcvrd has not
+// read, and byte 113 of every whole cage's module: 0x40 on cage 16 (four
+// far ends, one channel each), 0x10 on cages 31 and 32 (one far end, four
+// channels), 0x00 (unspecified) on the others.
 
 const autoDir = "../../../docs/fixtures/sonic-igmp-202511.20261116-6c8eb1cf7/"
 
@@ -29,7 +31,7 @@ type autoRig struct {
 
 func newAutoRig(t *testing.T) *autoRig {
 	t.Helper()
-	return newAutoRigOn(t, "collect-cage16-aoc.txt")
+	return newAutoRigOn(t, "collect-farend.txt")
 }
 
 func newAutoRigOn(t *testing.T, capture string) *autoRig {
@@ -38,7 +40,7 @@ func newAutoRigOn(t *testing.T, capture string) *autoRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(autoDir + "sfp-read-cage16-aoc.txt")
+	b, err := os.ReadFile(autoDir + "sfp-read-farend.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,61 +89,59 @@ func breakouts(cmds []string) []string {
 	return out
 }
 
-func TestCage16ReadsAsPartlyLit(t *testing.T) {
-	r := newAutoRig(t)
-	snap, err := r.c.Collect(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := port(snap, 16)
-	if p.Optic == nil || p.Optic.MediaType != "100G AOC (Active Optical Cable) or 25GAUI C2M AOC" || p.Up || p.Lanes != 1 {
-		t.Fatalf("cage 16: %+v optic %+v", p, p.Optic)
-	}
-	if rx := p.Optic.RxPowerLanesDBm; len(rx) != 4 || rx[0] < 0 || rx[1] > -19 || !partlyLit(rx) {
-		t.Errorf("cage 16 lanes' receive power %v", rx)
-	}
-	if l, ok := splitLayout(p.Optic.MediaType); !ok || l.ports != 4 || l.speed != 25000 {
-		t.Errorf("split layout %+v %v", l, ok)
-	}
-	// A straight cable with a far end lights every lane; none lit, nothing
-	// to go by; a lane between lit and dark is not judged.
-	for _, rx := range [][]float64{{0.3, 0.2, 0.1, 0.4}, {-20, -19.6, -20, math.Inf(-1)}, {0.3, -16, -20, -20}} {
-		if partlyLit(rx) {
-			t.Errorf("%v read as partly lit", rx)
+func TestFarEndByte(t *testing.T) {
+	sec := sections(readAuto(t, "sfp-read-farend.txt"))
+	for port, want := range map[string]int{"Ethernet60": 4, "Ethernet120": 0, "Ethernet124": 0, "Ethernet8": 0, "Ethernet0": 0} {
+		b, ok := parseFarEnd(sec["farend "+port])
+		if !ok || farEndPorts(b) != want {
+			t.Errorf("%s: byte 113 0x%02x (%v) asks for %d ports, want %d", port, b, ok, farEndPorts(b), want)
 		}
+	}
+	if farEndPorts(0x50) != 2 {
+		t.Errorf("2 far ends of 2 channels")
 	}
 }
 
-// Cage 16 splits after litHold, not before; the controller-only plan (the
-// first-push hold) never has it.
-func TestPartlyLitCageSplitsAfterTheHold(t *testing.T) {
+func readAuto(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(autoDir + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Cage 16 splits to 4x25G once its module's byte 113 is read; nothing else
+// does; not under a forced speed, never in the controller-only plan.
+func TestBreakoutCableSplitsItsCage(t *testing.T) {
 	r := newAutoRig(t)
 	base := r.baseline()
-	if got, _ := r.apply(base); len(breakouts(got)) != 0 {
-		t.Fatalf("split at once: %q", breakouts(got))
+	if r.c.auto.split[16] != 4 || len(r.c.auto.split) != 1 {
+		t.Fatalf("due splits %v, want cage 16 to 4", r.c.auto.split)
 	}
-	r.now = r.now.Add(litHold - time.Second)
-	r.baseline()
-	if got, _ := r.apply(base); len(breakouts(got)) != 0 {
-		t.Fatalf("split before the hold: %q", breakouts(got))
-	}
-	r.now = r.now.Add(2 * time.Second)
-	r.baseline()
 	if got := r.c.PlanPorts(base); containsInt(got, 16) {
 		t.Errorf("the controller-only plan has the split: %v", got)
 	}
 	got, _ := r.apply(base)
 	if b := breakouts(got); len(b) != 1 || !strings.Contains(b[0], "Ethernet60 '4x25G[10G]'") {
-		t.Fatalf("no 4x25G split of cage 16: %q", got)
+		t.Fatalf("breakouts %q, want cage 16 to 4x25G only", b)
 	}
-	if !strings.Contains(r.log.String(), "light on some lanes only") {
+	if !strings.Contains(r.log.String(), "breakout cable with 4 far ends (SFF-8636 byte 113 = 0x40)") {
 		t.Errorf("no note: %s", r.log.String())
 	}
-	// A forced speed on the cage is the controller's, not the rule's.
+	// The module's byte is read once.
+	n := len(r.fr.SfpReads)
+	r.baseline()
+	r.baseline()
+	for _, s := range r.fr.SfpReads[n:] {
+		loops := strings.Split(s, "for p in ")
+		if len(loops) == 3 && strings.Contains(strings.SplitN(loops[2], ";", 2)[0], "Ethernet60") {
+			t.Errorf("byte 113 read again for the same module: %s", loops[2][:60])
+		}
+	}
+	// A forced speed on the cage is the controller's, not the cable's.
 	r2 := newAutoRig(t)
 	forced := edit(r2.baseline(), 16, func(d *devicemodel.PortDesired) { d.SpeedMbps = 100000 })
-	r2.now = r2.now.Add(litHold + time.Second)
-	r2.baseline()
 	if got, _ := r2.apply(forced); len(breakouts(got)) != 0 {
 		t.Errorf("split over a forced 100G: %q", breakouts(got))
 	}
@@ -154,7 +154,7 @@ func TestSplitCageWithAModuleStaysSplit(t *testing.T) {
 	base := r.baseline()
 	r.now = r.now.Add(emptyHold + time.Minute)
 	r.baseline()
-	if r.c.auto.join[20] {
+	if r.c.auto.join[20] || r.c.auto.split[20] != 0 {
 		t.Fatal("cage 20 due a join")
 	}
 	if got, _ := r.apply(base); strings.Contains(strings.Join(breakouts(got), ";"), "Ethernet76") {

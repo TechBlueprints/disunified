@@ -29,7 +29,7 @@ const (
 	sfpReadIdle = 5 * time.Minute
 )
 
-func sfpReadScript(ifaces []string) string {
+func sfpReadScript(ifaces, farIfaces []string) string {
 	return `out=$(sfputil show presence 2>&1) || { echo "$out"; exit 1; }
 echo "@@@ presence"
 echo "$out"
@@ -37,6 +37,12 @@ for p in ` + strings.Join(ifaces, " ") + `; do
   if echo "$out" | grep -Eq "^$p +Present"; then
     echo "@@@ eeprom $p"
     sfputil show eeprom -p "$p" 2>&1
+  fi
+done
+for p in ` + strings.Join(farIfaces, " ") + `; do
+  if echo "$out" | grep -Eq "^$p +Present"; then
+    echo "@@@ farend $p"
+    sfputil show eeprom-hexdump -p "$p" -n 0 2>&1 | awk '$1 == "00000070" {print $1, $2, $3; exit}'
   fi
 done
 echo "@@@ end"
@@ -50,6 +56,16 @@ type sfpState struct {
 	// present is the last presence table (interface -> a module in its
 	// cage), nil before one was read (auto_layout.go's join needs one).
 	present map[string]bool
+	// farEnd is each whole cage's module's SFF-8636 byte 113 (bits 6-4:
+	// the far-end implementation), read once per module (by serial).
+	farEnd map[string]farEndRead
+}
+
+// farEndRead is byte 113 of the module with this serial.
+type farEndRead struct {
+	serial string
+	code   byte
+	ok     bool
 }
 
 // unreadCages lists, per cage with no TRANSCEIVER_INFO under any of its
@@ -93,17 +109,30 @@ func (c *Collector) sfpRefresh(ctx context.Context, out string, now time.Time) {
 	}
 	ifaces, index := unreadCages(cfg, xcvr)
 	c.mu.Lock()
+	due := !now.Before(c.sfp.next)
+	far := c.farEndCandidates(cfg, xcvr, due)
 	for name := range c.sfp.reads {
 		if _, unread := index[name]; !unread {
 			delete(c.sfp.reads, name) // xcvrd has it now (or the cage is gone): its record wins
 		}
 	}
-	due := !now.Before(c.sfp.next)
 	c.mu.Unlock()
-	if len(ifaces) == 0 || !due {
+	if (len(ifaces) == 0 || !due) && len(far) == 0 {
 		return
 	}
-	text, err := c.run(ctx, sfpReadCommand, sfpReadScript(ifaces))
+	// An unread cage's module gets its byte 113 read in the same pass.
+	farIfaces := keysOf(far)
+	if due {
+		for _, n := range ifaces {
+			if _, ok := far[n]; !ok {
+				farIfaces = append(farIfaces, n)
+			}
+		}
+	} else {
+		ifaces = nil
+	}
+	sort.Slice(farIfaces, func(i, j int) bool { return ifNum(farIfaces[i]) < ifNum(farIfaces[j]) })
+	text, err := c.run(ctx, sfpReadCommand, sfpReadScript(ifaces, farIfaces))
 	psec := sections(text)
 	if _, ok := psec["end"]; err != nil || !ok {
 		if err == nil {
@@ -112,6 +141,12 @@ func (c *Collector) sfpRefresh(ctx context.Context, out string, now time.Time) {
 		c.warnOnce("sfp read", "sfputil could not be run (%v): a module xcvrd has not read stays unread (docs/drivers/sonic.md §11.36)", err)
 		c.mu.Lock()
 		c.sfp.next = now.Add(sfpReadIdle)
+		if c.sfp.farEnd == nil {
+			c.sfp.farEnd = map[string]farEndRead{}
+		}
+		for port, serial := range far {
+			c.sfp.farEnd[port] = farEndRead{serial: serial} // asked again when the read is due
+		}
 		c.mu.Unlock()
 		return
 	}
@@ -137,6 +172,21 @@ func (c *Collector) sfpRefresh(ctx context.Context, out string, now time.Time) {
 	c.mu.Lock()
 	c.sfp.reads = reads
 	c.sfp.present = parsePresence(psec["presence"])
+	if c.sfp.farEnd == nil {
+		c.sfp.farEnd = map[string]farEndRead{}
+	}
+	for _, port := range farIfaces {
+		serial, ok := far[port]
+		if !ok {
+			if reads[port] == nil {
+				continue // not present, or its EEPROM not read: nothing to key it by
+			}
+			serial = strings.TrimSpace(reads[port]["serial"])
+		}
+		// A read that failed is asked again at the read's own pace.
+		code, ok := parseFarEnd(psec["farend "+port])
+		c.sfp.farEnd[port] = farEndRead{serial: serial, code: code, ok: ok}
+	}
 	if len(reads) > 0 {
 		c.sfp.next = now.Add(sfpReadBusy)
 	} else {

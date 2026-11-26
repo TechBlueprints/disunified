@@ -97,7 +97,7 @@ type plan struct {
 	resplit, laneSpeedsHeld bool
 	// autoSplit and autoJoin are the cages the collector found due an
 	// automatic split or join (auto_layout.go).
-	autoSplit map[int]laneCfg
+	autoSplit map[int]int
 	autoJoin  map[int]bool
 }
 
@@ -215,7 +215,7 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 		routed = c.routedVLANs()
 	}
 	scopes := c.mtuScopes(cage)
-	autoSplit, autoJoin := map[int]laneCfg{}, map[int]bool{}
+	autoSplit, autoJoin := map[int]int{}, map[int]bool{}
 	for k, v := range c.auto.split {
 		autoSplit[k] = v
 	}

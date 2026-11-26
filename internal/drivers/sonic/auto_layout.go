@@ -1,7 +1,7 @@
 package sonic
 
 import (
-	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -9,77 +9,98 @@ import (
 )
 
 // A cage split and joined by what is plugged into it, with speed on Auto
-// (docs/drivers/breakout.md 16.18, Clint 2026-11-25: build both).
+// (docs/drivers/breakout.md 16.18; Clint 2026-11-25: "Build both", and on
+// a first build that went by light: "the dac should report what modes it
+// supports").
 //
-//   - A whole cage whose module runs both whole and split (a 100G AOC, ACC
-//     or SR4 code, a CR4-coded breakout DAC: the EEPROM cannot say breakout),
-//     with no link, and light on some of its lanes but not all for litHold,
-//     is split to the module's split layout: a straight cable with a far end
-//     lights all four lanes (and links); a breakout with one leg plugged in
-//     lights that leg's lane alone. A module without per-lane receive power
-//     (a passive DAC) never qualifies.
-//   - A split cage with no module for emptyHold (sfputil's presence says the
-//     cage is empty, and xcvrd has no record of it) is joined to its whole
-//     mode: "if you want to really forget it unplug it" (Clint, 2026-11-17).
-//     The joined cage then retires its lane switch (§16.13). Without a
-//     presence reading nothing is joined.
+//   - A whole cage, no link, whose module says in SFF-8636 byte 113 (bits
+//     6-4, the far-end implementation) that it is a cable with four far
+//     ends of one channel each, or two of two channels, is split to that
+//     many ports. A breakout AOC or DAC carries the same compliance code as
+//     a straight cable ("100G AOC or 25GAUI C2M AOC", "100GBASE-CR4"): this
+//     byte is where it says breakout. xcvrd does not store it, nor does
+//     sfputil's summary print it: the driver reads it from the EEPROM's
+//     lower page 0 (`sfputil show eeprom-hexdump -n 0`), once per module.
+//   - A split cage with no link, no module record, and sfputil's presence
+//     saying its cage is empty for emptyHold is joined to its whole mode:
+//     "if you want to really forget it unplug it" (Clint, 2026-11-17). The
+//     joined cage then retires its lane switch (§16.13). Without a presence
+//     reading nothing is joined.
 //
 // Both are the driver's own writes (plan.own), never in a controller-only
 // plan, and only on a cage whose controller speed is Auto.
 
+const emptyHold = 5 * time.Minute
+
+// SFF-8636 byte 113 bits 6-4 (Table 6-x "Far End Implementation").
 const (
-	litHold   = 2 * time.Minute
-	emptyHold = 5 * time.Minute
-	// A lane is lit above litDBm and dark below darkDBm; between, the cage
-	// is not judged. The 2026-11-25 AOC's own RxPowerLowAlarm is -14.0 dBm;
-	// its unlit lanes read about -20, an absent far end on a DAC-less
-	// module -inf.
-	litDBm  = -14.0
-	darkDBm = -18.0
+	farEnd4x1 = 4 // 4 far ends with 1 channel implemented in each (1x4 breakout)
+	farEnd2x2 = 5 // 2 far ends with 2 channels implemented in each (2x2 breakout)
 )
+
+// farEndPorts is the port count a byte-113 value asks for, 0 for none.
+func farEndPorts(b byte) int {
+	switch (b >> 4) & 0x07 {
+	case farEnd4x1:
+		return 4
+	case farEnd2x2:
+		return 2
+	}
+	return 0
+}
+
+// parseFarEnd reads byte 113 (0x71) from sfputil's hexdump line of offset
+// 0x70: "00000070 00 40 00 ...".
+func parseFarEnd(body string) (byte, bool) {
+	f := strings.Fields(body)
+	for i, w := range f {
+		if w == "00000070" && i+2 < len(f) {
+			v, err := strconv.ParseUint(f[i+2], 16, 8)
+			return byte(v), err == nil
+		}
+	}
+	return 0, false
+}
+
+// farEndCandidates lists, by first interface, the whole cages with a module
+// record whose byte 113 has not been read for that module (its serial); one
+// whose read failed again only when the sfputil read is due anyway. Called
+// with c.mu held.
+func (c *Collector) farEndCandidates(cfg, xcvr table, due bool) map[string]string {
+	byIndex := map[int][]string{}
+	for name, f := range cfg.byName("|") {
+		if idx := atoi(f["index"]); idx > 0 {
+			byIndex[idx] = append(byIndex[idx], name)
+		}
+	}
+	have := xcvr.byName("|")
+	out := map[string]string{}
+	for _, names := range byIndex {
+		if len(names) != 1 {
+			continue
+		}
+		n := names[0]
+		rec := have[n]
+		if len(rec) == 0 {
+			rec = c.sfp.reads[n]
+		}
+		if len(rec) == 0 {
+			continue
+		}
+		serial := strings.TrimSpace(rec["serial"])
+		if r, ok := c.sfp.farEnd[n]; ok && r.serial == serial && (r.ok || !due) {
+			continue
+		}
+		out[n] = serial
+	}
+	return out
+}
 
 // autoState is what the collector keeps between collects for these rules.
 type autoState struct {
-	litSince   map[int]time.Time // cage -> first collect seen partly lit
 	emptySince map[int]time.Time // cage -> first presence reading seen empty
-	split      map[int]laneCfg   // cages due a split, to this layout
+	split      map[int]int       // cages due a split, to this many ports
 	join       map[int]bool      // cages due a join
-}
-
-// partlyLit: some lanes lit, the others dark, none in between.
-func partlyLit(rx []float64) bool {
-	if len(rx) < 2 {
-		return false
-	}
-	lit, dark := 0, 0
-	for _, v := range rx {
-		switch {
-		case v > litDBm:
-			lit++
-		case v < darkDBm || math.IsInf(v, -1):
-			dark++
-		default:
-			return false
-		}
-	}
-	return lit > 0 && dark > 0
-}
-
-// splitLayout is the module's split layout when it runs whole and split.
-func splitLayout(media string) (laneCfg, bool) {
-	runs, ok := moduleRuns(media)
-	if !ok {
-		return laneCfg{}, false
-	}
-	whole, split := false, laneCfg{}
-	for _, r := range runs {
-		if r.ports == 1 {
-			whole = true
-		} else if split.ports == 0 {
-			split = r
-		}
-	}
-	return split, whole && split.ports > 1
 }
 
 // autoLayouts updates the rules' state from this collect's ports. present
@@ -87,27 +108,31 @@ func splitLayout(media string) (laneCfg, bool) {
 // with c.mu held.
 func (c *Collector) autoLayouts(ports []cagePort, present map[string]bool, now time.Time) {
 	a := &c.auto
-	if a.litSince == nil {
-		a.litSince, a.emptySince = map[int]time.Time{}, map[int]time.Time{}
+	if a.emptySince == nil {
+		a.emptySince = map[int]time.Time{}
 	}
-	a.split, a.join = map[int]laneCfg{}, map[int]bool{}
+	a.split, a.join = map[int]int{}, map[int]bool{}
 	for _, p := range ports {
 		idx := p.Index
 		whole := len(p.lanes) < 2
-		if l, ok := c.litCage(p, whole); ok {
-			if _, seen := a.litSince[idx]; !seen {
-				a.litSince[idx] = now
-				c.Log.Printf("sonic: port %d: the module (%s) has light on some lanes only and no link: a breakout with a leg plugged in; split to %dx%dG on Auto if it stays so for %s", idx, p.Optic.MediaType, l.ports, l.speed/1000, litHold)
+		if len(p.Interfaces) == 0 {
+			continue
+		}
+		first := p.Interfaces[0]
+		if whole && !p.Up && p.Optic != nil {
+			if r, ok := c.sfp.farEnd[first]; ok && r.ok && r.serial == p.Optic.Serial {
+				if n := farEndPorts(r.code); n > 1 {
+					if _, was := a.split[idx]; !was && !c.warned["farend split "+first+r.serial] {
+						c.warned["farend split "+first+r.serial] = true
+						c.Log.Printf("sonic: port %d (%s): the module (%s %s) is a breakout cable with %d far ends (SFF-8636 byte 113 = 0x%02x): split to %d ports on Auto", idx, first, p.Optic.Vendor, p.Optic.Part, n, r.code, n)
+					}
+					a.split[idx] = n
+				}
 			}
-			if now.Sub(a.litSince[idx]) >= litHold {
-				a.split[idx] = l
-			}
-		} else {
-			delete(a.litSince, idx)
 		}
 		empty := false
-		if !whole && p.Optic == nil && !p.Up && len(p.Interfaces) > 0 && present != nil {
-			if in, ok := present[p.Interfaces[0]]; ok && !in {
+		if !whole && p.Optic == nil && !p.Up && present != nil {
+			if in, ok := present[first]; ok && !in {
 				empty = true
 			}
 		}
@@ -123,13 +148,6 @@ func (c *Collector) autoLayouts(ports []cagePort, present map[string]bool, now t
 			delete(a.emptySince, idx)
 		}
 	}
-}
-
-func (c *Collector) litCage(p cagePort, whole bool) (laneCfg, bool) {
-	if !whole || p.Up || p.Optic == nil || !partlyLit(p.Optic.RxPowerLanesDBm) {
-		return laneCfg{}, false
-	}
-	return splitLayout(p.Optic.MediaType)
 }
 
 // parsePresence reads `sfputil show presence`: "<interface> Present" or
@@ -156,26 +174,32 @@ func (pl *plan) autoSpeed(p devicemodel.Port, d devicemodel.PortDesired, lanes [
 	if !ok || len(pp.BreakoutModes) == 0 {
 		return false
 	}
-	if l, due := pl.autoSplit[p.Index]; due && len(lanes) == 1 {
-		pl.note("port %d: a breakout with only some legs lit (module %s): split to %dx%dG", d.Index, opticName(p), l.ports, l.speed/1000)
-		pl.breakoutSpeed(p, d, l, parent, pp, pl.addOwn)
-		return true
+	want := 0
+	switch {
+	case pl.autoSplit[p.Index] > 1 && len(lanes) == 1:
+		want = pl.autoSplit[p.Index]
+	case pl.autoJoin[p.Index] && len(lanes) > 1:
+		want = 1
+	default:
+		return false
 	}
-	if pl.autoJoin[p.Index] && len(lanes) > 1 {
-		for _, m := range pp.modes() {
-			if m.ports == 1 {
-				pl.note("port %d: split and empty for %s: joined to %s", d.Index, emptyHold, m.name)
-				pl.breakoutSpeed(p, d, laneCfg{ports: 1, speed: m.def}, parent, pp, pl.addOwn)
-				return true
-			}
+	var mode *brkMode
+	for _, m := range pp.modes() {
+		if m.ports == want {
+			mm := m
+			mode = &mm
+			break
 		}
 	}
-	return false
-}
-
-func opticName(p devicemodel.Port) string {
-	if p.Optic == nil {
-		return ""
+	if mode == nil {
+		pl.note("port %d: the cable asks for %d ports, and no breakout mode of the cage has that many; not split", d.Index, want)
+		return true
 	}
-	return p.Optic.MediaType
+	if want == 1 {
+		pl.note("port %d: split and empty for %s: joined to %s", d.Index, emptyHold, mode.name)
+	} else {
+		pl.note("port %d: a breakout cable (%d far ends): split to %s", d.Index, want, mode.name)
+	}
+	pl.breakoutSpeed(p, d, laneCfg{ports: want, speed: mode.def}, parent, pp, pl.addOwn)
+	return true
 }

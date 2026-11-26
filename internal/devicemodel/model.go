@@ -906,10 +906,7 @@ type Optic struct {
 	TxBiasMA   float64
 	TxPowerDBm float64
 	RxPowerDBm float64
-	// RxPowerLanesDBm is the receive power per channel (lane 1 first), as
-	// many as the module reports; -Inf for no light at all. Nil without DOM.
-	RxPowerLanesDBm []float64
-	HasDOM          bool
+	HasDOM     bool
 }
 
 // FEC is the forward-error-correction state of a port.

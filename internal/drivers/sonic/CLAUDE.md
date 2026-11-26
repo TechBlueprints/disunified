@@ -1361,12 +1361,14 @@ was restarted.
   plug-in or an assumption about the far end; the Broadcom lane maps do
   not settle it (100G links under any lane order).
 - **A cage splits and joins by what is in it (`auto_layout.go`,
-  `docs/drivers/breakout.md` §16.18, 2026-11-25).** On Auto: a whole cage
-  whose module runs whole and split, unlinked and lit on some lanes only
-  (xcvrd's per-lane `rxNpower`, kept even without `TRANSCEIVER_INFO`) for
-  2 min splits; a split cage sfputil reads as empty for 5 min joins. The
-  driver's own writes; nothing without a presence reading. Live facts: a
-  dark AOC lane reads about -20 dBm, the module's own low alarm -14.
+  `docs/drivers/breakout.md` §16.18, 2026-11-25).** On Auto: a whole
+  unlinked cage whose module's SFF-8636 byte 113 says four far ends (or
+  two of two channels) splits; a split cage sfputil reads as empty for
+  5 min joins. Byte 113 is the one place a breakout cable says so (its
+  compliance code is a straight cable's); xcvrd does not store it and
+  `sfputil show eeprom` does not print it, `eeprom-hexdump -n 0` does.
+  Read once per module by serial; bytes 123-126 on that hexdump line are
+  the password-entry area, never kept.
 - **`config portchannel del` does not look at ACL_TABLE** (§11.25.2, live
   on the DX010 2026-11-15): a deleted PortChannel a table still binds stays
   in the table, orchagent keeps the LAG (`removeLag: Failed to remove ref
