@@ -1,0 +1,3 @@
+PortChannel1 3
+PortChannel2 4
+Ethernet16 3

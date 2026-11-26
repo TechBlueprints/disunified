@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vs-stp-test.sh setup | run <label> | teardown -- disunified docs/drivers/sonic.md
+# vs-stp-test.sh setup | run <label> | setup-lag | run-lag <label> | teardown -- disunified docs/drivers/sonic.md
 # §11.43: IGMP across a port that spanning tree holds, on a SONiC VS with the
 # IGMP-snooping build. Run on the VS as admin; nothing leaves the VM.
 #
@@ -28,9 +28,30 @@
 #      nbra reaches h3 and Ethernet12.
 # Outputs under ~/igmp-vs-test/stp-<label>/ (pcaps of each leg, the APPL_DB rows,
 # nbr0's "own address" kernel lines).
+#
+# setup-lag / run-lag: the same with LAGs, as on the DX010 (its links to the
+# gateway and to the 25G aggregation are PortChannels). PortChannel1 = Ethernet20
+# + Ethernet24 (eth6, eth7) forwarding, PortChannel2 = Ethernet28 + Ethernet32
+# (eth8, eth9) blocking, each to an 802.3ad bond of nbr's (bond1: nbrc, nbrd;
+# bond2: nbre, nbrf) in nbr0; nbra and nbrb are out of nbr0 for these runs.
+#   L1 the forwarding LAG: a query heard on a member makes the PortChannel, not
+#      the member, a router port; h3's report goes out of it; nothing goes out
+#      of the blocking LAG; l2mcd_ctl shows members "(LAG)" and the states.
+#   L2 the blocking LAG: a query and a report heard on its member make nothing,
+#      are forwarded nowhere, and are counted (not-fwd).
+#   L3 the blocking LAG forwarding (bond2 out of nbr0), heard, blocking again:
+#      its rows go.
+#   L4 a member taken out of PortChannel1 and put back: its own state in
+#      between ("unknown": no LAG, no bridge port), the LAG's after; a report on
+#      it is the LAG's again.
+#   L5 l2mcd stopped and started as the install does it (the feature off and
+#      on) with the LAGs up: the dump at start gives both states, and no row
+#      names a LAG member or a port without link.
 set -uo pipefail
 VID=100; GROUP=239.1.2.3
 A=Ethernet8; B=Ethernet12; H=Ethernet16          # the VS lane map: eth3, eth4, eth5
+LA=PortChannel1; LB=PortChannel2                 # Ethernet20+24 (eth6, eth7), Ethernet28+32 (eth8, eth9)
+GROUP2=239.1.2.4
 OUT=$HOME/igmp-vs-test
 PASS=0; FAIL=0
 ok()  { echo "  ok    $*"; PASS=$((PASS + 1)); }
@@ -98,7 +119,19 @@ elif cmd == "cap":
     open(path, "w").write("\n".join(lines) + ("\n" if lines else ""))
 EOF
 }
-send() { ns nbr python3 $PY send "$1" "$2" nbr0 $VID $GROUP; }
+send() { ns nbr python3 $PY send "$1" "$2" nbr0 $VID "${3:-$GROUP}"; }
+# l2mcd_ctl has the daemon write its dump to the caller's terminal, after the
+# command returns: give it one, and keep it open a moment
+ctl()  {
+  local i out
+  for i in 1 2 3 4 5; do
+    out=$(script -qc "docker exec -t l2mcd sh -c 'l2mcd_ctl -c $1; sleep 2'" /dev/null | tr -d '\r')
+    echo "$out" | grep -qE 'Interface|Recv-Stats' && { echo "$out"; return 0; }
+  done
+  echo "$out"; return 1
+}
+counter() { ctl 10 | grep -oE "(^|[ ,])$1:[0-9]+" | head -n 1 | cut -d: -f2; }
+islag() { ip link show "$1" >/dev/null 2>&1; }
 cap()  { ns "$1" python3 $PY cap "$2" "$3" "$4" "$(ns nbr cat /sys/class/net/nbr0/address)" & }
 own()  { grep -c ' OWN$' "$1" 2>/dev/null || true; }
 igmp() { grep -c . "$1" 2>/dev/null || true; }
@@ -112,6 +145,7 @@ stp_on() {
   echo 1 | sudo tee /sys/class/net/Bridge/bridge/stp_state >/dev/null
   [ "$(cat /sys/class/net/Bridge/bridge/stp_state)" = 2 ] || { echo "Bridge not in user-space STP mode"; exit 2; }
   state $A 3; state $H 3; state $B 4 2>/dev/null || true   # a port without link stays disabled
+  if islag $LA; then state $LA 3 2>/dev/null || true; state $LB 4 2>/dev/null || true; fi
 }
 # nbr0 floods no multicast between its legs, and its own IGMP snooping is off:
 # with it on, nbr0 forwards a report to the leg it learned as a router port
@@ -119,7 +153,28 @@ stp_on() {
 # h3's report that way through Ethernet12, about 1,700 frames a second)
 nbr_quiet() {
   echo 0 | ns nbr tee /sys/class/net/nbr0/bridge/multicast_snooping >/dev/null
-  for l in nbra nbrb; do echo 0 | ns nbr tee /sys/class/net/$l/brport/multicast_flood >/dev/null 2>&1; done
+  for l in nbra nbrb bond1 bond2; do echo 0 | ns nbr tee /sys/class/net/$l/brport/multicast_flood >/dev/null 2>&1; done
+}
+# each run from nothing learned: snooping off and on again clears the VLAN's
+# groups and router ports, in APPL_DB too (an l2mcd restart leaves the rows)
+clean_rows() {
+  sudo config igmp-snooping disable $VID; sleep 3
+  sudo config igmp-snooping enable $VID; sudo config igmp-snooping version $VID 3
+  if ! waitfor 15 bash -c "[ -z \"\$(sonic-db-cli APPL_DB keys 'L2MC_M*_TABLE:Vlan$VID:*')\" ]"; then
+    # rows l2mcd no longer knows (left by a restart of it): deleted the way
+    # orchagent expects, through a ProducerStateTable
+    echo "  note: deleting rows l2mcd left: $(appl "L2MC_M*_TABLE:Vlan$VID:*" | tr '\n' ' ')"
+    sudo python3 -c "
+from swsscommon import swsscommon as sw
+db = sw.DBConnector('APPL_DB', 0)
+for t in ('L2MC_MEMBER_TABLE', 'L2MC_MROUTER_TABLE'):
+    p = sw.ProducerStateTable(db, t)
+    for k in sw.Table(db, t).getKeys():
+        if k.startswith('Vlan$VID:'): p._del(k)"
+    waitfor 15 bash -c "[ -z \"\$(sonic-db-cli APPL_DB keys 'L2MC_M*_TABLE:Vlan$VID:*')\" ]" ||
+      { echo "rows left: $(appl "L2MC_M*_TABLE:Vlan$VID:*" | tr '\n' ' ')"; exit 2; }
+  fi
+  sleep 3
 }
 # STP off as l2d's teardown does it: the kernel leaves a user-space bridge's
 # ports in the state they had when STP stops, so each is set forwarding after
@@ -181,28 +236,11 @@ setup)
   echo "setup done" ;;
 run)
   L=${2:?label}; D=$OUT/stp-$L; mkdir -p "$D"; write_py
-  ns nbr ip link set nbrb master nbr0 2>/dev/null; nbr_quiet; stp_on; sleep 2
+  ns nbr ip link set bond1 nomaster 2>/dev/null; ns nbr ip link set bond2 nomaster 2>/dev/null   # the LAGs' path, if set up
+  ns nbr ip link set nbra master nbr0 2>/dev/null; ns nbr ip link set nbrb master nbr0 2>/dev/null; nbr_quiet; stp_on; sleep 2
   ns nbr ip link set nbrb up
   ns h3 sysctl -qw net.ipv4.conf.v$VID.force_igmp_version=2
-  # each run from nothing learned: snooping off and on again clears the VLAN's
-  # groups and router ports, in APPL_DB too (an l2mcd restart leaves the rows)
-  sudo config igmp-snooping disable $VID; sleep 3
-  sudo config igmp-snooping enable $VID; sudo config igmp-snooping version $VID 3
-  if ! waitfor 15 bash -c "[ -z \"\$(sonic-db-cli APPL_DB keys 'L2MC_M*_TABLE:Vlan$VID:*')\" ]"; then
-    # rows l2mcd no longer knows (left by a restart of it): deleted the way
-    # orchagent expects, through a ProducerStateTable
-    echo "  note: deleting rows l2mcd left: $(appl "L2MC_M*_TABLE:Vlan$VID:*" | tr '\n' ' ')"
-    sudo python3 -c "
-from swsscommon import swsscommon as sw
-db = sw.DBConnector('APPL_DB', 0)
-for t in ('L2MC_MEMBER_TABLE', 'L2MC_MROUTER_TABLE'):
-    p = sw.ProducerStateTable(db, t)
-    for k in sw.Table(db, t).getKeys():
-        if k.startswith('Vlan$VID:'): p._del(k)"
-    waitfor 15 bash -c "[ -z \"\$(sonic-db-cli APPL_DB keys 'L2MC_M*_TABLE:Vlan$VID:*')\" ]" ||
-      { echo "rows left: $(appl "L2MC_M*_TABLE:Vlan$VID:*" | tr '\n' ' ')"; exit 2; }
-  fi
-  sleep 3
+  clean_rows
   sudo dmesg -C
   docker exec l2mcd sha256sum /usr/bin/l2mcd > "$D/l2mcd.sha256"
   echo "== $L: l2mcd $(cut -c1-12 "$D/l2mcd.sha256"); $A forwarding, $B blocking, $H forwarding"
@@ -267,6 +305,164 @@ time.sleep(8)" &
   stp_on; ns nbr ip link set nbrb master nbr0; nbr_quiet
   echo; echo "vs-stp-test $L: $PASS ok, $FAIL failed; outputs in $D"
   exit $(( FAIL > 0 )) ;;
+setup-lag)
+  made=0
+  for p in "eth6 nbrc" "eth7 nbrd" "eth8 nbre" "eth9 nbrf"; do
+    set -- $p
+    ip link show "$1" >/dev/null 2>&1 && continue
+    made=1
+    sudo ip link add "$1" type veth peer name "$2"
+    sudo ip link set "$2" netns nbr
+    sudo ip link set "$1" up
+  done
+  for b in "bond1 nbrc nbrd" "bond2 nbre nbrf"; do
+    set -- $b
+    ns nbr ip link show $1 >/dev/null 2>&1 || ns nbr ip link add $1 type bond mode 802.3ad lacp_rate fast miimon 100
+    ns nbr ip link set $2 down; ns nbr ip link set $2 master $1
+    ns nbr ip link set $3 down; ns nbr ip link set $3 master $1
+    ns nbr ip link set $1 up
+  done
+  ns nbr ip link set nbra nomaster; ns nbr ip link set nbrb nomaster    # no second path through nbr0
+  ns nbr ip link set bond1 master nbr0                                # bond2 joins once PortChannel2 blocks
+  [ $made = 1 ] && sudo systemctl restart swss
+  waitfor 300 bash -c "docker exec teamd true" || { echo "teamd not running"; exit 2; }
+  waitfor 300 bash -c "show interfaces status Ethernet20,Ethernet24,Ethernet28,Ethernet32 2>/dev/null | grep -c ' up  *up ' | grep -qx 4" || { echo "LAG member ports not up"; exit 2; }
+  for p in Ethernet20 Ethernet24 Ethernet28 Ethernet32; do
+    for a in $(sonic-db-cli CONFIG_DB keys "INTERFACE|$p|*" | cut -d'|' -f3); do sudo config interface ip remove $p "$a"; done
+  done
+  for pc in "$LA Ethernet20 Ethernet24" "$LB Ethernet28 Ethernet32"; do
+    set -- $pc
+    sonic-db-cli CONFIG_DB exists "PORTCHANNEL|$1" | grep -q 1 || sudo config portchannel add $1
+    for m in $2 $3; do
+      sonic-db-cli CONFIG_DB exists "PORTCHANNEL_MEMBER|$1|$m" | grep -q 1 || sudo config portchannel member add $1 $m
+    done
+    sonic-db-cli CONFIG_DB exists "VLAN_MEMBER|Vlan$VID|$1" | grep -q 1 || sudo config vlan member add $VID $1
+  done
+  waitfor 120 bash -c "ip link show $LA | grep -q 'master Bridge' && ip link show $LB | grep -q 'master Bridge'" || { echo "PortChannels not in Bridge"; exit 2; }
+  waitfor 120 bash -c "[ \$(cat /sys/class/net/$LA/carrier 2>/dev/null) = 1 ] && [ \$(cat /sys/class/net/$LB/carrier 2>/dev/null) = 1 ]" || { echo "PortChannels have no carrier (LACP)"; exit 2; }
+  # user-space STP is on (setup): both came up blocking by themselves
+  stp_on
+  waitfor 10 bash -c "[ \$(cat /sys/class/net/$LB/brport/state) = 4 ] && [ \$(cat /sys/class/net/$LA/brport/state) = 3 ]" || { echo "LAG states not 3/4"; exit 2; }
+  ns nbr ip link set bond2 master nbr0; nbr_quiet
+  for p in $LA $LB; do echo "$p bridge port state $(brstate $p), members: $(ls /sys/class/net/$p/ | grep -o 'lower_Ethernet[0-9]*' | tr '\n' ' ')"; done
+  echo "setup-lag done" ;;
+run-lag)
+  L=${2:?label}; D=$OUT/lag-$L; mkdir -p "$D"; write_py
+  ns nbr ip link set nbra nomaster 2>/dev/null; ns nbr ip link set nbrb nomaster 2>/dev/null
+  ns nbr ip link set bond1 master nbr0 2>/dev/null; ns nbr ip link set bond2 master nbr0 2>/dev/null; nbr_quiet; stp_on; sleep 2
+  ns h3 sysctl -qw net.ipv4.conf.v$VID.force_igmp_version=2
+  clean_rows
+  docker exec l2mcd sha256sum /usr/bin/l2mcd > "$D/l2mcd.sha256"
+  for p in $LA $LB $H; do echo "$p $(brstate $p)"; done > "$D/bridge-port-state.txt"
+  [ "$(brstate $LA)$(brstate $LB)" = 34 ] || { echo "LAG states $(tr '\n' ' ' < "$D/bridge-port-state.txt"): not 3 4"; exit 2; }
+  stpcols=0; ctl 2 | grep -q 'Link STP' && stpcols=1
+  echo "== $L: l2mcd $(cut -c1-12 "$D/l2mcd.sha256"); $LA forwarding, $LB blocking"
+
+  echo "== L1: the forwarding LAG"
+  cap nbr bond1 14 "$D/L1-bond1.txt"; cap nbr bond2 14 "$D/L1-bond2.txt"; cap h3 h3eth 6 "$D/L1-h3.txt"; sleep 1
+  send nbrc query; sleep 4
+  ns h3 python3 -c "
+import socket, struct, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, struct.pack('4s4s', socket.inet_aton('$GROUP'), socket.inet_aton('192.0.2.13')))
+time.sleep(8)" &
+  sleep 5
+  appl "L2MC_MROUTER_TABLE:Vlan$VID:*" > "$D/L1-mrouter.txt"; appl "L2MC_MEMBER_TABLE:Vlan$VID:*" > "$D/L1-member.txt"
+  ctl 2 > "$D/L1-ctl2.txt"
+  wait
+  grep -qE ":$LA:V4\$" "$D/L1-mrouter.txt" && ok "a query heard on Ethernet20 makes $LA a router port" || bad "$LA is no router port"
+  grep -qE ":Ethernet(20|24|28|32)(:V4)?\$" "$D/L1-mrouter.txt" "$D/L1-member.txt" && bad "a row names a LAG member" || ok "no row names a LAG member"
+  grep -q 'src=192.0.2.13 ' "$D/L1-bond1.txt" && ok "h3's report goes out of $LA" || bad "h3's report did not reach bond1"
+  n=$(igmp "$D/L1-bond2.txt"); [ "$n" = 0 ] && ok "nothing left blocking $LB" || bad "$n IGMP frames left blocking $LB"
+  if [ $stpcols = 1 ]; then
+    grep -E "^ *Ethernet(20|24) " "$D/L1-ctl2.txt" | grep -c 'UP .*(LAG)' | grep -qx 2 && ok "l2mcd_ctl: Ethernet20, Ethernet24 UP (LAG)" || bad "members not UP (LAG): $(grep -E '^ *Ethernet(20|24) ' "$D/L1-ctl2.txt" | tr -s ' ' | tr '\n' '|')"
+    grep -E "^ *$LA " "$D/L1-ctl2.txt" | grep -q 'UP .*forwarding' && ok "l2mcd_ctl: $LA UP forwarding" || bad "$LA: $(grep -E "^ *$LA " "$D/L1-ctl2.txt" | tr -s ' ')"
+    grep -E "^ *$LB " "$D/L1-ctl2.txt" | grep -q 'DOWN .*blocking' && ok "l2mcd_ctl: $LB DOWN blocking" || bad "$LB: $(grep -E "^ *$LB " "$D/L1-ctl2.txt" | tr -s ' ')"
+  else
+    echo "  n/a   l2mcd_ctl has no link and STP columns (before 0019)"
+  fi
+
+  echo "== L2: the blocking LAG hears a query and a report on its member"
+  nf0=$(counter not-fwd)
+  cap nbr bond1 8 "$D/L2-bond1.txt"; cap h3 h3eth 8 "$D/L2-h3.txt"; sleep 1
+  send nbre query; sleep 1; send nbre report; wait
+  appl "L2MC_MROUTER_TABLE:Vlan$VID:*" > "$D/L2-mrouter.txt"; appl "L2MC_MEMBER_TABLE:Vlan$VID:*" > "$D/L2-member.txt"
+  grep -qE ":($LB|Ethernet28|Ethernet32)(:V4)?\$" "$D/L2-mrouter.txt" "$D/L2-member.txt" && bad "a row names $LB or its member" || ok "no router port, no member on $LB or its members"
+  n=$(own "$D/L2-bond1.txt"); [ "$n" = 0 ] && ok "nothing of nbr's came back out of $LA" || bad "$n of nbr's own frames came back out of $LA"
+  n=$(igmp "$D/L2-h3.txt"); [ "$n" = 0 ] && ok "nothing from $LB forwarded to $H" || bad "$n IGMP frames from $LB forwarded to $H"
+  if [ $stpcols = 1 ]; then
+    nf1=$(counter not-fwd); [ $((nf1 - nf0)) -ge 2 ] && ok "not-fwd counted them ($nf0 -> $nf1)" || bad "not-fwd $nf0 -> $nf1"
+  fi
+
+  echo "== L3: $LB forwarding (bond2 out of nbr0), heard, then blocking"
+  ns nbr ip link set bond2 nomaster; state $LB 3; sleep 2
+  send nbre query; sleep 1; send nbre report; sleep 3
+  appl "L2MC_MROUTER_TABLE:Vlan$VID:*" > "$D/L3-before-mrouter.txt"; appl "L2MC_MEMBER_TABLE:Vlan$VID:*" > "$D/L3-before-member.txt"
+  if grep -qE ":$LB:V4\$" "$D/L3-before-mrouter.txt" && grep -qE ":$LB\$" "$D/L3-before-member.txt"; then
+    ok "forwarding, $LB is a router port and a member"
+    state $LB 4; sleep 3
+    appl "L2MC_MROUTER_TABLE:Vlan$VID:*" > "$D/L3-after-mrouter.txt"; appl "L2MC_MEMBER_TABLE:Vlan$VID:*" > "$D/L3-after-member.txt"
+    grep -qE ":$LB:V4\$" "$D/L3-after-mrouter.txt" && bad "blocking, $LB is still a router port" || ok "blocking, $LB's router-port row is gone"
+    grep -qE ":$LB\$" "$D/L3-after-member.txt" && bad "blocking, $LB is still a member" || ok "blocking, $LB's member row is gone"
+  else
+    bad "forwarding $LB did not become a router port and a member"
+  fi
+  state $LB 4; ns nbr ip link set bond2 master nbr0; nbr_quiet
+
+  echo "== L4: Ethernet24 out of $LA and back"
+  sudo config portchannel member del $LA Ethernet24; sleep 5
+  ctl 2 > "$D/L4-out-ctl2.txt"
+  send nbrd report $GROUP2; sleep 3
+  appl "L2MC_MEMBER_TABLE:Vlan$VID:*" > "$D/L4-out-member.txt"
+  grep -q "$GROUP2" "$D/L4-out-member.txt" && bad "out of the LAG, Ethernet24's report made a member" || ok "out of the LAG (no VLAN), Ethernet24's report makes nothing"
+  if [ $stpcols = 1 ]; then
+    l=$(grep -E "^ *Ethernet24 " "$D/L4-out-ctl2.txt")
+    if [ -z "$l" ]; then bad "no Ethernet24 line in l2mcd_ctl -c 2"
+    elif echo "$l" | grep -q '(LAG)'; then bad "out of the LAG, Ethernet24 still reads as a LAG member: $(echo "$l" | tr -s ' ')"
+    else ok "out of the LAG, Ethernet24 follows its own netdev: $(echo "$l" | tr -s ' ')"; fi
+  fi
+  sudo config portchannel member add $LA Ethernet24
+  waitfor 60 bash -c "docker exec teamd teamdctl $LA state dump | python3 -c 'import json, sys; sys.exit(0 if json.load(sys.stdin)[\"ports\"][\"Ethernet24\"][\"runner\"][\"selected\"] else 1)'" || bad "Ethernet24 not selected in $LA again"
+  sleep 5
+  ctl 2 > "$D/L4-back-ctl2.txt"
+  send nbrd report $GROUP2; sleep 3
+  appl "L2MC_MEMBER_TABLE:Vlan$VID:*" > "$D/L4-back-member.txt"
+  grep -qE "$GROUP2:$LA\$" "$D/L4-back-member.txt" && ok "back in the LAG, Ethernet24's report makes $LA a member" || bad "back in the LAG, no $LA member for $GROUP2"
+  grep -qE "$GROUP2:Ethernet24\$" "$D/L4-back-member.txt" && bad "a row names Ethernet24" || ok "no row names Ethernet24"
+  if [ $stpcols = 1 ]; then
+    grep -E "^ *Ethernet24 " "$D/L4-back-ctl2.txt" | grep -q 'UP .*(LAG)' && ok "back in the LAG, Ethernet24 UP (LAG)" || bad "Ethernet24: $(grep -E '^ *Ethernet24 ' "$D/L4-back-ctl2.txt" | tr -s ' ')"
+  fi
+
+  echo "== L5: the feature off and on (the install's restart) with the LAGs up"
+  t5=$(date +%s)
+  sudo config feature state l2mcd disabled
+  waitfor 60 bash -c "! docker ps --format '{{.Names}}' | grep -qx l2mcd" || bad "the l2mcd container did not stop"
+  appl "L2MC_M*_TABLE:Vlan$VID:*" > "$D/L5-off-rows.txt"
+  [ -s "$D/L5-off-rows.txt" ] && bad "rows left with the feature off: $(tr '\n' ' ' < "$D/L5-off-rows.txt")" || ok "the feature off clears every row"
+  sudo config feature state l2mcd enabled
+  waitfor 120 bash -c 'docker exec l2mcd supervisorctl status l2mcd l2mcmgrd | grep -c RUNNING | grep -qx 2' || bad "l2mcd did not start"
+  sleep 15
+  docker exec l2mcd sha256sum /usr/bin/l2mcd > "$D/L5-l2mcd.sha256"
+  cmp -s <(cut -d' ' -f1 "$D/l2mcd.sha256") <(cut -d' ' -f1 "$D/L5-l2mcd.sha256") && ok "the same l2mcd after the restart" || bad "the binary changed with the restart"
+  ctl 2 > "$D/L5-ctl2.txt"
+  # l2mcd logs to the host's /var/log/l2mcd.log; the line of this start is the last
+  sudo grep -h "bridge port states read" /var/log/l2mcd.log 2>/dev/null | tail -n 1 > "$D/L5-dump-line.txt"
+  if [ $stpcols = 1 ]; then
+    lt=$(date -d "$(awk '{print $2, $3, $1, $4}' "$D/L5-dump-line.txt")" +%s 2>/dev/null || echo 0)   # "2026 Nov 26 hh:mm:ss.us"
+    [ "$lt" -ge "$t5" ] && ok "the start-up dump: $(grep -o 'l2mcd_brport_resync.*' "$D/L5-dump-line.txt")" || bad "no dump line from this start in /var/log/l2mcd.log"
+    grep -E "^ *$LA " "$D/L5-ctl2.txt" | grep -q 'UP .*forwarding' && ok "after the restart, $LA UP forwarding" || bad "$LA: $(grep -E "^ *$LA " "$D/L5-ctl2.txt" | tr -s ' ')"
+    grep -E "^ *$LB " "$D/L5-ctl2.txt" | grep -q 'DOWN .*blocking' && ok "after the restart, $LB DOWN blocking" || bad "$LB: $(grep -E "^ *$LB " "$D/L5-ctl2.txt" | tr -s ' ')"
+  fi
+  send nbrc query; sleep 1; send nbre query; sleep 3
+  appl "L2MC_M*_TABLE:Vlan$VID:*" > "$D/L5-rows.txt"
+  grep -qE ":$LA:V4\$" "$D/L5-rows.txt" && ok "after the restart, a query on Ethernet20 makes $LA a router port" || bad "after the restart, $LA is no router port"
+  grep -qE ":$LB(:V4)?\$" "$D/L5-rows.txt" && bad "after the restart, $LB is in a row" || ok "after the restart, $LB is in no row"
+  down=$(for p in $(appl "L2MC_M*_TABLE:Vlan$VID:*" | sed -E 's/.*:(Ethernet[0-9]+|PortChannel[0-9]+)(:V4)?$/\1/' | sort -u); do
+           [ "$(cat /sys/class/net/$p/carrier 2>/dev/null)" = 1 ] || echo "$p(no link)"; ls -d /sys/class/net/$p/master >/dev/null 2>&1 && [ "$(basename "$(readlink /sys/class/net/$p/master)")" != Bridge ] && echo "$p(LAG member)"; done)
+  [ -z "$down" ] && ok "no row names a LAG member or a port without link" || bad "rows name: $down"
+  ns nbr ip link set nbra master nbr0; ns nbr ip link set nbrb master nbr0; nbr_quiet
+  echo; echo "vs-stp-test LAG $L: $PASS ok, $FAIL failed; outputs in $D"
+  exit $(( FAIL > 0 )) ;;
 teardown)
   ns nbr ip link set nbrb down 2>/dev/null; stp_off
   for p in nbr h3; do sudo ip netns del $p 2>/dev/null; done
@@ -275,5 +471,5 @@ teardown)
   sudo config vlan del $VID
   [ -e /tmp/vs-stp-made-hook ] && sudo rm -f /usr/sbin/bridge-stp /tmp/vs-stp-made-hook
   echo "removed (the ports' routed addresses are not put back: config reload restores the saved config)" ;;
-*) echo "usage: $0 setup | run <label> | teardown"; exit 2 ;;
+*) echo "usage: $0 setup | run <label> | setup-lag | run-lag <label> | teardown"; exit 2 ;;
 esac

@@ -11488,12 +11488,37 @@ learned.
   The script now turns the neighbour's snooping off, so that each frame on a
   leg is the switch's. Captures, MACs replaced:
   `fixtures/sonic-igmp-202511.20261101-de9675d44/vs-stp-20261126/`.
+- *LAGs on the virtual switch* (2026-11-26, `vs-stp-test.sh setup-lag` /
+  `run-lag`; asked for by the parent chat because both of the DX010's links
+  that matter are PortChannels). PortChannel1 (Ethernet20 + Ethernet24) is
+  forwarding and PortChannel2 (Ethernet28 + Ethernet32) blocking. Each runs
+  LACP to an 802.3ad bond of the neighbour's, and both bonds sit in the
+  neighbour's bridge without STP. PortChannel2 came up blocking by itself.
+  0019 passed 27 of 27; 0018 failed every check on the blocking LAG:
+
+  | Item | Check | 0018 | 0019 |
+  |---|---|---|---|
+  | L1 forwarding LAG | a query heard on member Ethernet20 makes PortChannel1 the router port (no row names a member); h3's report goes out of PortChannel1 | pass | pass |
+  | L1 | nothing leaves blocking PortChannel2 | 1 frame | 0 |
+  | L1 | `l2mcd_ctl -c 2`: Ethernet20/24 `UP … (LAG)`, PortChannel1 `UP … up forwarding`, PortChannel2 `DOWN … up blocking` | no columns | as stated |
+  | L2 blocking LAG | a query and a report heard on member Ethernet28 make no row for PortChannel2 or its members; nothing of the neighbour's back out of PortChannel1; nothing to Ethernet16 | rows; 2 frames back; 1 frame | none; 0; 0 |
+  | L2 | `not-fwd` counts them | -- | +2 |
+  | L3 | PortChannel2 forwarding, heard (router-port and member rows), then blocking | rows stay | rows go |
+  | L4 | Ethernet24 taken out of PortChannel1: its line reads `DOWN … up unknown` (no LAG, no bridge port), and its report makes nothing; put back: `UP (LAG)` again, and its report makes PortChannel1, not Ethernet24, a member | pass | pass |
+  | L5 | the feature off and on with the LAGs up: off clears every row; the same binary afterwards; `l2mcd_brport_resync: 6 bridge port states read` in the host's `/var/log/l2mcd.log`; PortChannel1 forwarding and PortChannel2 blocking at once; a query on a member makes PortChannel1 the router port, PortChannel2 in no row; no row names a LAG member or a port without link | pass (no dump) | pass |
+
+  The members of the blocking LAG read `UP (LAG)` by design. Their frames
+  are the LAG's (DOWN), and that is where they are dropped. l2mcd clears a
+  member's LAG link when it leaves the LAG (`L2MCD_LAG_MEM_TABLE_UPDATE`
+  with op 0 sets `po_id` to 0), and the port then follows its own netdev
+  (L4), so a port cannot stay stuck as a "LAG member" that counts as
+  forwarding on its link alone. Captures:
+  `fixtures/…/vs-stp-20261126/lag-0018/`, `lag-0019/`. The single-port run,
+  after the script's rework, passed 16 of 16 again.
 - `dry-run.sh` passes with 0019 in the series.
 
 **Not tested.**
 - MLD on the virtual switch (the harness covers it).
-- A LAG whose bridge port is not forwarding: the code maps a member's frames
-  to its LAG, but no case or run had a LAG.
 - The DX010 itself (nothing is installed there).
 - **Whether the chip sends L2MC group traffic out of a blocking port that is
   a group member.** The legacy-TH SAI sets an STP port state with
@@ -11548,10 +11573,16 @@ The 0018 binary from the same tree is byte-identical to the switch's
      finds it disabled. If it does that before step 3, the container is
      running again: do step 2 again.
   5. Check: `docker exec l2mcd sha256sum /usr/bin/l2mcd`; l2mcd's log line
-     `l2mcd_brport_resync: N bridge port states read`; `l2mcd_ctl -c 2` with
-     every forwarding port UP and its STP column `forwarding`; the static
+     `l2mcd_brport_resync: N bridge port states read` (the host's
+     `/var/log/l2mcd.log`); `l2mcd_ctl -c 2` (it writes to the caller's
+     terminal, so run it with `docker exec -t`), with every forwarding port
+     UP and its STP column `forwarding`, and LAG members `(LAG)`; the static
      rows back (`L2MC_MEMBER_TABLE` count as before step 2, less any on a
-     port that is not forwarding).
+     port that is not forwarding); and no row for a LAG member or a port
+     without link. On 2026-11-26 the DX010 held
+     `L2MC_MROUTER_TABLE:Vlan4094:Ethernet76:V4` (Ethernet76 is a member of
+     PortChannel2001) and `…:Ethernet84:V4` (no carrier). Those are rows
+     l2mcd no longer manages; step 2 clears them.
 
   Cost: from step 2 until the groups are learned again, the snooped VLANs
   have no L2MC entries, so their multicast floods. The statics come back

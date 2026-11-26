@@ -13,6 +13,7 @@ build VM, user-mode network, nothing on a LAN) with
 | `stp-0018/` | the run with the DX010's l2mcd 0001-0018 (`l2mcd.sha256`, byte-identical to the switch's): every STP check fails, every control passes |
 | `stp-0019/` | the same run with 0001-0019: all pass; `l2mcd-ctl-after.txt` is `l2mcd_ctl -c 10`'s counters and `-c 2`'s port lines afterwards |
 | `stp-0018-loop/` | the first 0018 run, with the neighbour's own IGMP snooping on: its bridge sent the host's report to the leg into Ethernet12, and 0018 looped it (`T-nbrb.txt`: 23,913 IGMP frames out of blocking Ethernet12 in 14 s, the first 20 kept). Its controls are not meaningful (the script's capture of h3 had a bug that run) |
+| `lag-0018/`, `lag-0019/` | `vs-stp-test.sh run-lag`: PortChannel1 (Ethernet20 + 24) forwarding, PortChannel2 (Ethernet28 + 32) blocking, each with LACP to a bond of the neighbour's (bond1 `02:00:00:00:00:21`). Phases L1-L5 (the script's header); `*-ctl2.txt` are `l2mcd_ctl -c 2` port dumps, `L5-dump-line.txt` l2mcd's start-up dump line after the feature was turned off and on. 0019: 27 of 27; 0018 fails every check on the blocking LAG |
 | `harness/` | `run.sh regress` on the trees without and with 0019 (`regress-*.txt`), and each `stp-*` case's checks (`stp-cases-*.txt`) |
 
 Per run: `<phase>-<leg>.txt` is one line per IGMP frame that arrived on that
