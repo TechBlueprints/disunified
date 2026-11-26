@@ -6310,42 +6310,54 @@ shape, because it is true and a later controller may store it. Driving
 the mode from the UI once the controller keeps it for a switch is
 [TechBlueprints/disunified#2](https://github.com/TechBlueprints/disunified/issues/2).
 
-**The floors** (`fan.go`), on every one of the ten PWMs of the platform's
-fancontrol table, `x86_64-cel_seastone-r0` with F2B airflow only:
+**The tables** (`fan.go`), on every one of the ten PWMs of the platform's
+fancontrol table, `x86_64-cel_seastone-r0` with F2B airflow only. fancontrol
+follows one temperature per PWM; a mode names that sensor, the ramp over it
+and the floor:
 
-| Mode | MINTEMP | MINSTOP / MINPWM | Duty at the floor | Source |
-|---|---|---|---|---|
-| Default | 26 | 89 | 35 % | the stock 2017 table (the lines patch 0012 removed) |
-| Quiet | 35 | 64 | 25 % | measured as the LAN's hub, 2026-11-24 (below); 20 % (PWM 51, patch 0012) until then |
+| Mode | Sensor (`FCTEMPS`) | MINTEMP - MAXTEMP | THYST | MINSTOP / MINPWM | Duty at the floor | Source |
+|---|---|---|---|---|---|---|
+| Default | the intake, front-panel sensor 1 (`5-0048`) | 26 - 45 | 3 | 89 | 35 % | the stock 2017 table (the lines patch 0012 removed) |
+| Quiet | the switch chip (`7-004a`) | 61 - 68 | 1 | 64 | 25 % | since 2026-11-25 (below). Until then the intake, 35 - 45, with the same floor; 20 % (PWM 51, patch 0012) until 2026-11-24 |
 
 Each mode's floor is the operator's to set: `options.fan_floor_default` and
 `options.fan_floor_quiet`, a percentage of full duty from 20 to 100 (PWM =
-the percentage of 255, rounded: 20 % = 51, 30 % = 77). The mode's MINTEMP
-stays. Below 20 % is refused at start: 15 % ran the ASIC past 62 °C on the
-bench without levelling.
+the percentage of 255, rounded: 20 % = 51, 30 % = 77). Below 20 % is refused
+at start: 15 % ran the ASIC past 62 °C on the bench without levelling. So is
+each mode's ramp: `options.fan_ramp_default` and `options.fan_ramp_quiet`,
+`<start>-<full>` in whole °C at the mode's sensor (`fan_ramp_quiet: 58-66`).
+A ramp is refused at start unless it spans 5 °C or more and reaches full
+speed under the sensor's high threshold: Quiet from 50 °C, full by 68 °C
+(the chip's threshold is 70); Default from 20 °C, full by 48 °C (the
+intake's is 50).
 
-MINSTART 89, MAXTEMP 45, MAXPWM 255 and the hysteresis are the same in
-both; thermalctld's policies are untouched. A B2F unit offers nothing
-(nothing was measured on one) and logs why once; so does any other
-platform, and the VS has no table at all.
+MINSTART 89 and MAXPWM 255 are the same in both; thermalctld's policies are
+untouched. A B2F unit offers nothing (nothing was measured on one) and logs
+why once; so does any other platform, and the VS has no table at all.
 
 **Read and write.** `collect.py`'s `fancontrol` section prints the airflow
-the boot script recorded (`fan_airflow`) and the floor lines of
+the boot script recorded (`fan_airflow`) and the lines a mode sets (`FCTEMPS`, `MINTEMP`,
+`MAXTEMP`, `THYST`, `MINSTOP`, `MINPWM`) of
 `fancontrol`, `fancontrol-<airflow>` and pmon's running `/etc/fancontrol`
-(`docker exec pmon cat`); the mode is the one all three match, so a file
-out of step (a hand-set 25 % in pmon, a boot file left at stock) reads as
-none and the configured mode is written again. The write rewrites
+(`docker exec pmon cat`); the mode is the one all three match on every
+line, so a file out of step (a hand-set 25 % in pmon, a boot file left at
+stock, a table still on the other sensor) reads as none and the configured
+mode is written again. The write rewrites
 `fancontrol-<airflow>` in place (the file `/etc/init.d/fancontrol.sh`
 copies over `fancontrol` at every boot), copies it over `fancontrol` and
 into pmon, and restarts only fancontrol there (`docker exec pmon
-supervisorctl restart fancontrol`). Patch 0012 stays: an image built from
-the kit boots at Quiet, and `fan_mode` moves it from there.
+supervisorctl restart fancontrol`). Nothing is written unless pmon can read
+the sensor the table names, and after the restart the script checks that
+one fancontrol runs (below). Patch 0012 stays: an image built from the kit
+boots on its intake table at 20 %, which is no mode, and the bridge's first
+cycle writes the configured one.
 
-Fixture: `sonic-igmp-202511.20261106-f2e25f54c/collect-fan.txt` (the DX010
-at 20 %, Quiet when it was taken; the tests read it under
-`fan_floor_quiet` 20, and under the driver's own floors as no mode);
-`fan_test.go`, and through the loop `TestReplaySonicFanMode`
-(a bridge restart included).
+Fixtures: `sonic-igmp-202511.20261116-6c8eb1cf7/collect-fan-intake.txt`
+(the DX010 on 2026-11-25, on the intake table Quiet wrote until that day:
+no mode now) and `sonic-igmp-202511.20261106-f2e25f54c/collect-fan.txt`
+(2026-11-07, from a collector that read neither the sensor nor the
+hysteresis line: no mode either); `fan_test.go`, and through the loop
+`TestReplaySonicFanMode` (a bridge restart included).
 
 **Verified live on the DX010, 2026-11-07 20:48-21:07 MST** (deb
 `f40f47f`, image `igmp-202511.20261106-f2e25f54c`, room ~24 °C at the
@@ -6396,6 +6408,108 @@ drawers alternating 26 % and 31 %). `ps -eo pid,lstart,args | grep
 than `show platform fan`. And **an image from the kit still boots at 20 %**
 (patch 0012): the bridge's first cycle reads no mode and writes the
 configured floor.
+
+**Quiet follows the switch chip (2026-11-25).** A day after the floor
+moved, the rack got warmer: the intake read 33 °C, the fans sat on the 25 %
+floor, and the chip read 67.9 °C against its 70 °C high threshold, with the
+rear-panel sensor 1 at 47.5 °C against 50. The intake table could not help:
+it holds the floor up to 35 °C at the intake, and the chip is no input to
+it. The chip follows the air the switch breathes, not that table:
+
+| Fan duty | Chip | Intake | When |
+|---|---|---|---|
+| 25 % (PWM 64) | 58.5-60.1 °C | 27.1-27.9 °C | the night of 2026-11-24 |
+| 25 % (PWM 64) | 67.4-68.4 °C | 33.0 °C | 2026-11-25, the rack warm |
+
+So Quiet now names the chip's own sensor (`7-004a`, an lm75b like the
+intake's) in `FCTEMPS`, with a ramp in chip degrees. Default stays the
+stock table on the intake: it is the platform's own, and its 35 % floor and
+26 °C start already run the chip far cooler.
+
+*How this fancontrol ramps.* pmon's `/usr/sbin/fancontrol` is not Debian's
+stock script: it applies `THYST`. Read there, and run on a Mac against a
+temperature sweep with its own `UpdateFanSpeeds` function and a 61-68 table
+with hysteresis 1:
+
+- warming, the duty stays on the floor up to `MINTEMP` and then follows a
+  straight line to `MAXPWM` at `MAXTEMP` (62 °C: PWM 91; 64: 145; 66: 200;
+  68: 255);
+- cooling, it follows the same line `THYST` degrees behind: full until
+  `MAXTEMP - THYST`, back on the floor at `MINTEMP - THYST` (66 °C on the
+  way down gives 67's 227; 60 °C the floor). Between the two lines the duty
+  does not move, so a reading that wanders by less than `THYST` changes
+  nothing;
+- `MINSTOP` is read and never used; `MINPWM` is the floor;
+- a sensor that cannot be read ends fancontrol through its `restorefans`
+  (every PWM to 255), and at a start a missing sensor file ends it before
+  it touches a PWM. Either way the fans are left at full, never at the
+  last duty.
+
+*The curve.* Quiet is 25 % until the chip reaches 61 °C, 10.7 points of
+duty per degree above that, and full at 68 °C; on the way down it is one
+degree behind, on the floor again at 60 °C. Why these:
+
+- **61 °C to start**: in a cool room the chip settles at 58.5-60.1 °C on
+  the floor, so the fans stay there. A start below that would run them
+  above the floor in any room.
+- **68 °C for full**: two degrees under the high threshold, so the
+  platform's own policy (next) is a backstop and not the control.
+- **Hysteresis 1** (the stock tables have 3): with 3 the fans return to
+  the floor only at 58 °C, which the chip does not reach on the floor in a
+  cool room, so they would rest a few points above it after every warm
+  spell. One degree is eight of the sensor's 0.125 °C steps, enough that
+  a flickering reading moves nothing.
+- A power-law fit of the three measured floors (20, 25, 30 %: the chip's
+  rise over the intake goes as duty to the -1.1) puts the warm rack's
+  settling point at 60.6-61.5 °C with the fans near 31 %. A model of the
+  loop with that fit, a four-minute chip lag and a sensor lag settled
+  without cycling. Both are estimates; the measurement is below.
+
+*The platform's thermal policy* (`thermal_policy.json`, the platform's
+`thermal_manager.py` and `thermal_infos.py`, thermalctld's 60 s loop; read,
+not seen happen):
+
+- any sensor **above** its high threshold: `service fancontrol stop`. The
+  init script signals the process the pid file names, fancontrol's trap
+  sets every PWM to 255 and exits 0, and supervisord (`autorestart
+  unexpected`) leaves it stopped. The fans stay at full;
+- any sensor above its critical threshold (75 °C, every sensor): the
+  platform's power cycle;
+- every sensor good and every fan present and good: `service fancontrol
+  start`, **every minute**. With the pid file naming a running process it
+  does nothing; after a stop it starts fancontrol again, outside
+  supervisord (supervisord keeps showing it `EXITED`).
+
+That every-minute start is where a second fancontrol comes from (the two
+that fought on 2026-11-24): fancontrol removes its pid file as it stops and
+writes it about a second into its start, and its own check for a running
+one tests the file's name instead of its contents, so it never refuses. A
+`supervisorctl restart` that crosses thermalctld's minute, or one made
+after the policy brought fancontrol back outside supervisord, leaves two.
+The policy's stop then ends only the one the pid file names. So after its
+restart the driver's script lists the fancontrol processes in pmon that
+are not another one's child, ends any that is not supervisord's, and puts
+supervisord's pid back in the pid file; it fails if that does not leave
+exactly one.
+
+*The rear-panel sensor.* A chip-only table does not watch rear-panel
+sensor 1 (high threshold 50 °C). On an F2B unit it reads the air after the
+chassis has heated it, so its rise over the intake falls with the airflow
+as the chip's does: the duty the chip asks for lowers both. Where that
+stops being enough (by the same fit, an intake near 40 °C, where the chip
+table runs about 40 % and the old intake table ran 62 %) the policy above
+takes over: full speed until the sensor is under 50 °C again, then
+fancontrol restarted. That is noise in steps, not a risk to the switch: the
+power cycle is at 75 °C. fancontrol has no "highest of several sensors".
+
+*Image patch 0012* still boots a kit image on the intake table at 20 %.
+It should follow the chip table once that has run for a while; until then
+the bridge's first cycle replaces it.
+
+Not yet applied to the DX010 when this was written: built and
+fixture-tested, the write script's file rewrite run on a copy of the
+switch's table, its sensor check and its process listing run on the switch
+(one process, the pid file naming it).
 
 ### 11.16 Routed ports and aggregates, DHCP fixed IPs, and VRRP (2026-11-08)
 

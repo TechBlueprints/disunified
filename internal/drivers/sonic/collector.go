@@ -173,11 +173,13 @@ type Collector struct {
 	// and the snooping intent of the last push.
 	IGMP bool
 
-	// FanFloors are the operator's fan floors by mode, in percent of full
-	// duty (options.fan_floor_default, options.fan_floor_quiet); a mode
-	// without one runs the platform's (fan.go).
-	FanFloors map[devicemodel.FanMode]int
-	igmp      igmpWant
+	// FanSet is what the operator set for a fan mode: its floor in percent
+	// of full duty (options.fan_floor_default, options.fan_floor_quiet) and
+	// its ramp in °C at the mode's sensor (options.fan_ramp_default,
+	// options.fan_ramp_quiet); a mode or field not set keeps the platform's
+	// table (fan.go).
+	FanSet map[devicemodel.FanMode]fanSet
+	igmp   igmpWant
 	// sshFrom / sshTo are the last collect's SSH connection as the switch
 	// saw it (collect.py's ssh section): the bridge's address and the
 	// switch address it dialled; "" when not reported.

@@ -689,9 +689,11 @@ The device's `fan_mode: default | quiet` (UniFi's Fan Mode panel exists
 only for gateways on Network 10.6.109: the controller never stores a
 switch's `sys_fan_mode`, checked live with the gateway's shape). On the
 DX010 (`x86_64-cel_seastone-r0`, F2B airflow): Default is the stock
-fancontrol floor (MINTEMP 26, PWM 89 = 35 %), Quiet MINTEMP 35 and PWM 64
-= 25 % (20 % until 2026-11-25; each floor settable from 20 to 100 % with
-`options.fan_floor_default` / `fan_floor_quiet`), written to `fancontrol-F2B`, `fancontrol` and pmon's
+fancontrol table (the intake sensor, 26-45 °C, PWM 89 = 35 %), Quiet
+follows the switch chip's sensor (61-68 °C, PWM 64 = 25 %) since 2026-11-25
+(until then the intake from 35 °C; each floor settable from 20 to 100 %
+with `options.fan_floor_default` / `fan_floor_quiet`, each ramp with
+`options.fan_ramp_default` / `fan_ramp_quiet`), written to `fancontrol-F2B`, `fancontrol` and pmon's
 copy and read back from all three every cycle. **Verified live**
 ([`drivers/sonic.md`](drivers/sonic.md) §11.15): each mode written once and
 zero writes after, fancontrol restarted in pmon, the fans at the new speed

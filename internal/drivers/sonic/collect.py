@@ -502,12 +502,13 @@ try:
     sys.stdout.write(json.dumps(_l2, sort_keys=True) + "\n")
 except Exception:
     sys.stdout.write("error\n")
-# The fan floor (fan.go, docs/drivers/sonic.md 11.14): on a platform whose
+# The fan table (fan.go, docs/drivers/sonic.md 11.15): on a platform whose
 # fan control is fancontrol, the airflow the boot script detected and, for
 # the platform's fancontrol, its fancontrol-<airflow> (copied over it at
 # boot) and pmon's running /etc/fancontrol, the per-PWM values of the lines
-# the fan modes set, each as its distinct values joined by ",". Empty on a
-# platform without the files (the VS).
+# the fan modes set (FCTEMPS is the sensor file each PWM follows), each as
+# its distinct values joined by ",". Empty on a platform without the files
+# (the VS).
 s("fancontrol")
 _fc = {}
 try:
@@ -525,7 +526,7 @@ try:
             _v = {}
             for _l in body.splitlines():
                 _k, _eq, _rest = _l.partition("=")
-                if _eq and _k in ("MINTEMP", "MINSTART", "MINSTOP", "MINPWM", "MAXTEMP", "MAXPWM"):
+                if _eq and _k in ("FCTEMPS", "MINTEMP", "MAXTEMP", "THYST", "MINSTART", "MINSTOP", "MINPWM", "MAXPWM"):
                     _v[_k] = ",".join(sorted(set(_t.rpartition("=")[2] for _t in _rest.split())))
             return _v
         _names = ["fancontrol"] + (["fancontrol-" + _fc["airflow"]] if _fc.get("airflow") else [])

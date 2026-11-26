@@ -978,22 +978,45 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
 - **Fan mode (`fan.go`, `docs/drivers/sonic.md` §11.15, verified live on
   the DX010 2026-11-07).** The device's `fan_mode: default | quiet` (the
   controller keeps Fan Mode only for a gateway). Only
-  `x86_64-cel_seastone-r0` with F2B airflow: Default = the stock table
-  (MINTEMP 26, MINSTOP/MINPWM 89 = 35 %), Quiet = MINTEMP 35 and 64/64 =
-  25 % (2026-11-25; patch 0012's 20 % ran the ASIC at 68 °C once the switch
-  carried the LAN). `options.fan_floor_default` / `fan_floor_quiet` set a
-  mode's floor in percent, 20 to 100, never lower; the read-back compares
-  against the configured floors. Restart fancontrol once and check one
-  `/usr/sbin/fancontrol` runs: quick repeated restarts left two fighting. **Write `fancontrol-<airflow>`, not just `fancontrol`**:
-  `/etc/init.d/fancontrol.sh` copies the direction file (from the CPLD's
-  GPIO, recorded in `fan_airflow`) over `fancontrol` at boot, and pmon
-  copies that into its `/etc/fancontrol` at start; the driver writes the
-  direction file, `cp`s it over `fancontrol`, `docker cp`s it into pmon and
-  `supervisorctl restart fancontrol` there (the fans run full for a few
-  seconds). The read-back is all three (`collect.py` `fancontrol`); any one
-  out of step reads as no mode and is rewritten. At Default the stock curve
-  runs the fans at ~41 % (PWM 102) even with the intake under MINTEMP, as it
-  did before 0012.
+  `x86_64-cel_seastone-r0` with F2B airflow. fancontrol follows one
+  temperature per PWM, and a mode is the sensor (`FCTEMPS`), the ramp
+  (`MINTEMP`-`MAXTEMP`), `THYST` and the floor (`MINSTOP`/`MINPWM`), all
+  written and all read back: Default = the stock table (the intake
+  `5-0048`, 26-45, hysteresis 3, 89 = 35 %); Quiet = the switch chip
+  `7-004a`, 61-68, hysteresis 1, 64 = 25 % (2026-11-25: on the intake table
+  the fans sat on the floor with the chip at 68 °C once the rack warmed).
+  `options.fan_floor_<mode>` (percent, 20 to 100) and
+  `options.fan_ramp_<mode>` (`<start>-<full>` °C at the mode's sensor,
+  full under its high threshold, 5 °C or more) move them. Facts that cost
+  time:
+  - **pmon's fancontrol applies `THYST`**: warming it follows the line from
+    `MINTEMP`; cooling, the same line `THYST` degrees behind (floor at
+    `MINTEMP - THYST`). `MINSTOP` is unused. An unreadable sensor ends it
+    with the fans at full.
+  - **thermalctld runs `service fancontrol start` every minute** while all
+    is good, and `stop` above any high threshold (fans full, supervisord
+    shows `EXITED`), both by the pid file; fancontrol comes back outside
+    supervisord. A restart that crosses that minute leaves two processes
+    overwriting each other's PWMs (2026-11-24, two hours). The script ends
+    any that is not supervisord's and rewrites the pid file; `ps -eo
+    pid,lstart,args | grep "[u]sr/sbin/fancontrol"` in pmon and the PWM
+    registers (`/sys/bus/i2c/devices/13-002e/pwm[1-5]`, `13-004d`) show it.
+  - **Write `fancontrol-<airflow>`, not just `fancontrol`**:
+    `/etc/init.d/fancontrol.sh` copies the direction file (from the CPLD's
+    GPIO, recorded in `fan_airflow`) over `fancontrol` at boot, and pmon
+    copies that into its `/etc/fancontrol` at start; the driver writes the
+    direction file, `cp`s it over `fancontrol`, `docker cp`s it into pmon
+    and `supervisorctl restart fancontrol` there (the fans run full for a
+    few seconds). The read-back is all three (`collect.py` `fancontrol`);
+    any one out of step reads as no mode and is rewritten.
+  - **A glob in a redirection is bash only**: the tables name
+    `hwmon/hwmon*/temp1_input`, which fancontrol (bash) reads with `<`;
+    pmon's `sh` is dash, so the script's sensor check uses `cat`.
+  - At Default the stock curve runs the fans at ~41 % (PWM 102) even with
+    the intake under MINTEMP, as it did before 0012.
+  - **To try a table without the switch**: run pmon's own `UpdateFanSpeeds`
+    (cut from `/usr/sbin/fancontrol`) on a Mac against fake `pwm`, `fan`
+    and `temp` files; bash 3.2 runs it.
 - **STP changes are l2d's count of kernel state changes (`state_changes` in
   `DUI_STP_PORT_TABLE`, 2026-11-15, `docs/drivers/sonic.md` §11.23).**
   mstpd's `num_transition_fwd`/`blk` stayed 0/1 through a looped cage's 368

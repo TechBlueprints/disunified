@@ -11,26 +11,42 @@ import (
 	"github.com/TechBlueprints/disunified/internal/devicemodel"
 )
 
-// Fan mode (docs/drivers/sonic.md §11.15): the fancontrol floor of a
+// Fan mode (docs/drivers/sonic.md §11.15): the fancontrol table of a
 // platform whose ten chassis fans are driven by lm-sensors' fancontrol in
-// pmon. The Celestica DX010 (x86_64-cel_seastone-r0) is the one platform
-// with measured floors:
+// pmon. fancontrol follows one temperature per PWM; a mode names that
+// sensor, the ramp over it and the floor. The Celestica DX010
+// (x86_64-cel_seastone-r0) is the one platform with measured tables:
 //
-//   - Default is the platform's own table (2017, pwmconfig): the ramp from
-//     MINTEMP 26 °C on the intake sensor, never below 35 % (PWM 89).
-//   - Quiet ramps from 35 °C and never runs below 25 % (PWM 64): as the
-//     LAN's hub the ASIC held 58.5-60.1 °C there overnight with the intake
-//     at 27 °C (high 70, critical 75; 2026-11-24). Image patch 0012's 20 %
-//     ran the same switch at 68 °C.
+//   - Default is the platform's own table (2017, pwmconfig): the intake
+//     sensor, the ramp from 26 °C to full at 45 °C, never below 35 %
+//     (PWM 89), hysteresis 3 °C.
+//   - Quiet follows the switch chip's own sensor: 25 % (PWM 64) until the
+//     chip reaches 61 °C, full at 68 °C (its high threshold is 70, where
+//     the platform's thermal policy stops fancontrol for full speed; 75 is
+//     a power cycle), hysteresis 1 °C. Until 2026-11-25 Quiet followed the
+//     intake too (floor to 35 °C): with the rack at an intake of 33 °C the
+//     fans sat on the floor while the chip ran at 68 °C.
 //
 // Each mode's floor is the operator's to set, in percent of full duty
 // (options.fan_floor_default, options.fan_floor_quiet), from fanFloorMin
 // to 100. Never lower: 15 % ran the ASIC past 62 °C on the bench without
-// levelling, and 20 % is what 0012's images boot at.
+// levelling, and 20 % is what 0012's images boot at. So is each mode's
+// ramp, in °C at its sensor (options.fan_ramp_default, fan_ramp_quiet:
+// "<start>-<full>"), within the table's limits: full speed is reached
+// under the sensor's high threshold, and the ramp spans fanRampSpanMin
+// degrees or more.
 //
-// MINSTART, MAXTEMP, MAXPWM and the hysteresis are the same in both, and
-// thermalctld's policies (full speed over any high threshold) stay as they
-// are. Only the F2B table was measured; a B2F unit is offered nothing.
+// How this fancontrol ramps (pmon's /usr/sbin/fancontrol, read and run
+// against a temperature sweep 2026-11-25): warming, the duty stays on the
+// floor up to MINTEMP and then follows the line to MAXPWM at MAXTEMP;
+// cooling, it follows the same line THYST degrees behind (full until
+// MAXTEMP-THYST, the floor at MINTEMP-THYST). MINSTOP is read and not
+// used. A sensor that cannot be read ends fancontrol with the fans at
+// full.
+//
+// MINSTART and MAXPWM are the same in both, and thermalctld's policies
+// (fancontrol stopped, so full speed, over any high threshold) stay as
+// they are. Only the F2B table was measured; a B2F unit is offered nothing.
 //
 // The boot script (/etc/init.d/fancontrol.sh) copies fancontrol-<airflow>
 // over fancontrol and pmon copies that into its /etc/fancontrol at every
@@ -42,25 +58,60 @@ import (
 // fanFloorMin is the lowest floor an operator may set, in percent.
 const fanFloorMin = 20
 
-// fanTable is a mode's table on a platform: where the ramp starts and the
-// floor in percent of full duty unless the operator set another.
+// fanRampSpanMin is the narrowest ramp an operator may set, in °C from the
+// floor to full duty: a steeper one is a higher gain around a chip that
+// takes minutes to answer.
+const fanRampSpanMin = 5
+
+// fanTable is a mode's table on a platform: the sensor every PWM follows
+// (the i2c device of an lm75), the ramp over it in °C, the hysteresis, and
+// the floor in percent of full duty. StartMin and FullMax bound an
+// operator's ramp: FullMax is under the sensor's high threshold.
 type fanTable struct {
-	MinTemp string
-	Pct     int
+	Sensor            string
+	Start, Full, Hyst int
+	Pct               int
+	StartMin, FullMax int
 }
 
-// fanPlatforms are the platforms with measured floors, by airflow.
+// fanPlatforms are the platforms with measured tables, by airflow.
 var fanPlatforms = map[string]map[string]map[devicemodel.FanMode]fanTable{
 	"x86_64-cel_seastone-r0": {
 		"F2B": {
-			devicemodel.FanModeDefault: {MinTemp: "26", Pct: 35},
-			devicemodel.FanModeQuiet:   {MinTemp: "35", Pct: 25},
+			// The intake (front-panel sensor 1; high threshold 50).
+			devicemodel.FanModeDefault: {Sensor: "5-0048", Start: 26, Full: 45, Hyst: 3, Pct: 35, StartMin: 20, FullMax: 48},
+			// The switch chip (high threshold 70).
+			devicemodel.FanModeQuiet: {Sensor: "7-004a", Start: 61, Full: 68, Hyst: 1, Pct: 25, StartMin: 50, FullMax: 68},
 		},
 	},
 }
 
-// fanFloor is what a mode sets on every PWM.
-type fanFloor struct{ MinTemp, MinStop, MinPWM string }
+// fanSet is what an operator set for a mode; a zero field is the table's.
+type fanSet struct{ Pct, Start, Full int }
+
+// fanKeys are the fancontrol lines a mode sets on every PWM, in the order
+// they are logged.
+var fanKeys = []string{"FCTEMPS", "MINTEMP", "MAXTEMP", "THYST", "MINSTOP", "MINPWM"}
+
+// fanFloor is what a mode sets on every PWM: fanKeys' values.
+type fanFloor map[string]string
+
+func (fl fanFloor) String() string {
+	var b strings.Builder
+	for i, k := range fanKeys {
+		if i > 0 {
+			b.WriteString(" ")
+		}
+		b.WriteString(k + " " + fl[k])
+	}
+	return b.String()
+}
+
+// fanSensorFile is the temperature file of an lm75 by its i2c device, as
+// the platform's own tables name it (hwmon numbers move across boots).
+func fanSensorFile(dev string) string {
+	return "/sys/bus/i2c/devices/" + dev + "/hwmon/hwmon*/temp1_input"
+}
 
 // fanPWM is a duty in percent as fancontrol's 0-255 value, rounded to the
 // nearest (20 % = 51, 25 % = 64, 30 % = 77, 35 % = 89).
@@ -78,6 +129,58 @@ func fanFloorOption(name, v string) (int, error) {
 		return 0, fmt.Errorf("sonic: %s must be a percentage from %d to 100, got %q", name, fanFloorMin, v)
 	}
 	return n, nil
+}
+
+// fanRampOption reads options.fan_ramp_<mode>: "<start>-<full>" in whole
+// °C at the mode's sensor, zeros for unset. It must fit every platform's
+// table for the mode (there is one), so a ramp that would reach full speed
+// only past the sensor's threshold is refused at start.
+func fanRampOption(name string, mode devicemodel.FanMode, v string) (start, full int, err error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, 0, nil
+	}
+	a, b, ok := strings.Cut(v, "-")
+	start, e1 := strconv.Atoi(strings.TrimSpace(a))
+	full, e2 := strconv.Atoi(strings.TrimSpace(b))
+	if !ok || e1 != nil || e2 != nil {
+		return 0, 0, fmt.Errorf("sonic: %s must be <start>-<full> in whole degrees C, got %q", name, v)
+	}
+	for _, airflows := range fanPlatforms {
+		for _, tables := range airflows {
+			t, ok := tables[mode]
+			if !ok {
+				continue
+			}
+			if start < t.StartMin || full > t.FullMax || full-start < fanRampSpanMin {
+				return 0, 0, fmt.Errorf("sonic: %s must start at %d C or above, reach full speed by %d C and span %d C or more, got %q", name, t.StartMin, t.FullMax, fanRampSpanMin, v)
+			}
+		}
+	}
+	return start, full, nil
+}
+
+// SetFanOptions reads the fan options of a device's config
+// (fan_floor_<mode>, fan_ramp_<mode>) into FanSet.
+func (c *Collector) SetFanOptions(options map[string]string) error {
+	c.FanSet = nil
+	for m, name := range map[devicemodel.FanMode]string{devicemodel.FanModeDefault: "default", devicemodel.FanModeQuiet: "quiet"} {
+		pct, err := fanFloorOption("fan_floor_"+name, options["fan_floor_"+name])
+		if err != nil {
+			return err
+		}
+		start, full, err := fanRampOption("fan_ramp_"+name, m, options["fan_ramp_"+name])
+		if err != nil {
+			return err
+		}
+		if pct != 0 || start != 0 {
+			if c.FanSet == nil {
+				c.FanSet = map[devicemodel.FanMode]fanSet{}
+			}
+			c.FanSet[m] = fanSet{Pct: pct, Start: start, Full: full}
+		}
+	}
+	return nil
 }
 
 // fanState is the collector's fancontrol section.
@@ -114,10 +217,11 @@ func parseFan(body string) *fanState {
 	return fs
 }
 
-// floors are the modes this switch can be set to with each one's floor
-// (the platform's, or the operator's from set), nil when none: an
-// unmeasured platform or airflow, or the direction file missing.
-func (fs *fanState) floors(set map[devicemodel.FanMode]int) map[devicemodel.FanMode]fanFloor {
+// floors are the modes this switch can be set to with each one's lines
+// (the platform's table, with the operator's floor and ramp from set), nil
+// when none: an unmeasured platform or airflow, or the direction file
+// missing.
+func (fs *fanState) floors(set map[devicemodel.FanMode]fanSet) map[devicemodel.FanMode]fanFloor {
 	if fs == nil || fs.Files["fancontrol-"+fs.Airflow] == nil {
 		return nil
 	}
@@ -127,11 +231,20 @@ func (fs *fanState) floors(set map[devicemodel.FanMode]int) map[devicemodel.FanM
 	}
 	out := map[devicemodel.FanMode]fanFloor{}
 	for m, t := range tables {
-		pct := t.Pct
-		if set[m] != 0 {
-			pct = set[m]
+		if o := set[m]; o.Pct != 0 {
+			t.Pct = o.Pct
 		}
-		out[m] = fanFloor{MinTemp: t.MinTemp, MinStop: fanPWM(pct), MinPWM: fanPWM(pct)}
+		if o := set[m]; o.Start != 0 || o.Full != 0 {
+			t.Start, t.Full = o.Start, o.Full
+		}
+		out[m] = fanFloor{
+			"FCTEMPS": fanSensorFile(t.Sensor),
+			"MINTEMP": strconv.Itoa(t.Start),
+			"MAXTEMP": strconv.Itoa(t.Full),
+			"THYST":   strconv.Itoa(t.Hyst),
+			"MINSTOP": fanPWM(t.Pct),
+			"MINPWM":  fanPWM(t.Pct),
+		}
 	}
 	return out
 }
@@ -151,10 +264,17 @@ func (fs *fanState) why() string {
 	return "fancontrol-" + fs.Airflow + " is missing"
 }
 
-// modeOf is the mode a file's floor matches, "" for none.
+// modeOf is the mode a file's lines match, "" for none. A file without one
+// of the lines (a table with no THYST) matches nothing.
 func modeOf(floors map[devicemodel.FanMode]fanFloor, f map[string]string) devicemodel.FanMode {
 	for m, fl := range floors {
-		if f["MINTEMP"] == fl.MinTemp && f["MINSTOP"] == fl.MinStop && f["MINPWM"] == fl.MinPWM {
+		match := true
+		for _, k := range fanKeys {
+			if v, ok := f[k]; !ok || v != fl[k] {
+				match = false
+			}
+		}
+		if match {
 			return m
 		}
 	}
@@ -183,7 +303,7 @@ func (fs *fanState) mode(floors map[devicemodel.FanMode]fanFloor) (devicemodel.F
 
 // fanReport fills the snapshot's fan-mode fields from the section.
 func (c *Collector) fanReport(fs *fanState, sys *devicemodel.System) {
-	floors := fs.floors(c.FanFloors)
+	floors := fs.floors(c.FanSet)
 	if floors == nil {
 		if fs != nil {
 			c.warnOnce("fan-mode", "fan mode not offered: %s", fs.why())
@@ -207,13 +327,24 @@ const fanCommand = "bash -s -- disunified-fancontrol"
 // fanScript sets fl on every PWM of the platform's fancontrol-<airflow>
 // (written only if it changes, through a temporary file moved into place),
 // copies it over fancontrol and into pmon, and restarts fancontrol there.
+// Nothing is written unless pmon can read the sensor the table names:
+// fancontrol would end at its file check and leave the fans at full.
+//
+// After the restart exactly one fancontrol must run, with the pid file
+// naming it. thermalctld runs "service fancontrol start" every minute
+// while every sensor is good and "stop" over a high threshold, both by
+// that pid file: a restart that crosses its minute, or one made after the
+// policy brought fancontrol back outside supervisord, leaves two that
+// overwrite each other's PWMs (seen 2026-11-24), and the policy's stop
+// then ends only one. A stray is ended and the pid file put back.
 func fanScript(fs *fanState, fl fanFloor) string {
 	dir := "/usr/share/sonic/device/" + fs.Platform
-	vals, _ := json.Marshal(map[string]string{"MINTEMP": fl.MinTemp, "MINSTOP": fl.MinStop, "MINPWM": fl.MinPWM})
+	vals, _ := json.Marshal(map[string]string(fl))
 	var b strings.Builder
 	b.WriteString("set -e\n")
 	b.WriteString("d=" + dir + "\n")
 	b.WriteString("src=\"$d/fancontrol-" + fs.Airflow + "\"\n")
+	b.WriteString("docker exec pmon sh -c 't=$(cat " + fl["FCTEMPS"] + ") && [ \"$t\" -gt 0 ]' || { echo 'pmon cannot read the fan sensor " + fl["FCTEMPS"] + "' >&2; exit 1; }\n")
 	b.WriteString(`sudo python3 - "$src" <<'DISUNIFIED_FANCONTROL'` + "\n")
 	b.WriteString(`import os, sys, tempfile
 path = sys.argv[1]
@@ -224,7 +355,7 @@ out = []
 for line in old.split("\n"):
     k, eq, rest = line.partition("=")
     if eq and k in vals:
-        line = k + "=" + " ".join(t.rpartition("=")[0] + "=" + vals[k] for t in rest.split())
+        line = k + "=" + " ".join(t.partition("=")[0] + "=" + vals[k] for t in rest.split())
     out.append(line)
 new = "\n".join(out)
 if new != old:
@@ -238,19 +369,67 @@ if new != old:
 	b.WriteString("sudo cp \"$src\" \"$d/fancontrol\"\n")
 	b.WriteString("docker cp \"$d/fancontrol\" pmon:/etc/fancontrol\n")
 	b.WriteString("docker exec pmon supervisorctl restart fancontrol\n")
+	b.WriteString(`docker exec -i pmon python3 - <<'DISUNIFIED_FANCONTROL_ONE'` + "\n")
+	b.WriteString(fanOneScript)
+	b.WriteString("DISUNIFIED_FANCONTROL_ONE\n")
 	return b.String()
 }
+
+// fanOneScript runs in pmon after the restart: the fancontrol processes
+// that are not another one's child (the script forks for every pipeline)
+// must be supervisord's alone. Any other is ended (it sets the fans to
+// full and removes the pid file on its way out; the remaining one writes
+// its PWMs again within its 2 s interval), and the pid file names
+// supervisord's.
+const fanOneScript = `import os, signal, subprocess, sys, time
+def tops():
+    procs = {}
+    for p in os.listdir("/proc"):
+        if not p.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % p, "rb") as f:
+                args = f.read().split(b"\0")
+            with open("/proc/%s/stat" % p) as f:
+                parent = f.read().rsplit(")", 1)[1].split()[1]
+        except OSError:
+            continue
+        if len(args) > 1 and args[1] == b"/usr/sbin/fancontrol":
+            procs[p] = parent
+    return sorted(p for p in procs if procs[p] not in procs)
+own = subprocess.run(["supervisorctl", "pid", "fancontrol"], stdout=subprocess.PIPE).stdout.decode().strip()
+for _ in range(5):
+    strays = [p for p in tops() if p != own]
+    if not strays:
+        break
+    for p in strays:
+        try:
+            os.kill(int(p), signal.SIGTERM)
+        except OSError:
+            pass
+    time.sleep(2)
+if tops() != [own]:
+    sys.exit("fancontrol in pmon: processes %s, supervisord's is %s" % (tops(), own))
+try:
+    with open("/var/run/fancontrol.pid") as f:
+        cur = f.read().strip()
+except OSError:
+    cur = ""
+if cur != own:
+    with open("/var/run/fancontrol.pid", "w") as f:
+        f.write(own + "\n")
+`
 
 // ApplyFanMode implements devicemodel.FanModeController.
 func (c *Collector) ApplyFanMode(ctx context.Context, mode devicemodel.FanMode) error {
 	c.mu.Lock()
 	fs := c.fan
 	c.mu.Unlock()
-	fl, ok := fs.floors(c.FanFloors)[mode]
+	fl, ok := fs.floors(c.FanSet)[mode]
 	if !ok {
 		return fmt.Errorf("sonic: fan mode %s not offered: %s", mode, fs.why())
 	}
-	c.Log.Printf("sonic fan mode %s: fancontrol-%s MINTEMP %s MINSTOP %s MINPWM %s on every PWM, copied over fancontrol and into pmon, fancontrol restarted", mode, fs.Airflow, fl.MinTemp, fl.MinStop, fl.MinPWM)
+	c.Log.Printf("sonic fan mode %s: fancontrol-%s %s on every PWM, copied over fancontrol and into pmon, fancontrol restarted", mode, fs.Airflow, fl)
 	if _, err := c.run(ctx, fanCommand, fanScript(fs, fl)); err != nil {
 		return fmt.Errorf("sonic: fan mode %s: %w", mode, err)
 	}
