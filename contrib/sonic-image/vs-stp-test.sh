@@ -445,11 +445,14 @@ time.sleep(8)" &
   docker exec l2mcd sha256sum /usr/bin/l2mcd > "$D/L5-l2mcd.sha256"
   cmp -s <(cut -d' ' -f1 "$D/l2mcd.sha256") <(cut -d' ' -f1 "$D/L5-l2mcd.sha256") && ok "the same l2mcd after the restart" || bad "the binary changed with the restart"
   ctl 2 > "$D/L5-ctl2.txt"
-  # l2mcd logs to the host's /var/log/l2mcd.log; the line of this start is the last
-  sudo grep -h "bridge port states read" /var/log/l2mcd.log 2>/dev/null | tail -n 1 > "$D/L5-dump-line.txt"
+  # l2mcd logs to the host's /var/log/l2mcd.log: only a line logged since this
+  # phase began is this start's (a build before 0019 logs none, and an earlier
+  # run's line must not stand in for it)
+  sudo grep -h "bridge port states read" /var/log/l2mcd.log 2>/dev/null | while read -r y m d t rest; do
+    [ "$(date -d "$m $d $y $t" +%s 2>/dev/null || echo 0)" -ge "$t5" ] && echo "$y $m $d $t $rest"
+  done | tail -n 1 > "$D/L5-dump-line.txt"
   if [ $stpcols = 1 ]; then
-    lt=$(date -d "$(awk '{print $2, $3, $1, $4}' "$D/L5-dump-line.txt")" +%s 2>/dev/null || echo 0)   # "2026 Nov 26 hh:mm:ss.us"
-    [ "$lt" -ge "$t5" ] && ok "the start-up dump: $(grep -o 'l2mcd_brport_resync.*' "$D/L5-dump-line.txt")" || bad "no dump line from this start in /var/log/l2mcd.log"
+    [ -s "$D/L5-dump-line.txt" ] && ok "the start-up dump: $(grep -o 'l2mcd_brport_resync.*' "$D/L5-dump-line.txt")" || bad "no dump line from this start in /var/log/l2mcd.log"
     grep -E "^ *$LA " "$D/L5-ctl2.txt" | grep -q 'UP .*forwarding' && ok "after the restart, $LA UP forwarding" || bad "$LA: $(grep -E "^ *$LA " "$D/L5-ctl2.txt" | tr -s ' ')"
     grep -E "^ *$LB " "$D/L5-ctl2.txt" | grep -q 'DOWN .*blocking' && ok "after the restart, $LB DOWN blocking" || bad "$LB: $(grep -E "^ *$LB " "$D/L5-ctl2.txt" | tr -s ' ')"
   fi
