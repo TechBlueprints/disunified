@@ -47,7 +47,7 @@ print(n, ' '.join(sorted(srcs)))"
 if ! ip link show eth3 >/dev/null 2>&1 || ! ip link show eth4 >/dev/null 2>&1; then
   echo "no test hosts: run vs-hosts.sh up first"; exit 2
 fi
-show feature status | grep -E '^l2mcd ' | grep -q enabled || sudo config feature state l2mcd enabled
+[ "$(show feature status | awk '$1 == "l2mcd" {print $2}')" = enabled ] || sudo config feature state l2mcd enabled
 waitfor 120 bash -c 'docker exec l2mcd supervisorctl status l2mcd l2mcmgrd | grep -c RUNNING | grep -qx 2' || { echo "l2mcd not running"; exit 2; }
 
 sudo config vlan add "$VID"

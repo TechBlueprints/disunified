@@ -11316,6 +11316,256 @@ DAC's far ends), so a non-zero count needs a cabled lane.
 **Left:** building 0001 into an image, and an install, which is a reboot.
 The driver's re-send then has nothing to do.
 
+### 11.43 IGMP frames across a blocking port: l2mcd and spanning tree (2026-11-25)
+
+**What was seen** (2026-11-25 19:03-19:13 MST, image
+`igmp-202511.20261116-6c8eb1cf7`, l2mcd 0001-0018, l2d with mstpd in RSTP
+mode). A 25G lane of a split cage (Ethernet79, a trunk) was plugged into a
+second port of the gateway while the LAG to the gateway (PortChannel2) was
+up. The gateway runs no STP on its bridges. l2d held Ethernet79 blocking the
+whole time: the kernel put it in blocking at link-up and nothing moved it.
+The gateway logged its own source MAC coming back in four bursts: 9 frames
+on its untagged bridge at 19:03:50 (4 s after link-up), then 11, 49 and 10
+or more on VLAN 2 at 19:05:27, 19:09:38 and 19:13:47. Ordinary traffic was
+held: no storm, nothing else in the gateway's log. The switch's own log
+(scrubbed excerpt:
+`fixtures/sonic-igmp-202511.20261116-6c8eb1cf7/stp-l2mcd-leak-20261125-syslog.txt`):
+
+| Time | What |
+|---|---|
+| 19:03:46.889 | Ethernet79 oper up |
+| 19:03:46.895 | kernel: `Bridge: port 34(Ethernet79) entered blocking state`; l2d `disabled -> blocking` 1 ms later |
+| 19:03:46.95-47.04 | orchagent adds Ethernet79 as a member of the 7 reserved groups (UniFi's statics) in Vlan4094, Vlan69 and Vlan2: 21 L2MC members on a blocking port |
+| 19:04:04 | `Mrouter port Ethernet79 added to vlan Vlan4094` (the gateway's general query, heard on Ethernet79), and with it a member of every L2MC group of the VLAN |
+| 19:05:22, 19:05:59 | Ethernet79 a router port of Vlan2 and Vlan69 |
+| 19:05:29, 19:09:49 | a member of 224.0.1.187 in Vlan2, seconds after the gateway's bursts at 19:05:27 and 19:09:38 |
+| 19:11:17-19:11:49 | link down and up: the router-port entries go with the link and come back at 19:12:04 |
+
+**Why.** l2mcd receives on a per-port `AF_PACKET` socket opened with
+`ETH_P_ALL` (`port/l2mcd_system.c`, `l2mcd_igmprx_sock_init()`) and sends
+with a raw socket on the port's netdev (`port/mld_pkt.c`, `l2mcd_send_pkt()`
+and `l2mcd_fwd_pkt()`). Both are outside the kernel bridge, so its STP state
+does not apply, and a frame the CPU sends to a port is not held by the
+chip's STP check either. The chip's IGMP trap hands l2mcd what arrives on a
+blocking port. l2mcd never read STP state: `PORT_ATTR.stp_state` in
+`include/l2mcd_ipc.h` is declared, and neither l2mcmgrd nor l2mcd sets or
+reads it. So a blocking port took full part in snooping. A query heard on it
+made it a router port, and a router port is a member of every L2MC group of
+the VLAN in the chip. A report made it a group member. Every query and every
+report heard on the other ports was forwarded out of it (a query to every
+port, a report to the router ports), and what it heard was forwarded out of
+the others. The gateway's own queries and reports therefore came back to it
+on both of its ports.
+
+**The first burst (19:03:50) was not a moment before the block.** The chip
+never had Ethernet79 forwarding. StpOrch makes a new STP port blocking
+(`stporch.cpp`, `SAI_STP_PORT_STATE_BLOCKING` at creation) and maps disabled,
+blocking and listening to SAI blocking. l2d had written `disabled` for the
+port while it was down and `blocking` 1 ms after the kernel at link-up.
+So the burst came through the CPU, or through the L2MC members of a
+blocking port. At 19:03:50, Ethernet79 had been a static member of the
+reserved groups for 4 s. It was not a router port yet: that came at 19:04:04,
+with the gateway's next general query, 18 s after link-up. The logs fit more
+than one path, and they cannot tell them apart, because the gateway's line
+names no frame type:
+- An IGMP frame the gateway sent out of its new port, heard on Ethernet79
+  and forwarded by l2mcd: a report to the router ports (PortChannel2 is one
+  today; that minute's list was not read), or a query to every port. A query heard there would normally have made
+  Ethernet79 a router port at once. l2mcd returns early from some queries
+  (version mismatches), so this does not rule a query out.
+- The gateway's own multicast to a reserved group (SSDP is
+  239.255.255.250), sent out of Ethernet79 by the chip because Ethernet79
+  was a static member of the group. That needs the chip to replicate an
+  L2MC group to a blocking member, which is not known (below).
+
+0019 closes every one of these paths. Nothing from or to a port that is
+not forwarding passes l2mcd, and no member is made on one, static or
+learned.
+
+**The fix: sonic-l2mcd 0019** (`contrib/sonic-image/series/sonic-l2mcd/0019-…`).
+- **Where the state comes from: the kernel bridge port, not
+  l2mcmgrd.** The brief suggested feeding l2mcd from APPL_DB through
+  l2mcmgrd's IPC, since `PORT_ATTR.stp_state` exists for it. Neither
+  upstream's Micas series nor the Broadcom code it comes from ever fills
+  the field, and no SONiC L2MC design text that says how was found. The
+  kernel bridge port's state (`BR_STATE_*`) is what mstpd sets and what l2d
+  copies into `STP_PORT_STATE_TABLE` for StpOrch (§11.5). The bridge
+  announces every change in an AF_BRIDGE `RTM_NEWLINK` (`IFLA_PROTINFO` /
+  `IFLA_BRPORT_STATE`) on the `RTNLGRP_LINK` group l2mcd's netlink socket
+  already joins. Reading it there needs no swss change and no second
+  consumer beside StpOrch on APPL_DB's STP tables. A `ConsumerStateTable`
+  would take StpOrch's entries; a subscriber would have to rebuild each
+  VLAN's instance mapping. The state also arrives milliseconds after mstpd
+  writes it, a step ahead of the chip. And a bridge without STP holds every
+  port that has link forwarding, so the "STP off" exception (`options.l2d:
+  off`, a stock image) needs no special case. The cost: the state is per
+  port, not per VLAN. That is exact for l2d, which runs one RSTP tree and
+  writes the same state into every VLAN's instance. An MSTP l2d would need
+  the kernel's per-VLAN states (its MST mode), which l2mcd does not read.
+- **How it is read.** l2mcd keeps each netdev's state from those messages
+  (`RTM_DELLINK`: no state). It dumps every bridge port's state (AF_BRIDGE
+  `RTM_GETLINK`) at start, right after it subscribes, and again when its
+  socket reports `ENOBUFS`. The socket gets a 4 MB buffer.
+  `l2mcd_parseRtattr()` now masks `NLA_F_NESTED` off an attribute's type;
+  the kernel sets it on `IFLA_PROTINFO`, so before this the nested state
+  could not have been read at all.
+- **What "forwarding" means.** A port's oper state in l2mcd's port tree is
+  now its link and, unless it is a LAG member, its bridge port forwarding.
+  Learning counts as not forwarding. A LAG member's frames are mapped to its
+  LAG (`l2mcd_kif_to_rx_if()`) and sent as the LAG's, so the LAG's state
+  decides for its members. A port whose state is not known (not, or not
+  yet, a bridge port) is not forwarding: fail-closed.
+- **Receive.** A frame from a port that is not forwarding is dropped before
+  it is parsed (`l2mcd_recv_igmp_msg()`, `l2mcd_recv_mld_msg()`): no group,
+  no router port, nothing forwarded. It is counted as `not-fwd` in
+  `l2mcd_ctl -c 10` and logged at INFO, since a blocking port hears the
+  querier for as long as it blocks.
+- **Send.** `l2mcd_send_pkt()` and `l2mcd_fwd_pkt()` send nothing out of a
+  port that is not forwarding (`tx-not-fwd`), which holds every flood loop
+  above them. A VLAN-wide send through the VLAN netdev goes through the
+  kernel bridge, which sends nothing out of a port that is not forwarding.
+- **Leaving and entering forwarding** take the link-state path. A port that
+  stops forwarding loses its learned groups and its router-port entry, in
+  l2mcd and in APPL_DB, so its L2MC members leave the chip. When it forwards
+  again, its static groups and static router port are replayed as at a
+  link-up. Nothing learned comes back until it is heard again; the next
+  general query does that, as upstream does after a link-up. The
+  link-status notification to STATE_DB stays the link's.
+- **Static entries on a port that has link but does not forward** are kept
+  and not made: no member in l2mcd or APPL_DB, no static report. They are
+  made when the port forwards. Before, the IPC gate dropped a static
+  configured on a down port, and l2mcmgrd sends it again at link-up. With
+  STP, link-up comes before forwarding, so the gate now takes the link alone
+  (`is_interface_link_up()`). `mcgrp_notify_l2_staticGroup_change()` makes
+  no member for a port that is not up, and `mld_snooping_mrouter_if_set_api()`
+  makes no router port. On the DX010 this is what keeps the reserved groups
+  off a blocking port (the 21 members of 19:03:46).
+- `l2mcd_ctl -c 2` shows each port's link and bridge port state.
+
+**Tested.**
+- *The fuzz harness* (`l2mcd-fuzz/`, run on the build VM): nine `stp-*`
+  cases run l2mcd's own netlink socket and handler against a kernel bridge
+  in the harness's network namespace. A port that is not forwarding hears a
+  query and a report (IGMP and MLD), is sent a query and l2mcd's own general
+  query, is made a static router port and a static member, stops forwarding
+  while it is a member and a router port, and leaves the bridge. The tree
+  without 0019 fails all nine; with it they pass, and so do `stp-off`,
+  `mld-stp-off` and every earlier case (61 of 61, no sanitizer report). In
+  the harness the state that does not forward is `disabled`, not
+  `blocking`: on a bridge without STP the kernel's `br_set_port_state()`
+  re-runs port selection and makes every port but a disabled one forwarding
+  again, and a bridge outside the initial network namespace cannot run in
+  user-space STP mode. l2mcd takes every state but forwarding the same way.
+  `ip link … type bridge_slave state` returns success and changes nothing on
+  the build VM's kernel (6.1), so the cases use the AF_BRIDGE call mstpd
+  makes. Results: `fixtures/sonic-igmp-202511.20261101-de9675d44/vs-stp-20261126/harness/`.
+- *The virtual switch* (`contrib/sonic-image/vs-stp-test.sh`; the kit's
+  202511 VS image `de9675d44` under KVM in a container on the build VM,
+  user-mode network with `restrict=on`, nothing on the LAN). The setup is
+  the DX010's in small. A neighbour namespace whose bridge runs no STP has
+  two legs, into Ethernet8 and Ethernet12. A host is behind Ethernet16. All
+  three are tagged in Vlan100, with snooping at v3. The kernel bridge runs
+  in user-space STP mode, as under l2d, so Ethernet12 came up blocking by
+  itself, and the states are set with mstpd's own netlink call. The DX010's
+  0018 and 0019 binaries (the 0018 one is byte-identical to the switch's)
+  run in the VS's l2mcd container in turn:
+
+  | Check | 0018 | 0019 |
+  |---|---|---|
+  | R: query and report on blocking Ethernet12 make it a router port / a member | yes / yes | no / no |
+  | R: the neighbour's own frame comes back out of Ethernet8; a frame from Ethernet12 reaches Ethernet16 | 1; 1 | 0; 0 |
+  | T: frames out of blocking Ethernet12 (a query from Ethernet8, the host's reports, l2mcd's own group query) | 3 | 0 |
+  | R+T: the neighbour's kernel logs `received packet on nbrX with own address as source address` | 2 | 0 |
+  | L: Ethernet12 forwarding, heard, then blocking: its router-port and member rows | kept | deleted |
+  | controls: Ethernet8 a router port, the host's join learned, the query at the host, the report at the neighbour; STP off: queries reach Ethernet12, its report learned | all pass | all pass |
+
+  0018 failed all 8 STP checks and passed the 8 controls; 0019 passed 16 of
+  16. Its counters afterwards read `not-fwd:6, tx-not-fwd:1`. The first 0018
+  run, with the neighbour's own IGMP snooping on, also turned into a loop:
+  the neighbour's bridge sent the host's report to the leg it had learned as
+  a router port (the one into Ethernet12), 0018 took it there and sent it
+  back out of Ethernet8, and 23,913 IGMP frames left Ethernet12 in 14 s.
+  The script now turns the neighbour's snooping off, so that each frame on a
+  leg is the switch's. Captures, MACs replaced:
+  `fixtures/sonic-igmp-202511.20261101-de9675d44/vs-stp-20261126/`.
+- `dry-run.sh` passes with 0019 in the series.
+
+**Not tested.**
+- MLD on the virtual switch (the harness covers it).
+- A LAG whose bridge port is not forwarding: the code maps a member's frames
+  to its LAG, but no case or run had a LAG.
+- The DX010 itself (nothing is installed there).
+- **Whether the chip sends L2MC group traffic out of a blocking port that is
+  a group member.** The legacy-TH SAI sets an STP port state with
+  `bcm_stg_stp_set`, which on XGS writes the ingress and the egress STG
+  state, and the egress check should drop replicated group traffic. This is
+  not shown. With 0019 the question shrinks to the milliseconds between
+  mstpd's write and l2mcd's removal of the port's members. The test, for
+  two empty test cages and one DAC (Clint's call: it is the LAN's hub):
+  1. Cable cage X to cage Y. mstpd makes one of the pair a Backup port,
+     blocking; call it B and the other A. Put B in a test VLAN, say 3999,
+     tagged, and leave A out of it. A frame leaving B then dies at A's VLAN
+     filter, so the test cannot loop.
+  2. Put a third empty cage C in Vlan3999 and in MAC loopback
+     (`bcmcmd "port ceN lb=mac"`, §8.9 H3).
+  3. Give B an L2MC membership of 239.1.2.3 in Vlan3999 by hand: a
+     `ProducerStateTable` write of `L2MC_MEMBER_TABLE:Vlan3999:0.0.0.0:239.1.2.3:<B>`.
+     0019 would not make one on a blocking port.
+  4. Send one frame to 239.1.2.3 tagged 3999 out of C (`bcmcmd tx`); the
+     loopback brings it back into C's ingress. Read B's TX and A's RX
+     counters (`show interfaces counters`) before and after. A frame on
+     B's TX means the chip replicates to a blocking member.
+  5. Delete the row, take C out of loopback, and remove the VLAN.
+
+**Installing it on the DX010** (needs Clint's yes). The build is l2mcd
+0001-0019 from the tree the running image was built in, so it is the same
+compiler, libraries and package. Package `l2mcd_1.0.0_amd64.deb` sha256
+`ce2454ef…1897`; `/usr/bin/l2mcd` `f957ea3f…3e6f`, `l2mcd_ctl` `645232…eb`.
+The 0018 binary from the same tree is byte-identical to the switch's
+(`ced2949d…`). Two ways:
+
+- **Replace the binary in the l2mcd container (recommended).** The container
+  persists across reboots: it was created at the 2026-11-16 image install,
+  and the 2026-11-24 reboot started it again (`docker inspect`: `Created`
+  11-16, `StartedAt` after the boot). A binary replaced in it therefore
+  stays until an image install, or anything that removes the container,
+  makes it again from the image. A plain process restart (`supervisorctl
+  restart l2mcd`) is not enough: with the feature enabled, a stopping l2mcd
+  keeps its APPL_DB rows for a warm restart (`clearL2mcVlanEntry()`), and the
+  new process does not adopt them. A row it never learns again stays in the
+  chip. The VS showed exactly such orphans, and with 0019 an orphan on a port
+  that later blocks would be the leak again. So the swap runs with the
+  feature off, which clears the rows:
+  1. Copy the two binaries to the switch and check their sha256s. Keep the
+     running ones in the container: `docker exec l2mcd cp -p /usr/bin/l2mcd
+     /usr/bin/l2mcd.0018` and the same for `l2mcd_ctl`.
+  2. `sudo config feature state l2mcd disabled`. The container stops, and the
+     stopping l2mcd deletes every L2MC row. Wait for `sonic-db-cli APPL_DB
+     keys 'L2MC_M*_TABLE:*'` to be empty.
+  3. `docker cp` both binaries to `/usr/bin/` in the stopped container.
+  4. `sudo config feature state l2mcd enabled`; do not `config save` in
+     between. The bridge's IGMP apply also re-enables the feature whenever it
+     finds it disabled. If it does that before step 3, the container is
+     running again: do step 2 again.
+  5. Check: `docker exec l2mcd sha256sum /usr/bin/l2mcd`; l2mcd's log line
+     `l2mcd_brport_resync: N bridge port states read`; `l2mcd_ctl -c 2` with
+     every forwarding port UP and its STP column `forwarding`; the static
+     rows back (`L2MC_MEMBER_TABLE` count as before step 2, less any on a
+     port that is not forwarding).
+
+  Cost: from step 2 until the groups are learned again, the snooped VLANs
+  have no L2MC entries, so their multicast floods. The statics come back
+  within seconds of step 4 (l2mcmgrd sends them from CONFIG_DB); learned
+  groups come back within one general query from the gateway (about 2 min).
+  Unicast, broadcast, STP, LACP and the bridge are not touched, and no port
+  flaps. Rollback: the same steps with `/usr/bin/l2mcd.0018`.
+- **A new image with 0019** (`build.sh`, about 7 h for the Broadcom image,
+  then `sonic-upgrade.sh`). A reboot takes the whole house off the network
+  for about 2-3 min; the dead-man timer rolls back an image that does not
+  come up. Not worth it for one daemon. 0019 is in the series, so the next
+  image carries it, and that install replaces the hand-copied binary with
+  the same code.
+
 ## 12. The bridge on the switch itself (2026-11-02)
 
 Once the SONiC switch is the LAN's core, a bridge that reaches it over SSH

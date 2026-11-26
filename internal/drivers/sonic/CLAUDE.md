@@ -858,6 +858,26 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   sends `Group-DEL ... static:0`, and the static is not put back; its own
   dump (`l2mcd_ctl -s <f> -v <vid>`) then lists fewer ports in `Static-Group`
   than CONFIG_DB names. Open (the register).
+- **l2mcd works outside spanning tree unless the image has sonic-l2mcd 0019
+  (`docs/drivers/sonic.md` §11.43, 2026-11-25).** Its packet sockets on the
+  port netdevs bypass the kernel bridge, and its CPU sends bypass the chip's
+  STP check: before 0019, a port l2d held blocking became a router port and a
+  group member, and IGMP crossed it both ways. 0019 reads the kernel bridge
+  port state; the running image (`20261116-6c8eb1cf7`) does not have it.
+  Facts that cost time on the way:
+  - A bridge port's state reaches userspace in an AF_BRIDGE `RTM_NEWLINK`
+    whose `IFLA_PROTINFO` type carries `NLA_F_NESTED`; mask the flag.
+  - `ip link set … type bridge_slave state N` returns 0 and changes nothing
+    (kernel 6.1); use mstpd's AF_BRIDGE `RTM_SETLINK`.
+  - On a bridge without STP only `disabled` sticks, and blocking needs
+    user-space mode, which is impossible outside the initial netns. When
+    user-space STP stops, the kernel leaves each port as it was.
+  - The SONiC host has no `bridge(8)`; the swss container does.
+  - `supervisorctl restart l2mcd` with the feature enabled keeps l2mcd's
+    APPL_DB rows (a warm-restart path), and the new process does not adopt
+    them: they stay as orphans. `config feature state l2mcd disabled` clears
+    them.
+  - `docker cp` into a container's `/tmp` lands under its tmpfs, unseen.
 - **Port isolation, MAC filter, egress limit, LLDP-MED, Voice VLAN,
   router ports (`portfeat.go`, `docs/drivers/sonic.md` §11.12, built and
   verified live on the DX010 2026-11-07).** Isolation is one SAI isolation

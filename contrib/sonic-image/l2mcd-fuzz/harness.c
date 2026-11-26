@@ -24,6 +24,8 @@
 #include "port/l2mcd_system.c"     /* for the static IPC dispatcher (-I <src>) */
 #include <sanitizer/lsan_interface.h>
 #include <sanitizer/allocator_interface.h>
+#include <poll.h>
+#include <linux/if_packet.h>
 
 static int vid = 100;                   /* the port-flap cases also run in Vlan4094 */
 #define VID vid
@@ -34,10 +36,14 @@ static mld_vlan_node_t *vnode;
 static unsigned int port_idx[3];        /* l2mcd's port index per port (2: port-list-breakout's Ethernet40) */
 static size_t tx_count, tx_bytes;       /* what l2mcd_fwd_pkt would have sent */
 static uint32_t tx_igmp_src;            /* source address of the last IGMP frame sent */
+static int tx_ifx[2];                   /* Ethernet4's and Ethernet8's ifindex */
+static size_t tx_on[2];                 /* frames sent out of Ethernet4, Ethernet8 */
 static int tx_igmp_type = -1;           /* and its IGMP type */
 static int addr_order;                  /* query-src cases: Vlan100's address 1 before, 2 after the snooping enable */
 extern unsigned stub_l2mc_dels;          /* stubs.c: group-member deletions sent to APPL_DB */
 extern char stub_l2mc_del_port[];
+extern unsigned stub_l2mc_adds, stub_mrouter_adds, stub_mrouter_dels;
+extern char stub_l2mc_add_port[], stub_mrouter_port[];
 #define VLAN_ADDR "192.0.2.200"
 #define VLAN_ADDR_U32 0xc00002c8u
 
@@ -49,9 +55,14 @@ ssize_t __wrap_sendto(int fd, const void *buf, size_t len, int flags,
     const uint8_t *b = buf;
     size_t off;
 
-    (void)fd; (void)flags; (void)to; (void)tolen;
+    (void)fd; (void)flags; (void)tolen;
     tx_count++;
     tx_bytes += len;
+    if (to && to->sa_family == AF_PACKET) {
+        int ifx = ((const struct sockaddr_ll *)to)->sll_ifindex;
+        if (ifx == tx_ifx[0]) tx_on[0]++;
+        if (ifx == tx_ifx[1]) tx_on[1]++;
+    }
     /* an untagged or 802.1Q-tagged IPv4 frame carrying IGMP: keep its source */
     for (off = 12; off <= 16 && off + 2 + 24 <= len; off += 4) {
         const uint8_t *ip = b + off + 2;
@@ -193,6 +204,13 @@ static void feed_ip4(int p, const uint8_t *data, size_t len)
 
     if (len < 20)       /* the handler reads a 2 KB slot: no heap overrun to see */
         return;
+#ifdef L2MCD_STP_STATE
+    {   /* as l2mcd_recv_igmp_msg() does, first: the port must be forwarding */
+        l2mcd_if_tree_t *t = l2mcd_kif_to_rx_if(if_nametoindex(p < 2 ? ports[p] : "Ethernet40"));
+        if (!t || !l2mcd_rx_port_ok(L2MCD_IPV4_AFI, VID, t))
+            return;
+    }
+#endif
 #ifdef L2MCD_IGMP_RX_LEN_CHECK
     if (!l2mcd_igmp_rx_len_ok(data, len)) {     /* as l2mcd_recv_igmp_msg() does */
         l2mcd_rx_drop(L2MCD_IPV4_AFI, VID, port_idx[p], "IPv4 header lengths past the bytes received");
@@ -294,6 +312,13 @@ static void feed_ip6(int p, const uint8_t *data, size_t len)
         return;
     if (data[6] != IPPROTO_HOPOPTS && data[6] != IPPROTO_ICMPV6)
         return;
+#ifdef L2MCD_STP_STATE
+    {   /* as l2mcd_recv_mld_msg() does: the port must be forwarding */
+        l2mcd_if_tree_t *t = l2mcd_kif_to_rx_if(if_nametoindex(p < 2 ? ports[p] : "Ethernet40"));
+        if (!t || !l2mcd_rx_port_ok(L2MCD_IPV6_AFI, VID, t))
+            return;
+    }
+#endif
     pkt = malloc(len);
     memcpy(pkt, data, len);
     memset(&m, 0, sizeof(m));
@@ -383,6 +408,15 @@ static int setup_daemon(void)
     g_l2mcd_evbase = event_base_new();
     event_base_priority_init(g_l2mcd_evbase, L2MCD_LIBEV_PRIO_QUEUES);
     g_l2mcd_rx_is_l2_sock = TRUE;
+    /* the daemon's netlink socket (run.sh makes Ethernet4 and Ethernet8 ports
+     * of a bridge "Bridge" without STP, as on a switch without l2d); the
+     * stp-* cases read it with l2mcd_nl_msg() */
+    if (l2mcd_nl_init() < 0) {
+        fprintf(stderr, "harness: setup failed: netlink\n");
+        return -1;
+    }
+    tx_ifx[0] = if_nametoindex(ports[0]);
+    tx_ifx[1] = if_nametoindex(ports[1]);
 
     cfg(L2MCD_SNOOP_PORT_LIST_MSG, L2MCD_IPV4_AFI, 0, 1, 2);
     if (addr_order == 1)
@@ -626,6 +660,265 @@ static int member_stop(int afi, int leave)
     bad = !e || e->num_mbr_ports != 1 || !mcgrp_find_mbrshp_entry(e, port_idx[0]) ||
           mcgrp_find_mbrshp_entry(e, port_idx[1]) ||
           stub_l2mc_dels - dels != 1 || strcmp(stub_l2mc_del_port, "Ethernet8");
+    return bad;
+}
+
+/* ---- spanning tree: the stp-* cases (sonic-l2mcd 0019; found on the DX010
+ * 2026-11-25: a blocking 25G lane to the gateway became a router port and a
+ * group member, and the gateway's own queries and reports came back to it).
+ * Ethernet4 and Ethernet8 are ports of the bridge "Bridge" (run.sh), which runs
+ * no STP; a case sets Ethernet8's bridge port state with ip(8), as mstpd does
+ * over netlink, and l2mcd reads the change from its own netlink socket with its
+ * own handler. They are written against what l2mcd does, not how, so the tree
+ * before 0019 runs them too and fails them (the leak). ---- */
+static void static_msg(int afi, const char *group, const char *name);
+
+static void sh(const char *fmt, const char *arg, int n)
+{
+    char cmd[256];
+
+    snprintf(cmd, sizeof(cmd), fmt, arg, n);
+    if (system(cmd) != 0)
+        fprintf(stderr, "harness: '%s' failed\n", cmd);
+}
+
+/* every link message the kernel has for l2mcd, through l2mcd_nl_msg() */
+static void nl_drain(void)
+{
+    struct pollfd pfd = { .fd = g_l2mcd_nl_fd, .events = POLLIN };
+
+    while (poll(&pfd, 1, 200) > 0)
+        l2mcd_nl_msg(g_l2mcd_nl_fd, EV_READ, NULL);
+}
+
+
+/* The state a case gives Ethernet8 when it must not forward: disabled (0).
+ * Blocking (4) does not stay on a bridge without STP: the kernel's
+ * br_set_port_state() runs br_port_state_selection(), which makes every port
+ * but a disabled one forwarding again; only a bridge in user-space STP mode (as
+ * mstpd's is) keeps it, and a bridge outside the initial network namespace
+ * cannot be in that mode (br_stp_start() calls the bridge-stp helper only
+ * there). l2mcd takes every state but forwarding alike; blocking itself is
+ * tested on the virtual switch (docs/drivers/sonic.md 11.43). */
+#define NOT_FWD 0
+
+static void stp_state(const char *port, int state)     /* BR_STATE_*: 0 disabled, 3 forwarding */
+{
+    /* as mstpd does: RTM_SETLINK AF_BRIDGE with IFLA_PROTINFO, which the
+     * kernel announces in an AF_BRIDGE message (ip link's bridge_slave state
+     * option returns success and changes nothing on this kernel) */
+    sh("bridge link set dev %s state %d", port, state);
+    nl_drain();
+}
+
+static int is_rtr(int afi, unsigned idx)
+{
+    MCGRP_CLASS *mcgrp = MCGRP_GET_INSTANCE_FROM_VRFINDEX(afi, L2MCD_DEFAULT_VRF_IDX);
+    MCGRP_L3IF *vport = (afi == L2MCD_IPV4_AFI ? gIgmp.port_list : gMld.port_list)[(USHORT)vnode->ifindex];
+
+    return vport && mcgrp_find_rtr_port_entry(mcgrp, vport, idx) != NULL;
+}
+
+static MCGRP_MBRSHP *member(int afi, unsigned idx)
+{
+    MCGRP_CLASS *mcgrp = MCGRP_GET_INSTANCE_FROM_VRFINDEX(afi, L2MCD_DEFAULT_VRF_IDX);
+    IPV6_ADDRESS a6;
+    MADDR_ST g;
+    MCGRP_ENTRY *e;
+
+    memset(&a6, 0, sizeof(a6));
+    a6.address.address8[0] = 0xff; a6.address.address8[1] = 0x3e; a6.address.address8[15] = 1;
+    if (afi == L2MCD_IPV4_AFI)
+        mcast_set_ipv4_addr(&g, 0xef010203);                    /* 239.1.2.3 */
+    else
+        mcast_set_ipv6_addr(&g, &a6);                           /* ff3e::1 */
+    e = mcgrp_find_group_address_entry(mcgrp, (USHORT)vnode->ifindex, &g);
+    return e ? mcgrp_find_mbrshp_entry(e, idx) : NULL;
+}
+
+/* a report of 239.1.2.3 (ff3e::1) on port p */
+static void report(int afi, int p)
+{
+    static uint8_t m[64], pk[128];
+    size_t n, t;
+
+    if (afi == L2MCD_IPV4_AFI) {
+        n = igmpv3_hdr(m, 1);
+        n += igmpv3_rec(m + n, 4, 0, 0, 0, 0);
+        t = mk_ip4(pk, m, n, 0, v3_reports);
+        feed_ip4(p, pk, t);
+    } else {
+        n = mldv2_hdr(m, 1);
+        n += mldv2_rec(m + n, 4, 0, 0, 0, 0);
+        t = mk_ip6(pk, m, n, 1, 0, 0x16);
+        feed_ip6(p, pk, t);
+    }
+}
+
+/* a general query from a querier behind port p (192.0.2.1+p, fe80::1+p) */
+static void query(int afi, int p)
+{
+    static uint8_t b[256], q[64];
+    size_t n;
+
+    if (afi == L2MCD_IPV4_AFI) {
+        memset(q, 0, 12);
+        q[0] = 0x11; q[1] = 100; q[8] = 2; q[9] = 125;
+        n = mk_ip4(b, q, 12, 0, all_hosts);
+        b[12] = 192; b[13] = 0; b[14] = 2; b[15] = 1 + p;
+        fix_igmp_csum(b, n);
+        feed_ip4(p, b, n);
+    } else {
+        memset(q, 0, 28);
+        q[0] = 130; q[4] = 0x27; q[5] = 0x10; q[24] = 2; q[25] = 125;
+        n = mk_ip6(b, q, 28, 1, 0, 1);
+        b[23] = 0x01 + p;
+        fix_mld_csum(b, n);
+        feed_ip6(p, b, n);
+    }
+}
+
+static void mrouter_msg(int afi, const char *name)
+{
+    size_t dlen = sizeof(L2MCD_CONFIG_MSG) + sizeof(PORT_ATTR);
+    L2MCD_IPC_MSG *msg = calloc(1, sizeof(L2MCD_IPC_MSG) + dlen);
+    L2MCD_CONFIG_MSG *c = (L2MCD_CONFIG_MSG *)msg->data;
+    struct sockaddr_un none;
+
+    memset(&none, 0, sizeof(none));
+    msg->msg_type = L2MCD_SNOOP_MROUTER_CONFIG_MSG;
+    msg->msg_len = dlen;
+    c->op_code = 1;
+    c->afi = afi;
+    c->vlan_id = VID;
+    c->count = 1;
+    strncpy(c->ports[0].pnames, name, L2MCD_IFNAME_SIZE - 1);
+    c->ports[0].oper_state = 1;
+    l2mcd_process_ipc_msg(msg, sizeof(L2MCD_IPC_MSG) + dlen, none);
+    free(msg);
+}
+
+#define STP_CHECK(cond, what) do { int ok_ = (cond); fprintf(stderr, "  %-4s %s\n", ok_ ? "ok" : "FAIL", what); bad |= !ok_; } while (0)
+
+/* kind 0 rx: Ethernet8 blocking hears a querier and a report: neither may make
+ * it a router port or a member, and neither may be forwarded out of Ethernet4.
+ * kind 1 tx: Ethernet8 blocking; a query on Ethernet4, l2mcd's own general
+ * query, a report on Ethernet4 after Ethernet8 is made a static router port:
+ * nothing may leave Ethernet8, and the static router port must not be made;
+ * Ethernet8 forwarding again: the static router port is made and the query
+ * leaves it (the control: the case sees a transmit on Ethernet8).
+ * kind 2 leave: Ethernet8 forwarding is a member and a router port; blocking,
+ * it is neither, with one member and one router-port deletion under its name.
+ * kind 3 static: a static group on Ethernet8 not forwarding is kept, not made; made
+ * when it forwards, gone when it blocks, back when it forwards.
+ * kind 4 unknown: Ethernet8 taken out of the bridge (no state: not
+ * forwarding) and put back (a bridge without STP: forwarding).
+ * kind 5 off: no state ever set (a bridge without STP, as with l2d off or a
+ * stock image): Ethernet8 learns, routes and is sent to as before.
+ * Returns 0, or 1 with the failed checks printed. */
+static int stp_case(int afi, int kind)
+{
+    unsigned adds, dels, radds, rdels;
+    int bad = 0;
+
+    switch (kind) {
+    case 0:
+        stp_state("Ethernet8", NOT_FWD);
+        tx_on[0] = tx_on[1] = 0;
+        query(afi, 1);
+        report(afi, 1);
+        fprintf(stderr, "  Ethernet8 not forwarding heard a query and a report: router port %d, member %d, sent on Ethernet4 %zu\n",
+                is_rtr(afi, port_idx[1]), member(afi, port_idx[1]) != NULL, tx_on[0]);
+        STP_CHECK(!is_rtr(afi, port_idx[1]), "Ethernet8 is no router port");
+        STP_CHECK(!member(afi, port_idx[1]), "Ethernet8 is no member");
+        STP_CHECK(tx_on[0] == 0, "nothing from Ethernet8 forwarded out of Ethernet4");
+        stp_state("Ethernet8", 3);
+        report(afi, 1);
+        STP_CHECK(member(afi, port_idx[1]) != NULL, "forwarding again, Ethernet8's report makes it a member (the control)");
+        break;
+    case 1:
+        stp_state("Ethernet8", NOT_FWD);
+        tx_on[0] = tx_on[1] = 0;
+        query(afi, 0);
+        fprintf(stderr, "  a query on Ethernet4: sent on Ethernet8 %zu\n", tx_on[1]);
+        STP_CHECK(tx_on[1] == 0, "a query from Ethernet4 is not sent out of blocking Ethernet8");
+        if (afi == L2MCD_IPV4_AFI) {
+            tx_on[0] = tx_on[1] = 0;
+            igmp_send_general_query(IGMP_GET_INSTANCE_FROM_VRFINDEX(IPVRF_DEFAULT_VRF_IDX),
+                                    (USHORT)vnode->ifindex, PORT_INDEX_INVALID, 3, 0, 100);
+            fprintf(stderr, "  l2mcd's general query: sent on Ethernet4 %zu, Ethernet8 %zu\n", tx_on[0], tx_on[1]);
+            STP_CHECK(tx_on[1] == 0 && tx_on[0] > 0, "l2mcd's own query leaves Ethernet4, not Ethernet8");
+        }
+        mrouter_msg(afi, "Ethernet8");
+        STP_CHECK(!is_rtr(afi, port_idx[1]), "a static router port on blocking Ethernet8 is not made");
+        tx_on[0] = tx_on[1] = 0;
+        report(afi, 0);
+        STP_CHECK(tx_on[1] == 0, "a report from Ethernet4 is not sent out of Ethernet8");
+        stp_state("Ethernet8", 3);
+        STP_CHECK(is_rtr(afi, port_idx[1]), "forwarding, Ethernet8 is the static router port");
+        tx_on[0] = tx_on[1] = 0;
+        query(afi, 0);
+        fprintf(stderr, "  forwarding again, a query on Ethernet4: sent on Ethernet8 %zu\n", tx_on[1]);
+        STP_CHECK(tx_on[1] > 0, "forwarding, the query leaves Ethernet8 (the control)");
+        break;
+    case 2:
+        report(afi, 1);
+        query(afi, 1);
+        if (!member(afi, port_idx[1]) || !is_rtr(afi, port_idx[1])) {
+            fprintf(stderr, "harness: setup failed: forwarding Ethernet8 is not a member and a router port\n");
+            return 2;
+        }
+        dels = stub_l2mc_dels; rdels = stub_mrouter_dels;
+        stp_state("Ethernet8", NOT_FWD);
+        fprintf(stderr, "  Ethernet8 not forwarding: router port %d, member %d; %u member and %u router-port deletion(s) sent, the last under %s/%s\n",
+                is_rtr(afi, port_idx[1]), member(afi, port_idx[1]) != NULL, stub_l2mc_dels - dels,
+                stub_mrouter_dels - rdels, stub_l2mc_del_port, stub_mrouter_port);
+        STP_CHECK(!member(afi, port_idx[1]) && stub_l2mc_dels - dels == 1 && !strcmp(stub_l2mc_del_port, "Ethernet8"),
+                  "Ethernet8's membership is deleted, in APPL_DB too");
+        STP_CHECK(!is_rtr(afi, port_idx[1]) && stub_mrouter_dels - rdels >= 1 && !strcmp(stub_mrouter_port, "Ethernet8"),
+                  "Ethernet8's router port entry is deleted, in APPL_DB too");
+        adds = stub_l2mc_adds; radds = stub_mrouter_adds;
+        stp_state("Ethernet8", 3);
+        STP_CHECK(!member(afi, port_idx[1]) && !is_rtr(afi, port_idx[1]) && stub_l2mc_adds == adds && stub_mrouter_adds == radds,
+                  "forwarding again, nothing learned comes back until it is heard again");
+        break;
+    case 3:
+        stp_state("Ethernet8", NOT_FWD);
+        adds = stub_l2mc_adds;
+        static_msg(afi, afi == L2MCD_IPV4_AFI ? "239.1.2.3" : "ff3e::1", "Ethernet8");
+        fprintf(stderr, "  static group on Ethernet8 not forwarding: member %d, %u addition(s)%s%s\n",
+                member(afi, port_idx[1]) != NULL, stub_l2mc_adds - adds,
+                stub_l2mc_adds != adds ? ", the last under " : "", stub_l2mc_adds != adds ? stub_l2mc_add_port : "");
+        STP_CHECK(!member(afi, port_idx[1]) && stub_l2mc_adds == adds, "the static member is not made while Ethernet8 blocks");
+        stp_state("Ethernet8", 3);
+        STP_CHECK(member(afi, port_idx[1]) && member(afi, port_idx[1])->static_mmbr, "forwarding, Ethernet8 is a static member");
+        stp_state("Ethernet8", NOT_FWD);
+        STP_CHECK(!member(afi, port_idx[1]), "blocking again, it is not");
+        stp_state("Ethernet8", 3);
+        STP_CHECK(member(afi, port_idx[1]) && member(afi, port_idx[1])->static_mmbr, "forwarding again, it is a static member again");
+        break;
+    case 4:
+        sh("ip link set dev %s nomaster%.0d", "Ethernet8", 0);
+        nl_drain();
+        report(afi, 1);
+        STP_CHECK(!member(afi, port_idx[1]), "out of the bridge (no state), Ethernet8's report makes no member");
+        sh("ip link set dev %s master Bridge%.0d", "Ethernet8", 0);
+        nl_drain();
+        report(afi, 1);
+        STP_CHECK(member(afi, port_idx[1]) != NULL, "back in a bridge without STP, it does");
+        break;
+    case 5:
+        report(afi, 1);
+        query(afi, 1);
+        tx_on[0] = tx_on[1] = 0;
+        query(afi, 0);
+        STP_CHECK(member(afi, port_idx[1]) && is_rtr(afi, port_idx[1]) && tx_on[1] > 0,
+                  "without STP, Ethernet8 is a member, a router port, and sent to");
+        break;
+    }
+#ifdef L2MCD_STP_STATE
+    fprintf(stderr, "  l2mcd: not-fwd %u received, %u not sent\n", g_rx_stats_not_fwd, g_tx_stats_not_fwd);
+#endif
     return bad;
 }
 
@@ -1240,9 +1533,10 @@ int main(int argc, char **argv)
             return 2;
         }
         /* Ethernet40: up, in Vlan100, a member of 239.1.2.3 */
-        if (system("ip link add Ethernet40 type dummy && ip link set Ethernet40 up"))
+        if (system("ip link add Ethernet40 type dummy && ip link set Ethernet40 up && ip link set Ethernet40 master Bridge"))
             return 2;
         k40 = if_nametoindex("Ethernet40");
+        nl_drain();     /* its bridge port state */
         port_msg("Ethernet40", 1, 1);
         port_msg_type(L2MCD_VLAN_MEM_TABLE_UPDATE, "Ethernet40", 1, 1);
         port_idx[2] = portdb_get_portindex_from_ifname("Ethernet40");
@@ -1346,6 +1640,31 @@ int main(int argc, char **argv)
                 return 2;
             if (r)
                 abort();
+        }
+    }
+    /* a port that is not forwarding (stp_case above); each changes Ethernet8: only when named */
+    {
+        static const struct { const char *name; int afi, kind; } st[] = {
+            { "stp-rx", L2MCD_IPV4_AFI, 0 }, { "mld-stp-rx", L2MCD_IPV6_AFI, 0 },
+            { "stp-tx", L2MCD_IPV4_AFI, 1 }, { "mld-stp-tx", L2MCD_IPV6_AFI, 1 },
+            { "stp-leave", L2MCD_IPV4_AFI, 2 }, { "mld-stp-leave", L2MCD_IPV6_AFI, 2 },
+            { "stp-static", L2MCD_IPV4_AFI, 3 }, { "mld-stp-static", L2MCD_IPV6_AFI, 3 },
+            { "stp-unknown", L2MCD_IPV4_AFI, 4 }, { "stp-off", L2MCD_IPV4_AFI, 5 },
+            { "mld-stp-off", L2MCD_IPV6_AFI, 5 },
+        };
+        unsigned i;
+        int r;
+
+        for (i = 0; i < sizeof(st) / sizeof(st[0]); i++) {
+            if (!only || strcmp(only, st[i].name))
+                continue;
+            run(st[i].name);
+            if ((r = stp_case(st[i].afi, st[i].kind)) == 2)
+                return 2;
+            if (r) {
+                fprintf(stderr, "harness: IGMP/MLD crossed a port that is not forwarding\n");
+                abort();
+            }
         }
     }
     /* a static member beside another that loses link, or that also reports (static_age above) */
