@@ -12,7 +12,9 @@ var fanValsRe = regexp.MustCompile(`(?m)^vals = (\{.*\})$`)
 
 // applyFan models fanScript on the capture's fancontrol section: the
 // direction file takes the script's values, fancontrol and pmon's copy
-// become that file, as the script's cp and docker cp make them.
+// become that file, as the script's cp and docker cp make them. A table of
+// several sensors is refused, as the script refuses it, unless the section
+// says pmon's fancontrol takes them.
 func (f *FixtureRunner) applyFan(script string) error {
 	m := fanValsRe.FindStringSubmatch(script)
 	if m == nil {
@@ -27,8 +29,16 @@ func (f *FixtureRunner) applyFan(script string) error {
 	if err := json.Unmarshal([]byte(body), &sec); err != nil || len(sec) == 0 {
 		return fmt.Errorf("cp: cannot stat fancontrol: no such file")
 	}
-	var airflow string
+	var airflow, multi string
 	_ = json.Unmarshal(sec["airflow"], &airflow)
+	_ = json.Unmarshal(sec["pmon_multisensor"], &multi)
+	// The script's check before it writes a table of several sensors.
+	if strings.Contains(vals["FCTEMPS"], "+") && multi != "yes" {
+		return fmt.Errorf("pmon's fancontrol follows one sensor per PWM (no MULTISENSOR=1)")
+	}
+	if strings.Contains(vals["FCTEMPS"], "+") && !strings.Contains(script, "grep -q '^MULTISENSOR=1$' /usr/sbin/fancontrol") {
+		return fmt.Errorf("fan script writes a table of several sensors without checking pmon's fancontrol")
+	}
 	if !strings.Contains(script, `src="$d/fancontrol-`+airflow+`"`) {
 		return fmt.Errorf("fan script writes the wrong direction file (airflow %s)", airflow)
 	}
