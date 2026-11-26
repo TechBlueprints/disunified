@@ -690,7 +690,7 @@ only for gateways on Network 10.6.109: the controller never stores a
 switch's `sys_fan_mode`, checked live with the gateway's shape). On the
 DX010 (`x86_64-cel_seastone-r0`, F2B airflow): Default is the stock
 fancontrol table (the intake sensor, 26-45 °C, PWM 89 = 35 %), Quiet
-follows the switch chip's sensor (61-68 °C, PWM 64 = 25 %) since 2026-11-25
+follows the board sensor beside the switch chip (61-68 °C, PWM 64 = 25 %) since 2026-11-25
 (until then the intake from 35 °C; each floor settable from 20 to 100 %
 with `options.fan_floor_default` / `fan_floor_quiet`, each ramp with
 `options.fan_ramp_default` / `fan_ramp_quiet`), written to `fancontrol-F2B`, `fancontrol` and pmon's

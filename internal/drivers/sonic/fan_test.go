@@ -19,8 +19,8 @@ import (
 //     files at patch 0012's 20 % floor.
 //   - fixtureFanIntake, 2026-11-25: today's collector on the table Quiet
 //     wrote until that day -- every PWM on the intake sensor, the floor of
-//     25 % up to 35 °C there -- under which the switch chip ran at 68 °C
-//     with the rack warm.
+//     25 % up to 35 °C there -- under which the sensor beside the switch
+//     chip read 68 °C with the rack warm.
 const (
 	fixtureFan       = "../../../docs/fixtures/sonic-igmp-202511.20261106-f2e25f54c/collect-fan.txt"
 	fixtureFanIntake = "../../../docs/fixtures/sonic-igmp-202511.20261116-6c8eb1cf7/collect-fan-intake.txt"
@@ -67,7 +67,8 @@ func TestFanModeReadBack(t *testing.T) {
 }
 
 // The tables: Default is the stock one on the intake sensor (26 to 45 °C,
-// 35 %, hysteresis 3), Quiet follows the switch chip (25 % to 61 °C, full
+// 35 %, hysteresis 3), Quiet follows the board sensor beside the switch
+// chip (25 % to 61 °C, full
 // at 68 °C, hysteresis 1). Each floor is the operator's to set from 20 to
 // 100 %, each ramp within its sensor's limits; a percentage is fancontrol's
 // 0-255 value rounded to the nearest.
@@ -99,15 +100,15 @@ func TestFanFloors(t *testing.T) {
 			t.Errorf("option %q accepted: %v", v, err)
 		}
 	}
-	for v, want := range map[string][2]int{"": {0, 0}, "61-68": {61, 68}, " 58 - 66 ": {58, 66}, "50-55": {50, 55}} {
+	for v, want := range map[string][2]int{"": {0, 0}, "61-68": {61, 68}, " 58 - 66 ": {58, 66}, "40-45": {40, 45}} {
 		if start, full, err := fanRampOption("fan_ramp_quiet", devicemodel.FanModeQuiet, v); err != nil || [2]int{start, full} != want {
 			t.Errorf("ramp %q: %d-%d, %v", v, start, full, err)
 		}
 	}
-	// Full speed only at or past the chip's 70 °C threshold, a start under
-	// any chip temperature the floor was measured at, a ramp too steep, and
-	// what is not two whole numbers.
-	for _, v := range []string{"62-70", "61-69", "49-60", "64-68", "68-61", "61", "61-68.5", "warm"} {
+	// Full speed only at or past the sensor's 70 °C threshold, a start under
+	// the table's lowest, a ramp too steep, and what is not two whole
+	// numbers.
+	for _, v := range []string{"62-70", "61-69", "39-60", "64-68", "68-61", "61", "61-68.5", "warm"} {
 		if _, _, err := fanRampOption("fan_ramp_quiet", devicemodel.FanModeQuiet, v); err == nil || !strings.Contains(err.Error(), "fan_ramp_quiet must") {
 			t.Errorf("ramp %q accepted: %v", v, err)
 		}

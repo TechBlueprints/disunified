@@ -982,13 +982,20 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   temperature per PWM, and a mode is the sensor (`FCTEMPS`), the ramp
   (`MINTEMP`-`MAXTEMP`), `THYST` and the floor (`MINSTOP`/`MINPWM`), all
   written and all read back: Default = the stock table (the intake
-  `5-0048`, 26-45, hysteresis 3, 89 = 35 %); Quiet = the switch chip
-  `7-004a`, 61-68, hysteresis 1, 64 = 25 % (2026-11-25: on the intake table
-  the fans sat on the floor with the chip at 68 °C once the rack warmed).
+  `5-0048`, 26-45, hysteresis 3, 89 = 35 %); Quiet = the board sensor beside the
+  switch chip, `7-004a`, 61-68, hysteresis 1, 64 = 25 % (2026-11-25: on the
+  intake table the fans sat on the floor with that sensor at 68 °C once the
+  rack warmed).
   `options.fan_floor_<mode>` (percent, 20 to 100) and
   `options.fan_ramp_<mode>` (`<start>-<full>` °C at the mode's sensor,
   full under its high threshold, 5 °C or more) move them. Facts that cost
   time:
+  - **The "ASIC temp sensor" is a board lm75, not the die**: `sudo bcmcmd
+    "show temp" < /dev/null` reads the chip's eight monitors, about 25 °C
+    above it (93 against 67.9, 2026-11-25), and clears its peak on each
+    read. Its 70/75 °C thresholds are the platform's (`sensors.conf`,
+    `thermal.py`), not a chip specification. The ramp is steep, so its
+    start is in effect the temperature held.
   - **pmon's fancontrol applies `THYST`**: warming it follows the line from
     `MINTEMP`; cooling, the same line `THYST` degrees behind (floor at
     `MINTEMP - THYST`). `MINSTOP` is unused. An unreadable sensor ends it

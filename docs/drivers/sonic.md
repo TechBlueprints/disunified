@@ -6318,7 +6318,7 @@ and the floor:
 | Mode | Sensor (`FCTEMPS`) | MINTEMP - MAXTEMP | THYST | MINSTOP / MINPWM | Duty at the floor | Source |
 |---|---|---|---|---|---|---|
 | Default | the intake, front-panel sensor 1 (`5-0048`) | 26 - 45 | 3 | 89 | 35 % | the stock 2017 table (the lines patch 0012 removed) |
-| Quiet | the switch chip (`7-004a`) | 61 - 68 | 1 | 64 | 25 % | since 2026-11-25 (below). Until then the intake, 35 - 45, with the same floor; 20 % (PWM 51, patch 0012) until 2026-11-24 |
+| Quiet | the board sensor beside the switch chip, the platform's "ASIC temp sensor" (`7-004a`) | 61 - 68 | 1 | 64 | 25 % | since 2026-11-25 (below). Until then the intake, 35 - 45, with the same floor; 20 % (PWM 51, patch 0012) until 2026-11-24 |
 
 Each mode's floor is the operator's to set: `options.fan_floor_default` and
 `options.fan_floor_quiet`, a percentage of full duty from 20 to 100 (PWM =
@@ -6327,9 +6327,9 @@ at start: 15 % ran the ASIC past 62 °C on the bench without levelling. So is
 each mode's ramp: `options.fan_ramp_default` and `options.fan_ramp_quiet`,
 `<start>-<full>` in whole °C at the mode's sensor (`fan_ramp_quiet: 58-66`).
 A ramp is refused at start unless it spans 5 °C or more and reaches full
-speed under the sensor's high threshold: Quiet from 50 °C, full by 68 °C
-(the chip's threshold is 70); Default from 20 °C, full by 48 °C (the
-intake's is 50).
+speed under the platform's high threshold for the sensor: Quiet from
+40 °C, full by 68 °C (the threshold is 70); Default from 20 °C, full by
+48 °C (the intake's is 50).
 
 MINSTART 89 and MAXPWM 255 are the same in both; thermalctld's policies are
 untouched. A B2F unit offers nothing (nothing was measured on one) and logs
@@ -6409,10 +6409,11 @@ than `show platform fan`. And **an image from the kit still boots at 20 %**
 (patch 0012): the bridge's first cycle reads no mode and writes the
 configured floor.
 
-**Quiet follows the switch chip (2026-11-25).** A day after the floor
-moved, the rack got warmer: the intake read 33 °C, the fans sat on the 25 %
-floor, and the chip read 67.9 °C against its 70 °C high threshold, with the
-rear-panel sensor 1 at 47.5 °C against 50. The intake table could not help:
+**Quiet follows the sensor beside the switch chip (2026-11-25).** A day
+after the floor moved, the rack got warmer: the intake read 33 °C, the fans
+sat on the 25 % floor, and the platform's "ASIC temp sensor" read 67.9 °C
+against its 70 °C high threshold, with the rear-panel sensor 1 at 47.5 °C
+against 50. The intake table could not help:
 it holds the floor up to 35 °C at the intake, and the chip is no input to
 it. The chip follows the air the switch breathes, not that table:
 
@@ -6421,10 +6422,22 @@ it. The chip follows the air the switch breathes, not that table:
 | 25 % (PWM 64) | 58.5-60.1 °C | 27.1-27.9 °C | the night of 2026-11-24 |
 | 25 % (PWM 64) | 67.4-68.4 °C | 33.0 °C | 2026-11-25, the rack warm |
 
-So Quiet now names the chip's own sensor (`7-004a`, an lm75b like the
-intake's) in `FCTEMPS`, with a ramp in chip degrees. Default stays the
-stock table on the intake: it is the platform's own, and its 35 % floor and
-26 °C start already run the chip far cooler.
+So Quiet now names that sensor (`7-004a`, an lm75b like the intake's) in
+`FCTEMPS`, with a ramp in its degrees. Default stays the stock table on the
+intake: it is the platform's own, and its 35 % floor and 26 °C start
+already run the chip far cooler.
+
+*What the sensor is, and is not.* It is a board sensor near the chip, not
+the die. The chip's own eight monitors (`sudo bcmcmd "show temp" <
+/dev/null`; each read clears the peak it prints) read 91.5-95.9 °C,
+average 93.0, while the board sensor read 67.9 °C: about 25 °C apart at
+25 % duty with the rack warm. The 70 °C high and 75 °C critical thresholds
+are the platform's own for that board sensor (`sensors.conf` `temp1_max
+70` on `lm75b-i2c-*-4a`; the platform's `thermal.py`), not a figure from
+the chip's specification, and no such figure was read here. fancontrol
+reads a file, and the die's monitors have none (STATE_DB's
+`ASIC_TEMPERATURE_INFO` is all zeros on this SAI), so the board sensor is
+the input and the die is what a measurement checks beside it.
 
 *How this fancontrol ramps.* pmon's `/usr/sbin/fancontrol` is not Debian's
 stock script: it applies `THYST`. Read there, and run on a Mac against a
@@ -6449,9 +6462,12 @@ with hysteresis 1:
 duty per degree above that, and full at 68 °C; on the way down it is one
 degree behind, on the floor again at 60 °C. Why these:
 
-- **61 °C to start**: in a cool room the chip settles at 58.5-60.1 °C on
-  the floor, so the fans stay there. A start below that would run them
-  above the floor in any room.
+- **61 °C to start**: in a cool room the sensor settles at 58.5-60.1 °C on
+  the floor, so the fans stay there. It is the lowest start that leaves
+  them on the floor in a cool room, not a figure from what the chip
+  tolerates. The ramp is steep, so the start is in effect the temperature
+  the fans hold: a cooler chip is a lower start (`fan_ramp_quiet`), with
+  the fans above the floor in every room.
 - **68 °C for full**: two degrees under the high threshold, so the
   platform's own policy (next) is a backstop and not the control.
 - **Hysteresis 1** (the stock tables have 3): with 3 the fans return to
@@ -6459,11 +6475,14 @@ degree behind, on the floor again at 60 °C. Why these:
   cool room, so they would rest a few points above it after every warm
   spell. One degree is eight of the sensor's 0.125 °C steps, enough that
   a flickering reading moves nothing.
-- A power-law fit of the three measured floors (20, 25, 30 %: the chip's
-  rise over the intake goes as duty to the -1.1) puts the warm rack's
-  settling point at 60.6-61.5 °C with the fans near 31 %. A model of the
-  loop with that fit, a four-minute chip lag and a sensor lag settled
-  without cycling. Both are estimates; the measurement is below.
+- Where the warm rack settles is an estimate from four readings taken at
+  different intakes. A power-law fit of the three measured floors (the
+  sensor's rise over the intake goes as duty to the -1.1) says 60.6-61.5 °C
+  with the fans near 31 %; putting the readings at one intake first (the
+  two 25 % rows give about 1.5 °C of sensor per 1 °C of intake, so 30 %
+  with the rack warm is about 64 °C) says about 62 °C near 35 %. A model
+  of the loop with the fit, a four-minute chip lag and a sensor lag
+  settled without cycling. The measurement decides.
 
 *The platform's thermal policy* (`thermal_policy.json`, the platform's
 `thermal_manager.py` and `thermal_infos.py`, thermalctld's 60 s loop; read,

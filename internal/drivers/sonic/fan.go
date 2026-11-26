@@ -20,12 +20,17 @@ import (
 //   - Default is the platform's own table (2017, pwmconfig): the intake
 //     sensor, the ramp from 26 °C to full at 45 °C, never below 35 %
 //     (PWM 89), hysteresis 3 °C.
-//   - Quiet follows the switch chip's own sensor: 25 % (PWM 64) until the
-//     chip reaches 61 °C, full at 68 °C (its high threshold is 70, where
-//     the platform's thermal policy stops fancontrol for full speed; 75 is
-//     a power cycle), hysteresis 1 °C. Until 2026-11-25 Quiet followed the
+//   - Quiet follows the board sensor beside the switch chip (the
+//     platform's "ASIC temp sensor", an lm75; not the die, whose own
+//     monitors read about 25 °C above it): 25 % (PWM 64) until it reads
+//     61 °C, full at 68 °C (the platform's high threshold for it is 70,
+//     where its thermal policy stops fancontrol for full speed; 75 is a
+//     power cycle), hysteresis 1 °C. Until 2026-11-25 Quiet followed the
 //     intake too (floor to 35 °C): with the rack at an intake of 33 °C the
-//     fans sat on the floor while the chip ran at 68 °C.
+//     fans sat on the floor while that sensor read 68 °C. The ramp is
+//     steep, so its start is in effect the temperature the fans hold; 61
+//     is the lowest start that leaves them on the floor in a cool room,
+//     not a figure from the chip's specification (none was read).
 //
 // Each mode's floor is the operator's to set, in percent of full duty
 // (options.fan_floor_default, options.fan_floor_quiet), from fanFloorMin
@@ -80,8 +85,10 @@ var fanPlatforms = map[string]map[string]map[devicemodel.FanMode]fanTable{
 		"F2B": {
 			// The intake (front-panel sensor 1; high threshold 50).
 			devicemodel.FanModeDefault: {Sensor: "5-0048", Start: 26, Full: 45, Hyst: 3, Pct: 35, StartMin: 20, FullMax: 48},
-			// The switch chip (high threshold 70).
-			devicemodel.FanModeQuiet: {Sensor: "7-004a", Start: 61, Full: 68, Hyst: 1, Pct: 25, StartMin: 50, FullMax: 68},
+			// The board sensor beside the switch chip (the platform's high
+			// threshold 70). A start under what the floor reaches only runs
+			// the fans above the floor in every room.
+			devicemodel.FanModeQuiet: {Sensor: "7-004a", Start: 61, Full: 68, Hyst: 1, Pct: 25, StartMin: 40, FullMax: 68},
 		},
 	},
 }
