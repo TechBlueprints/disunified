@@ -538,6 +538,13 @@ func opticOf(x, d map[string]string) *devicemodel.Optic {
 		o.TxBiasMA, _ = atof(d["tx1bias"])
 		o.TxPowerDBm, _ = atof(d["tx1power"])
 		o.RxPowerDBm, _ = atof(d["rx1power"])
+		for k := 1; k <= 8; k++ {
+			v, ok := atof(d["rx"+strconv.Itoa(k)+"power"])
+			if !ok {
+				break
+			}
+			o.RxPowerLanesDBm = append(o.RxPowerLanesDBm, v)
+		}
 	}
 	return o
 }

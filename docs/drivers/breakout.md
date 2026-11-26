@@ -2360,3 +2360,55 @@ on port N+1, the controller's names `Eth20/N`, `Eth22/N`, `Ethernet50/N`
 on ports N+1, no lane descriptions; cage 20's aggregate on ports 2-4
 (`PortChannel2001` = Ethernet76-78) and the trunk on port 5 (Ethernet79).
 
+### 16.18 Split and join by what is in the cage (DX010, built 2026-11-25)
+
+**Why.** Clint, 2026-11-25: "I thought we had splitting the cage
+automatically when a breakout dac was inserted. I also thought we had
+automatic deletion, but cage 22 is empty and has no dac". Both existed,
+for narrower cases than he expected. The split of §16.2 ran only for a
+module whose code runs split layouts alone (`CA-25G-S`, `CA-25G-N`,
+`4x10GBASE-SR`); a 100G AOC, ACC, SR4 or a CR4-coded breakout DAC runs
+whole too, so the cage stayed whole (cage 16, an AOC with one leg in a
+NIC). The retirement of §16.13 ran when the cage became whole again;
+unplugging a breakout leaves the cage split and empty, so nothing
+happened (cage 22). Clint: "Build both".
+
+**The rules (`internal/drivers/sonic/auto_layout.go`), on Auto only, as
+the driver's own writes (never in the first-push hold's plan):**
+
+- **Split:** a whole cage, no link, holding a module that runs both whole
+  and split, with light on some of its lanes and none on the others for
+  `litHold` (2 min), is broken out to the module's split layout. A lane is
+  lit above -14 dBm (the AOC's own RxPowerLowAlarm) and dark below -18
+  (an unlit AOC lane reads about -20, no light at all -inf); a lane
+  between is not judged. A straight cable with a far end lights all four
+  lanes (and links); a breakout with some legs plugged in lights only
+  those. The receive power per lane is xcvrd's `TRANSCEIVER_DOM_SENSOR`
+  (`rx1power`..), which xcvrd keeps even for a module it has no
+  `TRANSCEIVER_INFO` for (cage 16, 2026-11-25). A module without
+  per-lane receive power (a passive DAC) never qualifies. Live on
+  2026-11-25: cage 16's AOC read 0.29 / -19.6 / -20.0 / -19.6 dBm.
+- **Join:** a split cage, no link, no module record, and `sfputil show
+  presence` saying its cage is empty for `emptyHold` (5 min), is joined
+  to its whole mode; the cage then retires its lane switch (§16.13).
+  Without a presence reading nothing is joined.
+
+**Tests:** `auto_layout_test.go` against the switch read on 2026-11-25
+20:30 (`collect-cage16-aoc.txt`, `sfp-read-cage16-aoc.txt`): cage 16's
+lanes, the split after the hold and not before, none under a forced
+speed or in the controller-only plan, cage 20 (split, a module) never
+joined, no join without a presence reading, and the join's plan (cage 20
+marked due: its lane aggregate dissolved first, then `1x100G[40G]`). No
+capture holds a split cage left empty: cage 22 was joined by the
+controller at 20:00:44, before it could be read so. The join decision is
+checked live at the next unplug of a breakout.
+
+**Not built for the Arista parent.** Its module rule (§7b, `arista-eos`
+§14) has the same gap; EOS's per-lane receive power needs its own capture
+(the register).
+
+**FEC on an AOC's lanes.** This AOC's code is 01h (BER 5e-5): the
+standard wants RS on its lanes, which a 25G lane here cannot run
+(`docs/fec-by-standard.md` §5), so the module rule writes no FEC and says
+why; the far end must be set to the lane's FEC (FC or none) by hand.
+

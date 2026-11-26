@@ -95,6 +95,10 @@ type plan struct {
 	// speeds are left alone (they ask for modes that do not agree, or the
 	// re-split they ask for is refused).
 	resplit, laneSpeedsHeld bool
+	// autoSplit and autoJoin are the cages the collector found due an
+	// automatic split or join (auto_layout.go).
+	autoSplit map[int]laneCfg
+	autoJoin  map[int]bool
 }
 
 // pc is the PortChannel of the plan's aggregate lag.
@@ -211,8 +215,15 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 		routed = c.routedVLANs()
 	}
 	scopes := c.mtuScopes(cage)
+	autoSplit, autoJoin := map[int]laneCfg{}, map[int]bool{}
+	for k, v := range c.auto.split {
+		autoSplit[k] = v
+	}
+	for k, v := range c.auto.join {
+		autoJoin[k] = v
+	}
 	c.mu.Unlock()
-	pl := &plan{sim: st.clone(), ports: map[int]devicemodel.Port{}, native: c.NativeVLAN, site: site, routed: routed, mtuScopes: scopes, changed: map[int]bool{}, own: map[int]bool{}, controllerOnly: controllerOnly, owned: map[int]bool{}, layout: map[int]bool{}}
+	pl := &plan{sim: st.clone(), ports: map[int]devicemodel.Port{}, native: c.NativeVLAN, site: site, routed: routed, mtuScopes: scopes, changed: map[int]bool{}, own: map[int]bool{}, controllerOnly: controllerOnly, owned: map[int]bool{}, layout: map[int]bool{}, autoSplit: autoSplit, autoJoin: autoJoin}
 	if pushed != nil {
 		// As EnsureVLANs would leave it: the list (the native stand-in
 		// out) and every VLAN in it on the switch -- in the plan's copy.
@@ -1199,7 +1210,7 @@ func (pl *plan) speed(p devicemodel.Port, d devicemodel.PortDesired, lanes []str
 			}
 			return
 		}
-		if pl.moduleSpeed(p, d, lanes) {
+		if pl.autoSpeed(p, d, lanes) || pl.moduleSpeed(p, d, lanes) {
 			return
 		}
 		if split {

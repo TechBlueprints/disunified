@@ -47,6 +47,9 @@ echo "@@@ end"
 type sfpState struct {
 	next  time.Time                    // when the next read is due; zero = now
 	reads map[string]map[string]string // first interface -> TRANSCEIVER_INFO-shaped fields
+	// present is the last presence table (interface -> a module in its
+	// cage), nil before one was read (auto_layout.go's join needs one).
+	present map[string]bool
 }
 
 // unreadCages lists, per cage with no TRANSCEIVER_INFO under any of its
@@ -133,6 +136,7 @@ func (c *Collector) sfpRefresh(ctx context.Context, out string, now time.Time) {
 	}
 	c.mu.Lock()
 	c.sfp.reads = reads
+	c.sfp.present = parsePresence(psec["presence"])
 	if len(reads) > 0 {
 		c.sfp.next = now.Add(sfpReadBusy)
 	} else {

@@ -1,0 +1,98 @@
+@@@ presence
+Port         Presence
+-----------  -----------
+Ethernet0    Present
+Ethernet4    Present
+Ethernet8    Present
+Ethernet12   Present
+Ethernet16   Present
+Ethernet20   Not present
+Ethernet24   Not present
+Ethernet28   Not present
+Ethernet32   Not present
+Ethernet36   Not present
+Ethernet40   Not present
+Ethernet44   Not present
+Ethernet48   Not present
+Ethernet52   Not present
+Ethernet56   Not present
+Ethernet60   Present
+Ethernet64   Not present
+Ethernet68   Not present
+Ethernet72   Not present
+Ethernet76   Present
+Ethernet77   Present
+Ethernet78   Present
+Ethernet79   Present
+Ethernet80   Not present
+Ethernet84   Not present
+Ethernet88   Not present
+Ethernet92   Present
+Ethernet96   Not present
+Ethernet100  Not present
+Ethernet104  Not present
+Ethernet108  Not present
+Ethernet112  Not present
+Ethernet116  Not present
+Ethernet120  Present
+Ethernet124  Present
+@@@ eeprom Ethernet60
+Ethernet60: SFP EEPROM detected
+        Application Advertisement: N/A
+        Connector: No separable connector
+        Encoding: NRZ
+        Extended Identifier: Power Class 3 Module (2.5W max.), No CLEI code present in Page 02h, CDR present in TX, CDR present in RX
+        Extended RateSelect Compliance: Unknown
+        Identifier: QSFP28 or later
+        Length Cable Assembly(m): 30.0
+        Nominal Bit Rate(100Mbs): 255
+        Specification compliance:
+                10/40G Ethernet Compliance Code: Extended
+                Extended Specification Compliance: 100G AOC (Active Optical Cable) or 25GAUI C2M AOC
+                Fibre Channel Link Length: Unknown
+                Fibre Channel Speed: Unknown
+                Fibre Channel Transmission Media: Unknown
+                Fibre Channel Transmitter Technology: Unknown
+                Gigabit Ethernet Compliant Codes: Unknown
+                SAS/SATA Compliance Codes: Unknown
+                SONET Compliance Codes: Unknown
+        Vendor Date Code(YYYY-MM-DD Lot): 2018-07-07   
+        Vendor Name: DELL            
+        Vendor OUI: 00-90-65
+        Vendor PN: KD5MV           
+        Vendor Rev: A0
+        Vendor SN: SSJ000000000000 
+        type_abbrv_name: QSFP28
+        ChannelMonitorValues:
+                RX1Power: 0.29dBm
+                RX2Power: -19.586dBm
+                RX3Power: -20.0dBm
+                RX4Power: -19.586dBm
+                TX1Bias: 8.034mA
+                TX2Bias: 7.954mA
+                TX3Bias: 7.866mA
+                TX4Bias: 8.096mA
+        ChannelThresholdValues:
+                RxPowerHighAlarm  : 3.4dBm
+                RxPowerHighWarning: 2.4dBm
+                RxPowerLowAlarm   : -14.001dBm
+                RxPowerLowWarning : -11.002dBm
+                TxBiasHighAlarm   : 12.0mA
+                TxBiasHighWarning : 11.0mA
+                TxBiasLowAlarm    : 3.0mA
+                TxBiasLowWarning  : 4.0mA
+        ModuleMonitorValues:
+                Temperature: 44.43C
+                Vcc: 3.263Volts
+        ModuleThresholdValues:
+                TempHighAlarm  : 75.0C
+                TempHighWarning: 70.0C
+                TempLowAlarm   : -5.0C
+                TempLowWarning : 0.0C
+                VccHighAlarm   : 3.63Volts
+                VccHighWarning : 3.465Volts
+                VccLowAlarm    : 2.97Volts
+                VccLowWarning  : 3.1Volts
+
+
+@@@ end
