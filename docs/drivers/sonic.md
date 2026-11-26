@@ -11517,9 +11517,36 @@ learned.
   after the script's rework, passed 16 of 16 again.
 - `dry-run.sh` passes with 0019 in the series.
 
+**Live on the DX010 (2026-11-26).** Installed by the procedure below, on
+Clint's yes. Disabling the feature stopped the container, and every one of the
+132 L2MC rows was gone within 4 s, at the first try (the bridge did not
+re-enable the feature in between). The binaries were then copied in and the
+feature enabled: 31 s from off to l2mcd running.
+- In the container, the binaries' sha256s are 0019's.
+- l2mcd logged `l2mcd_brport_resync: 36 bridge port states read`.
+- `l2mcd_ctl -c 2` showed:
+  - every port with link `UP` and `forwarding`;
+  - both PortChannels `UP` and `forwarding`;
+  - their five members `(LAG)`.
+- Afterwards there were 122 member rows, and ASIC_DB held exactly 122 L2MC
+  group members (24 groups). Each mapped to a forwarding bridge port.
+- No row named a LAG member or a port without link: the two stale router-port
+  rows were gone.
+- About 5 min after the start, the gateway's LAG was again the router port of
+  all three snooped VLANs.
+- The counters were `not-fwd:0` and `tx-not-fwd:324`. The 324 are sends that
+  were skipped to ports without link; no port was blocking, because the switch
+  is the STP root.
+- Syslog had no ERR line, and there was no oper-state or STP change and
+  nothing in the gateway's kernel log.
+
+Disabling the feature also removed the `l2mcd_group` CoPP group and its
+policer, and enabling it brought the trap back: l2mcd counted IGMP again.
+
 **Not tested.**
 - MLD on the virtual switch (the harness covers it).
-- The DX010 itself (nothing is installed there).
+- A port that is actually blocking on the DX010 under 0019. None blocked
+  during or after the install.
 - **Whether the chip sends L2MC group traffic out of a blocking port that is
   a group member.** The legacy-TH SAI sets an STP port state with
   `bcm_stg_stp_set`, which on XGS writes the ingress and the egress STG
@@ -11542,7 +11569,7 @@ learned.
      B's TX means the chip replicates to a blocking member.
   5. Delete the row, take C out of loopback, and remove the VLAN.
 
-**Installing it on the DX010** (needs Clint's yes). The build is l2mcd
+**Installing it on the DX010** (done 2026-11-26, above). The build is l2mcd
 0001-0019 from the tree the running image was built in, so it is the same
 compiler, libraries and package. Package `l2mcd_1.0.0_amd64.deb` sha256
 `ce2454ef…1897`; `/usr/bin/l2mcd` `f957ea3f…3e6f`, `l2mcd_ctl` `645232…eb`.
@@ -11568,6 +11595,9 @@ The 0018 binary from the same tree is byte-identical to the switch's
      stopping l2mcd deletes every L2MC row. Wait for `sonic-db-cli APPL_DB
      keys 'L2MC_M*_TABLE:*'` to be empty.
   3. `docker cp` both binaries to `/usr/bin/` in the stopped container.
+     `docker cp` keeps the copying user's uid (1000 on the DX010), so after
+     step 4 make the files root's again: `docker exec l2mcd chown root:root
+     /usr/bin/l2mcd /usr/bin/l2mcd_ctl`.
   4. `sudo config feature state l2mcd enabled`; do not `config save` in
      between. The bridge's IGMP apply also re-enables the feature whenever it
      finds it disabled. If it does that before step 3, the container is
@@ -11585,7 +11615,9 @@ The 0018 binary from the same tree is byte-identical to the switch's
      l2mcd no longer manages; step 2 clears them.
 
   Cost: from step 2 until the groups are learned again, the snooped VLANs
-  have no L2MC entries, so their multicast floods. The statics come back
+  have no L2MC entries, so their multicast floods. Also, with the feature
+  off, the `l2mcd_group` CoPP trap is removed, so IGMP is not trapped to the
+  CPU until step 4. The statics come back
   within seconds of step 4 (l2mcmgrd sends them from CONFIG_DB); learned
   groups come back within one general query from the gateway (about 2 min).
   Unicast, broadcast, STP, LACP and the bridge are not touched, and no port
