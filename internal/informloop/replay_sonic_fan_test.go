@@ -23,9 +23,9 @@ import (
 // reads the mode back and writes nothing; fan_mode default puts the stock
 // table back, and quiet the chip table again. Then the operator sets a ramp
 // of his own: the switch no longer matches, is written once and reads
-// Quiet after. Last, the same capture with pmon_multisensor "yes" (the one
-// field changed, for 0016's fancontrol in pmon): Quiet becomes the
-// five-sensor table, written once. The inform carries sys_fan_mode in the
+// Quiet after. Last, the capture taken after 0016's fancontrol was
+// installed and the five-sensor table written: read back with Clint's
+// floor, and written once on the driver's own. The inform carries sys_fan_mode in the
 // gateway's shape throughout.
 func TestReplaySonicFanMode(t *testing.T) {
 	fr, err := sonic.NewFixtureRunner(filepath.Join("..", "..", "docs", "fixtures", "sonic-igmp-202511.20261116-6c8eb1cf7", "collect-fan-limits.txt"))
@@ -130,18 +130,31 @@ func TestReplaySonicFanMode(t *testing.T) {
 		t.Errorf("sys_fan_mode %v after the operator's Quiet", fm)
 	}
 
-	// pmon gets 0016's fancontrol: Quiet follows every board sensor.
-	if !strings.Contains(fr.Fixture, `"pmon_multisensor": "no"`) {
-		t.Fatal("the capture no longer says pmon_multisensor no")
+	// The switch after 0016's fancontrol went into pmon and a bridge wrote
+	// the five-sensor table at Clint's 20 % floor (its capture of 12:31 MST
+	// the same day): with that floor a restarted bridge reads Quiet and
+	// writes nothing; on the driver's own 25 % it writes the table once.
+	fr, err = sonic.NewFixtureRunner(filepath.Join("..", "..", "docs", "fixtures", "sonic-igmp-202511.20261116-6c8eb1cf7", "collect-fan-multi.txt"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	fr.Fixture = strings.Replace(fr.Fixture, `"pmon_multisensor": "no"`, `"pmon_multisensor": "yes"`, 1)
+	options = map[string]string{"fan_floor_quiet": "20"}
+	l, sess = start(devicemodel.FanModeQuiet)
+	l.collect(ctx)
+	l.collect(ctx)
+	if writes() != 0 {
+		t.Fatalf("a restart on the live five-sensor table wrote %d times", writes())
+	}
+	if fm := sysFanModeOf(t, sess); fm["mode"] != "quiet" {
+		t.Errorf("sys_fan_mode %v on the five-sensor table", fm)
+	}
 	options = map[string]string{}
 	l, sess = start(devicemodel.FanModeQuiet)
 	l.collect(ctx)
 	l.collect(ctx)
 	l.collect(ctx)
-	if writes() != 5 {
-		t.Fatalf("the five-sensor Quiet: %d writes, want 5 in all", writes())
+	if writes() != 1 {
+		t.Fatalf("the five-sensor Quiet at 25 %%: %d writes, want 1", writes())
 	}
 	if !strings.Contains(last(), `"MAXTEMP":"50+50+70+70+70","MINPWM":"64","MINSTOP":"64","MINTEMP":"41+41+61+61+61","THYST":"1+1+1+1+1"`) || !strings.Contains(last(), "MULTISENSOR=1") {
 		t.Errorf("the five-sensor write: %s", last())
