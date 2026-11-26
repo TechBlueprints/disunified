@@ -6511,8 +6511,37 @@ are not another one's child, ends any that is not supervisord's, and puts
 supervisord's pid back in the pid file; it fails if that does not leave
 exactly one.
 
-*The rear-panel sensor.* A chip-only table does not watch rear-panel
-sensor 1 (high threshold 50 °C). On an F2B unit it reads the air after the
+*Rear-panel sensor 1's limit was the front-panel sensor's (2026-11-26,
+issue #6).* The platform's `sensors.conf` leaves the bus out of every chip
+name, and two of the board's lm75b sit at 0x48: front-panel sensor 1 on
+bus 5 and rear-panel sensor 1 on bus 14. Its two `lm75b-i2c-*-48` entries
+(limit 50 and limit 70) both match both sensors. libsensors 3.6.0
+(`lib/access.c`) walks matching entries from the last to the first and
+`sensors -s` applies every `set` on the way, so the first entry is written
+last: the kernel held 50 °C for both, and `sensors` labelled both
+"Rear-panel temp sensor 1". The platform's `thermal.py` says 70 for the
+rear-panel sensor in either airflow but reads the kernel's `temp1_max`
+first, so the policy below acted at 50. Upstream's master and 202505 have
+the same two entries. A chip name cannot name the bus: without a `bus`
+statement libsensors refuses the file ("Undeclared bus id referenced"; a
+first attempt at the fix did exactly that, and pmon's copy was put back),
+and a `bus` statement goes by adapter name, which bus 14 shares with bus 6
+and whose parent number moves between boots. So kit patch sonic-buildimage
+0015 keeps one 0x48 entry in `sensors.conf` with no limit, and
+`platform-modules-dx010.init`, which attaches each sensor to its numbered
+bus, writes the two limits by bus. Installed by hand on the DX010 the same
+day: `temp1_max` 50000 on `5-0048` and 70000 on `14-0048`, unchanged by
+pmon's `sensors -s -c /etc/sensors.d/sensors.conf`, and `show platform
+temperature` gives rear-panel sensor 1 a high threshold of 70. Not
+exercised: the init script's own run at a boot. Not established: that 70 °C
+is the limit Celestica's thermal design intends; both sources that say so
+are files of the same platform directory. (The same `sensors -s` prints
+"Unknown feature name" for the file's `in1`/`in3` lines on both PSUs; that
+was there before and `lm-sensors.sh` discards it.)
+
+*The rear-panel sensor and the chip-only table.* Until the limit above was
+corrected, a chip-only table did not watch rear-panel
+sensor 1 (high threshold then 50 °C). On an F2B unit it reads the air after the
 chassis has heated it, so its rise over the intake falls with the airflow
 as the chip's does: the duty the chip asks for lowers both. Where that
 stops being enough (by the same fit, an intake near 40 °C, where the chip
