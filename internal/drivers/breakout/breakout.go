@@ -25,9 +25,20 @@ import (
 // layout of the Flex XG profile it is claimed as (docs/breakout-lag.md 6.2).
 const (
 	Ports      = 5
-	UplinkPort = 5
+	UplinkPort = 1
 	maxLanes   = Ports - 1
 )
+
+// The cable is port 1, the lone port at the left of the Flex XG's picture,
+// and lane N (the parent's numbering, the cable's leg N) is port N+1
+// (Clint, 2026-11-25: the uplink "should be the left most one";
+// docs/drivers/breakout.md 16.17). The parents number lanes 1..N; this
+// driver is the one place that turns one into the other.
+func portOf(lane int) int { return lane + 1 }
+func laneOf(port int) int { return port - 1 }
+
+// isLanePort: port is a lane slot.
+func isLanePort(port int) bool { return port >= portOf(1) && port <= portOf(maxLanes) }
 
 // DefaultMaxAge is how old the parent's snapshot may be before the lane
 // switch stops answering: the parent's collects have failed, and reporting
@@ -211,7 +222,7 @@ func (d *Device) Collect(context.Context) (*devicemodel.Snapshot, error) {
 		// (a lane's speed): every lane slot's occupant changed at the
 		// controller's request, so none of them is a new port to the loop.
 		for i := 1; i <= maxLanes; i++ {
-			snap.LayoutWritten = append(snap.LayoutWritten, i)
+			snap.LayoutWritten = append(snap.LayoutWritten, portOf(i))
 		}
 	}
 	return snap, nil
@@ -274,20 +285,38 @@ func (d *Device) split(desired []devicemodel.PortDesired) []devicemodel.PortDesi
 	var out []devicemodel.PortDesired
 	for _, p := range desired {
 		switch {
-		case p.Index >= 1 && p.Index <= maxLanes:
+		case isLanePort(p.Index):
 			// A slot the cage lacks now (3-4 at 2x50G) goes too: a lane's
 			// speed may re-split the cage to four lanes, and the parent
 			// then writes their intent in the same batch.
-			if p.MirrorSource > 0 && (p.MirrorSource > n || p.MirrorSource == p.Index || p.Index > n) {
-				d.noteOnce(fmt.Sprintf("lane %d: mirror source port %d is not another lane of this cage; not mirrored", p.Index, p.MirrorSource))
-				p.MirrorSource = 0
+			lane := laneOf(p.Index)
+			if p.MirrorSource > 0 {
+				src := laneOf(p.MirrorSource)
+				if !isLanePort(p.MirrorSource) || src > n || src == lane || lane > n {
+					d.noteOnce(fmt.Sprintf("port %d: mirror source port %d is not another lane of this cage; not mirrored", p.Index, p.MirrorSource))
+					src = 0
+				}
+				p.MirrorSource = src
 			}
+			p.Index = lane
 			out = append(out, p)
 		case p.Index == UplinkPort:
 			if why := uplinkAsks(p); why != "" {
 				d.noteOnce(fmt.Sprintf("port %d is the breakout cable; its settings (%s) are not applied -- the cage's own are the parent's", UplinkPort, why))
 			}
 		}
+	}
+	return out
+}
+
+// ports turns the parent's lane numbers back into this switch's ports.
+func ports(lanes []int) []int {
+	if lanes == nil {
+		return nil
+	}
+	out := make([]int, 0, len(lanes))
+	for _, l := range lanes {
+		out = append(out, portOf(l))
 	}
 	return out
 }
@@ -329,7 +358,7 @@ func (d *Device) PlanPorts(desired []devicemodel.PortDesired) []int {
 		d.noteOnce(fmt.Sprintf("a push is not planned: %v", err))
 		return nil
 	}
-	return d.lp.PlanLanes(d.opt.Cage, d.split(desired))
+	return ports(d.lp.PlanLanes(d.opt.Cage, d.split(desired)))
 }
 
 // PlanPortsWithVLANs implements devicemodel.VLANPlanner through the
@@ -346,7 +375,7 @@ func (d *Device) PlanPortsWithVLANs(desired []devicemodel.PortDesired, ids []int
 		d.noteOnce(fmt.Sprintf("a push is not planned: %v", err))
 		return nil
 	}
-	return lp.PlanLanesWithVLANs(d.opt.Cage, d.split(desired), ids)
+	return ports(lp.PlanLanesWithVLANs(d.opt.Cage, d.split(desired), ids))
 }
 
 // EnsureVLANs implements devicemodel.VLANController: the VLANs are the
@@ -469,8 +498,8 @@ func (d *Device) alias(idx int) string {
 	switch {
 	case idx == UplinkPort:
 		return d.view.CageAlias
-	case idx >= 1 && idx <= len(d.view.LaneAliases):
-		return d.view.LaneAliases[idx-1]
+	case isLanePort(idx) && laneOf(idx) <= len(d.view.LaneAliases):
+		return d.view.LaneAliases[laneOf(idx)-1]
 	}
 	return ""
 }

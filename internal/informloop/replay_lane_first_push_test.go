@@ -36,7 +36,7 @@ func TestReplayLaneFirstPushHeldOverPrunedVLANs(t *testing.T) {
 		t.Fatalf("the recording has %d pushes with a system_cfg, want the first and the seeded one", len(pushes))
 	}
 	first, seeded := pushes[0], pushes[1]
-	if strings.Contains(first.cfg, ".port.1.mode=") || !strings.Contains(seeded.cfg, "switch.vlan.2.port.1.mode=exclude") {
+	if strings.Contains(first.cfg, ".port.2.mode=") || !strings.Contains(seeded.cfg, "switch.vlan.2.port.2.mode=exclude") {
 		t.Fatalf("the recording's first two pushes are not the unseeded and the seeded one")
 	}
 
@@ -134,7 +134,7 @@ func laneSwitchPushes(t *testing.T, file string) []recordedPush {
 		t.Fatal(err)
 	}
 	var out []recordedPush
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(lanePorts(string(raw))), "\n") {
 		var rec struct {
 			Payload json.RawMessage `json:"payload"`
 		}

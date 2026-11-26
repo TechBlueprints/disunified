@@ -78,13 +78,14 @@ func TestSnapshotFourLanes(t *testing.T) {
 	if len(sys.Addresses) != 1 || sys.Addresses[0].Iface != "eth0" || sys.Addresses[0].IP != "169.254.1.170" || sys.Addresses[0].PrefixLen != 16 {
 		t.Errorf("addresses %+v, want the lane switch's own link-local 169.254.1.170/16 (from its MAC), never the parent's", sys.Addresses)
 	}
-	for i, p := range s.Ports[:4] {
-		if p.Index != i+1 || p.Media != devicemodel.MediaSFP28 || p.Optic != nil || !reflect.DeepEqual(p.SpeedCaps, []int{1000, 10000, 25000, 50000}) || p.IfName == "" {
+	// The cable is port 1, lane N port N+1 (breakout.md 16.17).
+	for i, p := range s.Ports[1:] {
+		if p.Index != i+2 || p.Media != devicemodel.MediaSFP28 || p.Optic != nil || !reflect.DeepEqual(p.SpeedCaps, []int{1000, 10000, 25000, 50000}) || p.IfName == "" {
 			t.Errorf("lane %d: %+v", i+1, p)
 		}
 	}
-	u := s.Ports[4]
-	if u.Index != 5 || u.Media != devicemodel.MediaQSFP28 || !reflect.DeepEqual(u.SpeedCaps, []int{100000}) || u.Neighbor == nil || !u.Neighbor.IsBridge || u.Neighbor.Child || u.Neighbor.ChassisID != "02:00:00:00:00:01" {
+	u := s.Ports[0]
+	if u.Index != 1 || u.Media != devicemodel.MediaQSFP28 || !reflect.DeepEqual(u.SpeedCaps, []int{100000}) || u.Neighbor == nil || !u.Neighbor.IsBridge || u.Neighbor.Child || u.Neighbor.ChassisID != "02:00:00:00:00:01" {
 		t.Errorf("uplink %+v neighbour %+v", u, u.Neighbor)
 	}
 	// The capture's lanes have no link; the cable is up all the same: the
@@ -92,7 +93,7 @@ func TestSnapshotFourLanes(t *testing.T) {
 	if !u.Up || !u.Enabled || u.SpeedMbps != 100000 || !u.FullDuplex || u.STPState != "forwarding" || u.STPRole != "root" || u.Health.LinkChanges != 1 {
 		t.Errorf("uplink up %v enabled %v %d Mb/s fd %v stp %s/%s link changes %d", u.Up, u.Enabled, u.SpeedMbps, u.FullDuplex, u.STPState, u.STPRole, u.Health.LinkChanges)
 	}
-	if n := r.d.PortName(s.Ports[0]); n != "Eth2/1" {
+	if n := r.d.PortName(s.Ports[1]); n != "Eth2/1" {
 		t.Errorf("lane 1 named %q", n)
 	}
 	if n := r.d.PortName(u); n != "Eth2" {
@@ -143,13 +144,13 @@ func TestLaneResplit(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	r.snap() // the lane switch's Start
-	got := r.apply(r.lanePush(map[int]int{1: 50000}))
+	got := r.apply(r.lanePush(map[int]int{2: 50000}))
 	t.Logf("re-split batch:\n%s", got)
 	if !strings.Contains(got, "breakout -f -y Ethernet4 '2x50G'") {
 		t.Fatalf("no 2x50G breakout: %s", got)
 	}
 	// Before the parent has read the switch again the lane plan waits.
-	if got := r.apply(r.lanePush(map[int]int{1: 50000})); got != "" {
+	if got := r.apply(r.lanePush(map[int]int{2: 50000})); got != "" {
 		t.Errorf("planned before the switch was read again: %s", got)
 	}
 	ps, err := r.c.Collect(ctx)
@@ -163,23 +164,23 @@ func TestLaneResplit(t *testing.T) {
 		t.Errorf("reported again: %v", ps2.LayoutWritten)
 	}
 	s := r.snap()
-	if !reflect.DeepEqual(s.LayoutWritten, []int{1, 2, 3, 4}) {
+	if !reflect.DeepEqual(s.LayoutWritten, []int{2, 3, 4, 5}) {
 		t.Errorf("the lane switch's snapshot names %v as written, want every lane slot", s.LayoutWritten)
 	}
 	if s.System.SKU != "2x50G" {
 		t.Errorf("mode %q", s.System.SKU)
 	}
-	for _, p := range s.Ports[:2] {
+	for _, p := range s.Ports[1:3] {
 		if p.Media != devicemodel.MediaSFP28 || p.AdminSpeed != 50000 || p.IfName == "" || !slices.Contains(p.SpeedCaps, 25000) || !slices.Contains(p.SpeedCaps, 50000) {
 			t.Errorf("lane %d: media %s admin %d %q caps %v", p.Index, p.Media, p.AdminSpeed, p.IfName, p.SpeedCaps)
 		}
 	}
-	for _, p := range s.Ports[2:4] {
+	for _, p := range s.Ports[3:5] {
 		if p.IfName != "" || p.Present || p.Up || p.SpeedCaps != nil {
 			t.Errorf("slot %d is not empty: %+v", p.Index, p)
 		}
 	}
-	if u := s.Ports[4]; !u.Up || u.SpeedMbps != 100000 {
+	if u := s.Ports[0]; !u.Up || u.SpeedMbps != 100000 {
 		t.Errorf("uplink through the re-split: up %v %d Mb/s", u.Up, u.SpeedMbps)
 	}
 	if s2 := r.snap(); s2.LayoutWritten != nil {
@@ -188,7 +189,7 @@ func TestLaneResplit(t *testing.T) {
 	// The next cycles: the lane switch's push and the parent's own write
 	// nothing, the parent's forced 25G on the cage included (between split
 	// modes the lane switch decides).
-	if got := r.apply(r.lanePush(map[int]int{1: 50000})); got != "" {
+	if got := r.apply(r.lanePush(map[int]int{2: 50000})); got != "" {
 		t.Errorf("the next cycle wrote %s", got)
 	}
 	var own []devicemodel.PortDesired
@@ -210,8 +211,8 @@ func TestLaneResplit(t *testing.T) {
 		t.Errorf("no note for the cage's 25G: %s", r.log.String())
 	}
 
-	// Back: 25G on lane 2 (lane 1 back on auto).
-	got = r.apply(r.lanePush(map[int]int{2: 25000}))
+	// Back: 25G on lane 2 (port 3; lane 1 back on auto).
+	got = r.apply(r.lanePush(map[int]int{3: 25000}))
 	t.Logf("back batch:\n%s", got)
 	if !strings.Contains(got, "breakout -f -y Ethernet4 '4x25G[10G]'") {
 		t.Fatalf("no 4x25G breakout: %s", got)
@@ -223,16 +224,16 @@ func TestLaneResplit(t *testing.T) {
 	if s.System.SKU != "4x25G[10G]" || len(s.LayoutWritten) != 4 {
 		t.Errorf("mode %q, written %v", s.System.SKU, s.LayoutWritten)
 	}
-	for _, p := range s.Ports[:4] {
+	for _, p := range s.Ports[1:] {
 		if p.IfName == "" || p.AdminSpeed != 25000 {
 			t.Errorf("lane %d: %q at %d", p.Index, p.IfName, p.AdminSpeed)
 		}
 	}
-	if got := r.apply(r.lanePush(map[int]int{2: 25000})); got != "" {
+	if got := r.apply(r.lanePush(map[int]int{3: 25000})); got != "" {
 		t.Errorf("the next cycle wrote %s", got)
 	}
 	// Speeds of two modes at once: nothing, one note.
-	if got := r.apply(r.lanePush(map[int]int{1: 50000, 2: 10000})); got != "" {
+	if got := r.apply(r.lanePush(map[int]int{2: 50000, 3: 10000})); got != "" {
 		t.Errorf("speeds of two modes wrote %s", got)
 	}
 	if !strings.Contains(r.log.String(), "lane 1 50000 Mb/s, lane 2 10000 Mb/s, which no one breakout mode") {
@@ -361,10 +362,11 @@ func TestApplyThroughTheParent(t *testing.T) {
 	for _, p := range s.Ports {
 		ds = append(ds, devicemodel.PortDesired{Index: p.Index, Enabled: true, VLANSet: true, NativeVLAN: 1})
 	}
-	ds[0].Description = "host-a"
-	ds[1].MirrorSource = 5
-	ds[4].Enabled, ds[4].Description = false, "cable"
-	if got := r.d.PlanPorts(ds); !reflect.DeepEqual(got, []int{1}) {
+	// The cable is port 1, lane 1 port 2 (breakout.md 16.17).
+	ds[1].Description = "host-a"
+	ds[2].MirrorSource = 1
+	ds[0].Enabled, ds[0].Description = false, "cable"
+	if got := r.d.PlanPorts(ds); !reflect.DeepEqual(got, []int{2}) {
 		t.Errorf("PlanPorts %v", got)
 	}
 	n := len(r.fr.Recorded())
@@ -375,7 +377,7 @@ func TestApplyThroughTheParent(t *testing.T) {
 	if strings.Join(got, ";") != "sudo sonic-db-cli CONFIG_DB hset 'PORT|Ethernet4' description 'host-a';sudo config save -y" {
 		t.Errorf("wrote %q", got)
 	}
-	for _, want := range []string{"port 5 is the breakout cable; its settings (disabled, name \"cable\") are not applied", "lane 2: mirror source port 5 is not another lane of this cage"} {
+	for _, want := range []string{"port 1 is the breakout cable; its settings (disabled, name \"cable\") are not applied", "port 3: mirror source port 1 is not another lane of this cage"} {
 		if !strings.Contains(r.log.String(), want) {
 			t.Errorf("no note %q: %s", want, r.log.String())
 		}

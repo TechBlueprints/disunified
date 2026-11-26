@@ -139,7 +139,7 @@ func (r *laneRig) cycleChild(after string) {
 
 func (r *laneRig) pushChild(file, ver string) []string {
 	r.t.Helper()
-	return r.pushChildText(readECSPush(r.t, file), ver)
+	return r.pushChildText(lanePorts(readECSPush(r.t, file)), ver)
 }
 
 func (r *laneRig) pushChildText(text, ver string) []string {
@@ -217,7 +217,7 @@ func TestReplayLaneSwitchAggregate(t *testing.T) {
 	}
 	for _, p := range csnap.Ports {
 		want := 0
-		if p.Index >= 2 && p.Index <= 4 {
+		if p.Index >= 3 && p.Index <= 5 { // lanes 2-4 (lanePorts)
 			want = 1
 		}
 		if p.LAGID != want {
@@ -339,13 +339,13 @@ func TestLaneSwitchFirstPushHeld(t *testing.T) {
 	r := newLaneRig(t)
 	r.child.cfg.AllowInitialChanges = false
 	r.child.collect(context.Background())
-	body, _ := json.Marshal(map[string]string{"_type": "setparam", "system_cfg": readECSPush(t, "system_cfg-flexxg-aggregate.txt"), "mgmt_cfg": "cfgversion=d4a1a0cac0f5bb83\n"})
+	body, _ := json.Marshal(map[string]string{"_type": "setparam", "system_cfg": lanePorts(readECSPush(t, "system_cfg-flexxg-aggregate.txt")), "mgmt_cfg": "cfgversion=d4a1a0cac0f5bb83\n"})
 	r.csess.Apply(time.Now(), body)
 	r.child.applyPending(context.Background())
 	if got := r.writes(); len(got) != 0 {
 		t.Errorf("the held push wrote %q", got)
 	}
-	if !strings.Contains(r.log.String(), "HOLDING the first push after adoption") || !strings.Contains(r.log.String(), "[1 2 3 4]") {
+	if !strings.Contains(r.log.String(), "HOLDING the first push after adoption") || !strings.Contains(r.log.String(), "[2 3 4 5]") {
 		t.Errorf("not held: %s", r.log.String())
 	}
 	if v, _, _ := r.csess.Applied(); v == "d4a1a0cac0f5bb83" {

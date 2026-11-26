@@ -161,7 +161,7 @@ func (r *aristaLaneRig) cycleChild(after string) {
 func (r *aristaLaneRig) pushChild(file, ver string) []string {
 	r.t.Helper()
 	r.child.collect(context.Background())
-	body, _ := json.Marshal(map[string]string{"_type": "setparam", "system_cfg": readECSPush(r.t, file), "mgmt_cfg": "cfgversion=" + ver + "\n"})
+	body, _ := json.Marshal(map[string]string{"_type": "setparam", "system_cfg": lanePorts(readECSPush(r.t, file)), "mgmt_cfg": "cfgversion=" + ver + "\n"})
 	r.csess.Apply(time.Now(), body)
 	if !r.child.applyPending(context.Background()) {
 		r.t.Fatalf("%s was not consumed", file)
@@ -228,7 +228,7 @@ func TestReplayAristaLaneSwitchAggregate(t *testing.T) {
 		}
 		for _, p := range csnap.Ports {
 			want := 0
-			if p.Index >= 2 && p.Index <= 4 {
+			if p.Index >= 3 && p.Index <= 5 { // lanes 2-4 (lanePorts)
 				want = 1
 			}
 			if p.LAGID != want {
