@@ -31,8 +31,12 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   caps fall back to the configured speed and FEC is unknown. The DX010
   fills them: `supported_speeds 40000,100000`, `supported_fecs none,rs`,
   `fec rs` on a linked port (absent on an empty cage), and the SAI FEC
-  codeword counters. Its `ASIC_TEMPERATURE_INFO` reads all zeros (the
-  board's `TEMPERATURE_INFO` has the ASIC sensor); PSU `max_power` is 900.
+  codeword counters. Its `ASIC_TEMPERATURE_INFO` (no separator suffix)
+  holds eight `temperature_N` and `maximum_temperature`/`average_temperature`
+  as zeros while orchagent's ASIC sensors poller is off (placeholders: the
+  SAI answered `TEMP_LIST`), the die's whole degrees once it is on (the
+  fan's die input, below; `model.go` then reports the die as the switch's
+  temperature); PSU `max_power` is 900.
 - **The L2 preset's CONFIG_DB PORT has no `mtu`, `fec` or `description`**;
   MTU comes from APPL_DB (9100). A missing CONFIG field is the default, not
   an error.
@@ -1051,7 +1055,33 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     the intake under MINTEMP, as it did before 0012.
   - **To try a table without the switch**: run pmon's own `UpdateFanSpeeds`
     (cut from `/usr/sbin/fancontrol`) on a Mac against fake `pwm`, `fan`
-    and `temp` files; bash 3.2 runs it.
+    and `temp` files; bash 3.2 runs 0016's, 0017's needs bash 4.2+
+    (`printf '%(%s)T'`, `declare -A`: Homebrew's bash).
+  - **The die is Quiet's sixth input (2026-11-27, `fan_die.go`, §11.15
+    "The switch chip's own temperature"; fixture-tested, not yet on the
+    DX010).** Full at `options.fan_die_full` (86-105, default 95: Clint has
+    not chosen between 95 and 101, so nothing else may assume 95), the chip
+    ramp's span under it, THYST 2 (1 hunts on whole degrees where the die
+    leads: measured), `MAXAGE` 30. Facts that cost time:
+    - **The poller is off on the image and has no `config` command**:
+      CONFIG_DB `ASIC_SENSORS|ASIC_SENSORS_POLLER_INTERVAL interval 10`
+      and `..._STATUS admin_status enable` by `sonic-db-cli hset`, then
+      `config save` under `lockApply` (the save writes the whole running
+      config). The YANG's default `enable` is not orchagent's.
+    - **Each poll is three HSETs ~10 ms apart** (list, max, average): read
+      after the burst, never on the first event.
+    - **The copier is `disunified-asic-temp`** (`asic-temp.py`, a systemd
+      unit like l2d's), never the bridge's loop: keyspace events, a file
+      `/var/run/platform_cache/disunified/asic-temp` (host tmpfs, mounted
+      read-only into pmon) of the poll's time then the reading. The time
+      first: a fancontrol without 0017 reads millions of degrees, full.
+    - **0017 makes a stale sensor ask for full speed, not end fancontrol**:
+      an exit at every boot would end in supervisord's FATAL and
+      thermalctld's once-a-minute starts.
+    - **A table with the die is Quiet only with its input in place**
+      (helper files, unit active, a fresh reading, the poller running and
+      saved); anything missing is no mode and is repaired without
+      restarting fancontrol (`fanDieCommand`).
 - **STP changes are l2d's count of kernel state changes (`state_changes` in
   `DUI_STP_PORT_TABLE`, 2026-11-15, `docs/drivers/sonic.md` §11.23).**
   mstpd's `num_transition_fwd`/`blk` stayed 0/1 through a looped cage's 368
