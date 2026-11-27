@@ -31,7 +31,10 @@ import (
 //     limit. By default, at the platform's limits: the two front-panel
 //     sensors 41-50, the sensor beside the switch chip and the two
 //     rear-panel sensors 61-70. 25 % (PWM 64) below every ramp, hysteresis
-//     1 °C. fancontrol writes the highest duty any sensor asks for.
+//     1 °C. fancontrol writes the highest duty any sensor asks for. With
+//     the chip's monitors in STATE_DB and kit patch 0017 (SENSORAGE=1),
+//     the switch chip's own temperature is a sixth input, full at
+//     options.fan_die_full (fan_die.go).
 //   - On an image without 0016, Quiet is the chip sensor alone, full at its
 //     read limit (61-70 by default), logged once.
 //
