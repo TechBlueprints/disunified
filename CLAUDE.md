@@ -207,6 +207,8 @@ switch the same day (§8 there).
   before it is committed, and **`scripts/check-site-info.sh --staged` must
   pass before every commit** (`scripts/check-site-info.sh` scans the whole
   tree). If it flags something, fix the file; never add an exception.
+  Read its exit status: piped into `tail` it reports `tail`'s, and a
+  flagged LLDP name went into a commit that way (2026-11-25).
 - **The bridge writes no pushed secret** (2026-11-15): the reply log, its
   effect texts and `payload-last.json` are redacted by key, and every log
   line masks the push's secret values (one table,
