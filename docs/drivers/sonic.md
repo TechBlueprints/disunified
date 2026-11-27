@@ -11341,6 +11341,17 @@ held: no storm, nothing else in the gateway's log. The switch's own log
 | 19:05:29, 19:09:49 | a member of 224.0.1.187 in Vlan2, seconds after the gateway's bursts at 19:05:27 and 19:09:38 |
 | 19:11:17-19:11:49 | link down and up: the router-port entries go with the link and come back at 19:12:04 |
 
+Between those bursts, the switch's own kernel logged
+`received packet on PortChannel2 with own address as source address` for
+the switch's own MAC. It logged this 103 times from 19:04:09 to 19:12:29: 60
+times on Vlan4094, 24 on Vlan2 and 19 on Vlan69. A blocking port drops what
+it receives before the bridge reads its source address, so these frames
+entered through the LAG. The only way back to the LAG is through the gateway,
+so the frames left the switch's CPU through blocking Ethernet79 and the
+gateway's bridge sent them back. A frame the CPU sends out of a port is not
+held by the chip's STP state (scrubbed:
+`fixtures/sonic-igmp-202511.20261116-6c8eb1cf7/stp-l2mcd-own-mac-20261125-syslog.txt`).
+
 **Why.** l2mcd receives on a per-port `AF_PACKET` socket opened with
 `ETH_P_ALL` (`port/l2mcd_system.c`, `l2mcd_igmprx_sock_init()`) and sends
 with a raw socket on the port's netdev (`port/mld_pkt.c`, `l2mcd_send_pkt()`
