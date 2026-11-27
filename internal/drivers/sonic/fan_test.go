@@ -25,15 +25,17 @@ import (
 //     Quiet table of 11-25 (61-68 °C) at Clint's 20 % floor, after kit
 //     patch 0015 was installed by hand: the five board sensors' limits
 //     read 50, 50, 70, 70, 70 °C, and pmon's fancontrol is the image's own
-//     (pmon_multisensor "no": 0016 is not installed).
-//
-// No capture holds pmon_multisensor "yes": multiLimits is fixtureFanLimits
-// with that one field changed, standing for the same switch once 0016's
-// fancontrol is installed.
+//     (pmon_multisensor "no": 0016 is not installed). The fallback's
+//     capture.
+//   - fixtureFanMulti, 2026-11-26 12:31 MST: the same switch after 0016's
+//     fancontrol was installed in pmon (pmon_multisensor "yes") and a
+//     bridge from this driver wrote the five-sensor Quiet table at Clint's
+//     20 % floor (PWM 51) into all three files; the PWMs on 51.
 const (
 	fixtureFan       = "../../../docs/fixtures/sonic-igmp-202511.20261106-f2e25f54c/collect-fan.txt"
 	fixtureFanIntake = "../../../docs/fixtures/sonic-igmp-202511.20261116-6c8eb1cf7/collect-fan-intake.txt"
 	fixtureFanLimits = "../../../docs/fixtures/sonic-igmp-202511.20261116-6c8eb1cf7/collect-fan-limits.txt"
+	fixtureFanMulti  = "../../../docs/fixtures/sonic-igmp-202511.20261116-6c8eb1cf7/collect-fan-multi.txt"
 )
 
 const (
@@ -45,16 +47,6 @@ const (
 )
 
 var both = []devicemodel.FanMode{devicemodel.FanModeDefault, devicemodel.FanModeQuiet}
-
-// multiLimits turns fixtureFanLimits into the same switch with 0016's
-// fancontrol in pmon (the one changed field).
-func multiLimits(t *testing.T, r *controlRig) {
-	t.Helper()
-	if !strings.Contains(r.fr.Fixture, `"pmon_multisensor": "no"`) {
-		t.Fatal("the capture no longer says pmon_multisensor no")
-	}
-	r.fr.Fixture = strings.Replace(r.fr.Fixture, `"pmon_multisensor": "no"`, `"pmon_multisensor": "yes"`, 1)
-}
 
 // setLimit changes one sensor's read limit in the capture ("" removes it).
 func setLimit(t *testing.T, r *controlRig, dev, v string) {
@@ -98,7 +90,8 @@ func fanTableLines(sensor, start, full, hyst, pwm string) fanFloor {
 // fancontrol without the marker. Both modes are offered and neither is the
 // switch's: the driver's Quiet is full at the chip sensor's limit now. The
 // two older captures have no limits, so Quiet is refused, with the reason
-// logged once; Default is still offered. Neither is a mode.
+// logged once; Default is still offered. Neither is a mode. The capture
+// after 0016 reads Quiet under Clint's 20 % floor.
 func TestFanModeReadBack(t *testing.T) {
 	r := rig20261106(t, fixtureFanLimits)
 	fs := fanSection(t, r)
@@ -118,6 +111,23 @@ func TestFanModeReadBack(t *testing.T) {
 	}
 	if sys := fanCollect(t, r); !slices.Equal(sys.FanModes, both) || sys.FanMode != "" {
 		t.Fatalf("FanModes %v FanMode %q, want %v and no mode", sys.FanModes, sys.FanMode, both)
+	}
+	// After 0016 and the bridge's write: the five-sensor table at Clint's
+	// 20 % floor in all three files reads as Quiet with that floor set, and
+	// as no mode on the driver's own 25 %.
+	r = rig20261106(t, fixtureFanMulti)
+	if fs := fanSection(t, r); fs.Multi != "yes" || fs.Files["pmon"]["MINTEMP"] != "41+41+61+61+61" || fs.Files["pmon"]["FCTEMPS"] != fanFiveFiles {
+		t.Errorf("the 0016 capture: %q %v", fs.Multi, fs.Files["pmon"])
+	}
+	if sys := fanCollect(t, r); sys.FanMode != "" {
+		t.Errorf("the switch on 20 %% reads %q on the driver's 25 %%", sys.FanMode)
+	}
+	r.c.FanSet = map[devicemodel.FanMode]fanSet{devicemodel.FanModeQuiet: {Pct: 20}}
+	if sys := fanCollect(t, r); sys.FanMode != devicemodel.FanModeQuiet {
+		t.Errorf("the switch with fan_floor_quiet 20 reads %q", sys.FanMode)
+	}
+	if strings.Contains(r.log.String(), "fan mode quiet not offered") || strings.Contains(r.log.String(), "high limit reads") || strings.Contains(r.log.String(), "one sensor per PWM") {
+		t.Errorf("the 0016 capture logged: %s", r.log)
 	}
 	for _, path := range []string{fixtureFanIntake, fixtureFan} {
 		r := rig20261106(t, path)
@@ -149,10 +159,8 @@ func TestFanFloors(t *testing.T) {
 			t.Errorf("%d %% = PWM %s, want %s", pct, got, pwm)
 		}
 	}
-	r := rig20261106(t, fixtureFanLimits)
-	single := fanSection(t, r)
-	multiLimits(t, r)
-	multi := fanSection(t, r)
+	single := fanSection(t, rig20261106(t, fixtureFanLimits))
+	multi := fanSection(t, rig20261106(t, fixtureFanMulti))
 	stock := fanTableLines(fanIntakeFile, "26", "45", "3", "89")
 	for name, c := range map[string]struct {
 		fs    *fanState
@@ -221,8 +229,7 @@ func TestFanFloors(t *testing.T) {
 // past the read limit. Default is offered throughout and nothing is
 // written for Quiet.
 func TestFanLimits(t *testing.T) {
-	r := rig20261106(t, fixtureFanLimits)
-	multiLimits(t, r)
+	r := rig20261106(t, fixtureFanMulti)
 	setLimit(t, r, "14-0048", "50000")
 	for i := 0; i < 2; i++ {
 		fanCollect(t, r)
@@ -252,10 +259,11 @@ func TestFanLimits(t *testing.T) {
 		"the chip's limit too close":    {"7-004a", "64000", fanSet{}, "7-004a's high limit of 64 C leaves a ramp from 61 C of 3 C, under 5 C", true},
 		"the operator's full past it":   {"7-004a", "68000", fanSet{Start: 61, Full: 70}, "fan_ramp_quiet reaches full speed at 70 C, past 7-004a's high limit of 68 C", true},
 	} {
-		r := rig20261106(t, fixtureFanLimits)
+		path := fixtureFanLimits
 		if c.multi {
-			multiLimits(t, r)
+			path = fixtureFanMulti
 		}
+		r := rig20261106(t, path)
 		setLimit(t, r, c.dev, c.v)
 		if c.set.Start != 0 {
 			r.c.FanSet = map[devicemodel.FanMode]fanSet{devicemodel.FanModeQuiet: c.set}
@@ -287,8 +295,7 @@ func TestFanLimits(t *testing.T) {
 // longer matches the switch and is written. None touches MINSTART or
 // MAXPWM.
 func TestFanModeApply(t *testing.T) {
-	r := rig20261106(t, fixtureFanLimits)
-	multiLimits(t, r)
+	r := rig20261106(t, fixtureFanMulti)
 	fanCollect(t, r)
 	ctx := context.Background()
 	if err := r.c.ApplyFanMode(ctx, devicemodel.FanModeQuiet); err != nil {
@@ -370,8 +377,10 @@ func TestFanModeApply(t *testing.T) {
 // full at its 70 °C limit, said once; the write checks that one sensor and
 // does not ask for the marker. And a switch whose pmon loses the marker
 // between the collect and the write (a pmon re-created from an image
-// without 0016) refuses the five-sensor table, as the script does: nothing
-// is written, and the next collect plans the chip table.
+// without 0016; modelled by changing fixtureFanMulti's pmon_multisensor to
+// "no", which no capture shows) refuses the five-sensor table, as the
+// script does: nothing is written, and the next collect plans the chip
+// table.
 func TestFanModeWithoutMarker(t *testing.T) {
 	r := rig20261106(t, fixtureFanLimits)
 	for i := 0; i < 2; i++ {
@@ -392,8 +401,7 @@ func TestFanModeWithoutMarker(t *testing.T) {
 		t.Fatalf("after Quiet the switch reads %q", sys.FanMode)
 	}
 
-	r = rig20261106(t, fixtureFanLimits)
-	multiLimits(t, r)
+	r = rig20261106(t, fixtureFanMulti)
 	fanCollect(t, r)
 	r.fr.Fixture = strings.Replace(r.fr.Fixture, `"pmon_multisensor": "yes"`, `"pmon_multisensor": "no"`, 1)
 	before := sections(r.fr.Fixture)["fancontrol"]
@@ -419,8 +427,7 @@ func TestFanModeOutOfStepReadsAsNone(t *testing.T) {
 		"boot file full at 68 on the chip":    {`("fancontrol-F2B": \{[^}]*"MAXTEMP": ")50\+50\+70`, "${1}50+50+68"},
 		"fancontrol with hysteresis 3 on one": {`("fancontrol": \{[^}]*"THYST": ")1\+1\+1\+1\+1`, "${1}1+1+3+1+1"},
 	} {
-		r := rig20261106(t, fixtureFanLimits)
-		multiLimits(t, r)
+		r := rig20261106(t, fixtureFanMulti)
 		fanCollect(t, r)
 		if err := r.c.ApplyFanMode(context.Background(), devicemodel.FanModeQuiet); err != nil {
 			t.Fatal(err)

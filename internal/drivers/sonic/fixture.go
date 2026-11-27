@@ -32,6 +32,10 @@ type FixtureRunner struct {
 
 	KeyScripts []string // the authorized_keys rewrites, as sent
 	FanScripts []string // the fancontrol rewrites, as sent (fixture_fan.go)
+	// DieScripts are the die input's steps sent alone (fanDieCommand), and
+	// DieSaves how many `config save` the fan scripts ran (fixture_fan.go).
+	DieScripts []string
+	DieSaves   int
 	// CPUScripts are the kernel mirror's scripts, as sent, and CPURules the
 	// iptables-restore input the last one loaded (nil: removed;
 	// fixture_acl_cpu.go).
@@ -318,6 +322,10 @@ func (f *FixtureRunner) Run(_ context.Context, command, stdin string) (string, e
 		f.Commands = append(f.Commands, command)
 		f.FanScripts = append(f.FanScripts, stdin)
 		return "", f.applyFan(stdin)
+	case command == fanDieCommand:
+		f.Commands = append(f.Commands, command)
+		f.DieScripts = append(f.DieScripts, stdin)
+		return "", f.applyDie(stdin)
 	case command == ospfStartCommand:
 		f.Commands = append(f.Commands, command)
 		f.OSPFFiles = append(f.OSPFFiles, stdin)
