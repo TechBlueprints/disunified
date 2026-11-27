@@ -48,7 +48,7 @@ func TestReplayLaneSwitchSplitModes(t *testing.T) {
 		}
 		for _, l := range strings.Split(p.MgmtCfg, "\n") {
 			if v, ok := strings.CutPrefix(l, "cfgversion="); ok {
-				return p.SystemCfg, v
+				return lanePorts(p.SystemCfg), v
 			}
 		}
 		t.Fatalf("record %d has no cfgversion", i)

@@ -1,0 +1,260 @@
+@@@ presence
+Port         Presence
+-----------  -----------
+Ethernet0    Present
+Ethernet4    Present
+Ethernet8    Present
+Ethernet12   Present
+Ethernet16   Present
+Ethernet20   Not present
+Ethernet24   Not present
+Ethernet28   Not present
+Ethernet32   Not present
+Ethernet36   Not present
+Ethernet40   Not present
+Ethernet44   Not present
+Ethernet48   Not present
+Ethernet52   Not present
+Ethernet56   Not present
+Ethernet60   Present
+Ethernet64   Not present
+Ethernet68   Not present
+Ethernet72   Not present
+Ethernet76   Present
+Ethernet77   Present
+Ethernet78   Present
+Ethernet79   Present
+Ethernet80   Not present
+Ethernet84   Not present
+Ethernet88   Not present
+Ethernet92   Present
+Ethernet96   Not present
+Ethernet100  Not present
+Ethernet104  Not present
+Ethernet108  Not present
+Ethernet112  Not present
+Ethernet116  Not present
+Ethernet120  Present
+Ethernet124  Present
+@@@ eeprom Ethernet0
+Ethernet0: SFP EEPROM detected
+        Application Advertisement: N/A
+        Connector: No separable connector
+        Encoding: Unspecified
+        Extended Identifier: Power Class 1 Module (1.5W max.), No CLEI code present in Page 02h, No CDR in TX, No CDR in RX
+        Extended RateSelect Compliance: Unknown
+        Identifier: QSFP28 or later
+        Length Cable Assembly(m): 2.0
+        Nominal Bit Rate(100Mbs): 255
+        Specification compliance:
+                10/40G Ethernet Compliance Code: Extended
+                Extended Specification Compliance: 100GBASE-CR4, 25GBASE-CR CA-25G-L or 50GBASE-CR2 with RS
+                Fibre Channel Link Length: Unknown
+                Fibre Channel Speed: Unknown
+                Fibre Channel Transmission Media: Twin Axial Pair (TW)
+                Fibre Channel Transmitter Technology: Unknown
+                Gigabit Ethernet Compliant Codes: Unknown
+                SAS/SATA Compliance Codes: Unknown
+                SONET Compliance Codes: Unknown
+        Vendor Date Code(YYYY-MM-DD Lot): 2025-10-13   
+        Vendor Name: Wiitek          
+        Vendor OUI: 00-02-c9
+        Vendor PN: MCP1600-C002    
+        Vendor Rev: A 
+        Vendor SN: SSJ0000000000   
+        type_abbrv_name: QSFP28
+
+
+@@@ eeprom Ethernet4
+Ethernet4: SFP EEPROM detected
+        Application Advertisement: N/A
+        Connector: No separable connector
+        Encoding: Unspecified
+        Extended Identifier: Power Class 1 Module (1.5W max.), No CLEI code present in Page 02h, No CDR in TX, No CDR in RX
+        Extended RateSelect Compliance: Unknown
+        Identifier: QSFP28 or later
+        Length Cable Assembly(m): 2.0
+        Nominal Bit Rate(100Mbs): 255
+        Specification compliance:
+                10/40G Ethernet Compliance Code: Extended
+                Extended Specification Compliance: 100GBASE-CR4, 25GBASE-CR CA-25G-L or 50GBASE-CR2 with RS
+                Fibre Channel Link Length: Unknown
+                Fibre Channel Speed: Unknown
+                Fibre Channel Transmission Media: Twin Axial Pair (TW)
+                Fibre Channel Transmitter Technology: Unknown
+                Gigabit Ethernet Compliant Codes: Unknown
+                SAS/SATA Compliance Codes: Unknown
+                SONET Compliance Codes: Unknown
+        Vendor Date Code(YYYY-MM-DD Lot): 2026-01-05   
+        Vendor Name: Wiitek          
+        Vendor OUI: 00-02-c9
+        Vendor PN: MCP1600-C002    
+        Vendor Rev: A 
+        Vendor SN: SSJ0000000000   
+        type_abbrv_name: QSFP28
+
+
+@@@ eeprom Ethernet12
+Ethernet12: SFP EEPROM detected
+        Application Advertisement: N/A
+        Connector: No separable connector
+        Encoding: Unspecified
+        Extended Identifier: Power Class 1 Module (1.5W max.), No CLEI code present in Page 02h, No CDR in TX, No CDR in RX
+        Extended RateSelect Compliance: Unknown
+        Identifier: QSFP28 or later
+        Length Cable Assembly(m): 2.0
+        Nominal Bit Rate(100Mbs): 255
+        Specification compliance:
+                10/40G Ethernet Compliance Code: Extended
+                Extended Specification Compliance: 100GBASE-CR4, 25GBASE-CR CA-25G-L or 50GBASE-CR2 with RS
+                Fibre Channel Link Length: Unknown
+                Fibre Channel Speed: Unknown
+                Fibre Channel Transmission Media: Unknown
+                Fibre Channel Transmitter Technology: Unknown
+                Gigabit Ethernet Compliant Codes: Unknown
+                SAS/SATA Compliance Codes: Unknown
+                SONET Compliance Codes: Unknown
+        Vendor Date Code(YYYY-MM-DD Lot): 2025-04-21   
+        Vendor Name: Wiitek          
+        Vendor OUI: 00-02-c9
+        Vendor PN: QSFP-100G-CU2M  
+        Vendor Rev: A 
+        Vendor SN: SSJ0000000000   
+        type_abbrv_name: QSFP28
+
+
+@@@ eeprom Ethernet16
+Ethernet16: SFP EEPROM detected
+        Application Advertisement: N/A
+        Connector: No separable connector
+        Encoding: Unspecified
+        Extended Identifier: Power Class 1 Module (1.5W max.), No CLEI code present in Page 02h, No CDR in TX, No CDR in RX
+        Extended RateSelect Compliance: Unknown
+        Identifier: QSFP28 or later
+        Length Cable Assembly(m): 2.0
+        Nominal Bit Rate(100Mbs): 255
+        Specification compliance:
+                10/40G Ethernet Compliance Code: Extended
+                Extended Specification Compliance: 100GBASE-CR4, 25GBASE-CR CA-25G-L or 50GBASE-CR2 with RS
+                Fibre Channel Link Length: Unknown
+                Fibre Channel Speed: Unknown
+                Fibre Channel Transmission Media: Twin Axial Pair (TW)
+                Fibre Channel Transmitter Technology: Unknown
+                Gigabit Ethernet Compliant Codes: Unknown
+                SAS/SATA Compliance Codes: Unknown
+                SONET Compliance Codes: Unknown
+        Vendor Date Code(YYYY-MM-DD Lot): 2026-01-05   
+        Vendor Name: Wiitek          
+        Vendor OUI: 00-02-c9
+        Vendor PN: MCP1600-C002    
+        Vendor Rev: A 
+        Vendor SN: SSJ0000000000   
+        type_abbrv_name: QSFP28
+
+
+@@@ eeprom Ethernet60
+Ethernet60: SFP EEPROM detected
+        Application Advertisement: N/A
+        Connector: No separable connector
+        Encoding: NRZ
+        Extended Identifier: Power Class 3 Module (2.5W max.), No CLEI code present in Page 02h, CDR present in TX, CDR present in RX
+        Extended RateSelect Compliance: Unknown
+        Identifier: QSFP28 or later
+        Length Cable Assembly(m): 30.0
+        Nominal Bit Rate(100Mbs): 255
+        Specification compliance:
+                10/40G Ethernet Compliance Code: Extended
+                Extended Specification Compliance: 100G AOC (Active Optical Cable) or 25GAUI C2M AOC
+                Fibre Channel Link Length: Unknown
+                Fibre Channel Speed: Unknown
+                Fibre Channel Transmission Media: Unknown
+                Fibre Channel Transmitter Technology: Unknown
+                Gigabit Ethernet Compliant Codes: Unknown
+                SAS/SATA Compliance Codes: Unknown
+                SONET Compliance Codes: Unknown
+        Vendor Date Code(YYYY-MM-DD Lot): 2018-07-07   
+        Vendor Name: DELL            
+        Vendor OUI: 00-90-65
+        Vendor PN: KD5MV           
+        Vendor Rev: A0
+        Vendor SN: SSJ000000000000 
+        type_abbrv_name: QSFP28
+
+
+@@@ eeprom Ethernet92
+Ethernet92: SFP EEPROM detected
+        Application Advertisement: N/A
+        Connector: LC
+        Encoding: 64B/66B
+        Extended Identifier: Power Class 4 Module (3.5W max.), No CLEI code present in Page 02h, CDR present in TX, CDR present in RX
+        Extended RateSelect Compliance: Rate Select Version 2
+        Identifier: QSFP28 or later
+        Length(km): 2.0
+        Nominal Bit Rate(100Mbs): 255
+        Specification compliance:
+                10/40G Ethernet Compliance Code: Extended
+                Extended Specification Compliance: 100G CWDM4
+                Fibre Channel Link Length: Unknown
+                Fibre Channel Speed: Unknown
+                Fibre Channel Transmission Media: Unknown
+                Fibre Channel Transmitter Technology: Unknown
+                Gigabit Ethernet Compliant Codes: Unknown
+                SAS/SATA Compliance Codes: Unknown
+                SONET Compliance Codes: Unknown
+        Vendor Date Code(YYYY-MM-DD Lot): 2017-04-27   
+        Vendor Name: AOI             
+        Vendor OUI: 00-29-26
+        Vendor PN: AQPLACQ4EDOA1294
+        Vendor Rev:  1
+        Vendor SN: SSJ00000000     
+        type_abbrv_name: QSFP28
+
+
+@@@ eeprom Ethernet124
+Ethernet124: SFP EEPROM detected
+        Application Advertisement: N/A
+        Connector: No separable connector
+        Encoding: Unspecified
+        Extended Identifier: Power Class 1 Module (1.5W max.), No CLEI code present in Page 02h, No CDR in TX, No CDR in RX
+        Extended RateSelect Compliance: Unknown
+        Identifier: QSFP28 or later
+        Length Cable Assembly(m): 1.0
+        Nominal Bit Rate(100Mbs): 255
+        Specification compliance:
+                10/40G Ethernet Compliance Code: Extended
+                Extended Specification Compliance: 100GBASE-CR4, 25GBASE-CR CA-25G-L or 50GBASE-CR2 with RS
+                Fibre Channel Link Length: Unknown
+                Fibre Channel Speed: Unknown
+                Fibre Channel Transmission Media: Unknown
+                Fibre Channel Transmitter Technology: Unknown
+                Gigabit Ethernet Compliant Codes: Unknown
+                SAS/SATA Compliance Codes: Unknown
+                SONET Compliance Codes: Unknown
+        Vendor Date Code(YYYY-MM-DD Lot): 2023-09-01   
+        Vendor Name: FS              
+        Vendor OUI: 64-9d-99
+        Vendor PN: Q28-PC005       
+        Vendor Rev: A 
+        Vendor SN: SSJ0000000000   
+        type_abbrv_name: QSFP28
+
+
+@@@ farend Ethernet0
+00000070 00 00
+@@@ farend Ethernet4
+00000070 00 00
+@@@ farend Ethernet8
+00000070 00 00
+@@@ farend Ethernet12
+00000070 00 00
+@@@ farend Ethernet16
+00000070 00 00
+@@@ farend Ethernet60
+00000070 00 40
+@@@ farend Ethernet92
+00000070 00 00
+@@@ farend Ethernet120
+00000070 00 10
+@@@ farend Ethernet124
+00000070 00 10
+@@@ end

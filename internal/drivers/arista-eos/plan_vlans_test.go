@@ -3,6 +3,7 @@ package aristaeos
 import (
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/TechBlueprints/disunified/internal/devicemodel"
@@ -59,16 +60,25 @@ func TestLanePlanSeesAllowAllWhateverVLANsExist(t *testing.T) {
 	// A VLAN the switch does not have (4040) in the push's list changes
 	// nothing in the plan: the lane's mode is what differs.
 	ids := []int{1, 2, 8, 9, 10, 69, 1000, 2000, 3000, 4000, 4010, 4040}
-	for name, got := range map[string][]int{
-		"PlanLanes":                     c.PlanLanes(54, allowAll()),
-		"PlanPorts (lane switch)":       lanes.PlanPorts(allowAll()),
-		"PlanPortsWithVLANs (lane sw.)": lanes.PlanPortsWithVLANs(allowAll(), ids),
+	// The lane switch numbers lane N port N+1 (the cable is port 1,
+	// docs/drivers/breakout.md 16.17).
+	asPorts := func(ds []devicemodel.PortDesired) []devicemodel.PortDesired {
+		out := slices.Clone(ds)
+		for i := range out {
+			out[i].Index++
+		}
+		return out
+	}
+	for name, tc := range map[string]struct{ got, want []int }{
+		"PlanLanes":                     {c.PlanLanes(54, allowAll()), []int{1}},
+		"PlanPorts (lane switch)":       {lanes.PlanPorts(asPorts(allowAll())), []int{2}},
+		"PlanPortsWithVLANs (lane sw.)": {lanes.PlanPortsWithVLANs(asPorts(allowAll()), ids), []int{2}},
 	} {
-		if !reflect.DeepEqual(got, []int{1}) {
-			t.Errorf("%s: the unseeded push plans %v, want [1]", name, got)
+		if !reflect.DeepEqual(tc.got, tc.want) {
+			t.Errorf("%s: the unseeded push plans %v, want %v", name, tc.got, tc.want)
 		}
 	}
-	if got := lanes.PlanPortsWithVLANs(block, ids); len(got) != 0 {
+	if got := lanes.PlanPortsWithVLANs(asPorts(block), ids); len(got) != 0 {
 		t.Errorf("the seeded push plans %v, want none", got)
 	}
 }

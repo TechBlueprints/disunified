@@ -163,15 +163,20 @@ func fecSetCommands(e errCorr, want devicemodel.FEC) []string {
 type showTransceiverEEPROM struct {
 	Interfaces map[string]struct {
 		Fields struct {
-			Compliance struct {
-				Subfields map[string]struct {
-					Value struct {
-						Raw json.Number `json:"raw"`
-					} `json:"value"`
-				} `json:"subfields"`
-			} `json:"Compliance"`
+			Compliance eepromSubfields `json:"Compliance"`
+			// SFF-8636 byte 113 bits 6-4, decoded by EOS: "Num ends" and
+			// "Num channels per end" (4 and 1 on a 1x4 breakout cable).
+			FarEnd eepromSubfields `json:"Far end implementation"`
 		} `json:"fields"`
 	} `json:"interfaces"`
+}
+
+type eepromSubfields struct {
+	Subfields map[string]struct {
+		Value struct {
+			Raw json.Number `json:"raw"`
+		} `json:"value"`
+	} `json:"subfields"`
 }
 
 const eepromCmd = "show interfaces transceiver eeprom"
@@ -181,6 +186,10 @@ const eepromCmd = "show interfaces transceiver eeprom"
 type moduleCodes struct {
 	ethernet, extended int
 	ok                 bool
+	// farEnds and farChannels are byte 113's far-end implementation (0 =
+	// unspecified or not read): 4 and 1 on a 1x4 breakout cable, 1 and 4
+	// on a straight one (docs/drivers/breakout.md 16.18).
+	farEnds, farChannels int
 }
 
 func eepromCodes(e showTransceiverEEPROM) map[int]moduleCodes {
@@ -196,7 +205,9 @@ func eepromCodes(e showTransceiverEEPROM) map[int]moduleCodes {
 		if err1 != nil || err2 != nil {
 			continue
 		}
-		out[slot] = moduleCodes{ethernet: eth, extended: ext, ok: true}
+		ends, _ := strconv.Atoi(v.Fields.FarEnd.Subfields["Num ends"].Value.Raw.String())
+		chans, _ := strconv.Atoi(v.Fields.FarEnd.Subfields["Num channels per end"].Value.Raw.String())
+		out[slot] = moduleCodes{ethernet: eth, extended: ext, ok: true, farEnds: ends, farChannels: chans}
 	}
 	return out
 }

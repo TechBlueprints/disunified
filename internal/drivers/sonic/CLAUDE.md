@@ -1382,6 +1382,23 @@ was restarted.
   a lane aggregate without lane 1 included -- with the cage's settings, and
   `ApplyLanes` re-derives them after a lane batch (§11.25.1, live
   2026-11-15).
+- **A lane's index is SONiC's child order, and on cage 20 that is the
+  cable's leg order** (`docs/drivers/breakout.md` §16.16, settled
+  2026-11-25): the leg printed 1, read at its far end with LLDP, linked as
+  `Ethernet76`. A reversal built the day before from a recollection was
+  deployed for a day and reverted. Settle a leg with one leg plugged in
+  and its label read at that moment, never from memory of an earlier
+  plug-in or an assumption about the far end; the Broadcom lane maps do
+  not settle it (100G links under any lane order).
+- **A cage splits and joins by what is in it (`auto_layout.go`,
+  `docs/drivers/breakout.md` §16.18, 2026-11-25).** On Auto: a whole
+  unlinked cage whose module's SFF-8636 byte 113 says four far ends (or
+  two of two channels) splits; a split cage sfputil reads as empty for
+  5 min joins. Byte 113 is the one place a breakout cable says so (its
+  compliance code is a straight cable's); xcvrd does not store it and
+  `sfputil show eeprom` does not print it, `eeprom-hexdump -n 0` does.
+  Read once per module by serial; bytes 123-126 on that hexdump line are
+  the password-entry area, never kept.
 - **`config portchannel del` does not look at ACL_TABLE** (§11.25.2, live
   on the DX010 2026-11-15): a deleted PortChannel a table still binds stays
   in the table, orchagent keeps the LAG (`removeLag: Failed to remove ref

@@ -12,16 +12,18 @@ import (
 // Snapshot is the lane switch as the controller sees it, built from the
 // parent's view of the cage alone:
 //
-//   - ports 1..N: the lanes, each with every field the parent collects for
-//     it (state, speed, counters, FEC, the host's LLDP neighbour, the MACs
-//     learned on it, LACP); the module is the cage's, so it is reported on
-//     port 5 only;
-//   - N+1..4 (a 2-lane mode): empty slots, which the Flex XG draws "Not
-//     Connected" (docs/breakout-lag.md 6.6);
-//   - port 5: the cable -- up while the lane switch is attached to the
+//   - port 1: the cable (the lone port at the left of the Flex XG's
+//     picture; docs/drivers/breakout.md 16.17) -- up while the lane switch is attached to the
 //     split cage and the parent has the cage enabled (Uplink), lanes with
 //     link or not, at the cage's native speed; counters summed, the
-//     cage's module, the parent as its LLDP neighbour.
+//     cage's module, the parent as its LLDP neighbour, and the uplink
+//     whatever a lane's LLDP neighbour says (Snapshot.UplinkFixed);
+//   - ports 2..N+1: the lanes (lane N, the cable's leg N, on port N+1),
+//     each with every field the parent collects for it (state, speed,
+//     counters, FEC, the host's LLDP neighbour, the MACs learned on it,
+//     LACP); the module is the cage's, so it is reported on port 1 only;
+//   - N+2..5 (a 2-lane mode): empty slots, which the Flex XG draws "Not
+//     Connected" (docs/breakout-lag.md 6.6).
 //
 // The identity is the attachment's MAC. The address is the lane switch's
 // own link-local one (Address): it has no interface, and reporting the
@@ -30,7 +32,7 @@ import (
 // Network 11.0.99, 2026-11-16, docs/drivers/breakout.md 16.10). The
 // gateway and its MAC stay the parent's: the segment the device sits on.
 func Snapshot(v devicemodel.LaneView, up Uplink) *devicemodel.Snapshot {
-	snap := &devicemodel.Snapshot{TakenAt: v.TakenAt, VLANs: slices.Clone(v.VLANs), UplinkHint: UplinkPort}
+	snap := &devicemodel.Snapshot{TakenAt: v.TakenAt, VLANs: slices.Clone(v.VLANs), UplinkHint: UplinkPort, UplinkFixed: true}
 	ps := v.System
 	sys := devicemodel.System{
 		Vendor: "disunified", Model: "Lane switch", SKU: v.Mode,
@@ -75,7 +77,7 @@ func Snapshot(v devicemodel.LaneView, up Uplink) *devicemodel.Snapshot {
 
 	for i, l := range v.Lanes {
 		p := l
-		p.Index = i + 1
+		p.Index = portOf(i + 1)
 		p.Optic = nil
 		p.Present = v.Cage.Present || p.Up
 		p.Lanes = 1
@@ -88,8 +90,10 @@ func Snapshot(v devicemodel.LaneView, up Uplink) *devicemodel.Snapshot {
 			p.MACs = append(p.MACs, m)
 			snap.MACTable = append(snap.MACTable, m)
 		}
-		if p.MirrorFrom < 0 || p.MirrorFrom > len(v.Lanes) {
+		if p.MirrorFrom < 1 || p.MirrorFrom > len(v.Lanes) {
 			p.MirrorFrom = 0
+		} else {
+			p.MirrorFrom = portOf(p.MirrorFrom)
 		}
 		p.Name = p.IfName
 		if p.Description != "" {
@@ -105,7 +109,7 @@ func Snapshot(v devicemodel.LaneView, up Uplink) *devicemodel.Snapshot {
 	}
 	for i := len(v.Lanes) + 1; i <= maxLanes; i++ {
 		snap.Ports = append(snap.Ports, devicemodel.Port{
-			Index: i, Lanes: 1, Media: devicemodel.MediaSFP28, Enabled: true,
+			Index: portOf(i), Lanes: 1, Media: devicemodel.MediaSFP28, Enabled: true,
 			STPState: "disabled", STPRole: "disabled",
 			// The lane comes back when the cage is re-split to four
 			// lanes: its controller config is kept, not seeded disabled
@@ -134,7 +138,7 @@ func Snapshot(v devicemodel.LaneView, up Uplink) *devicemodel.Snapshot {
 	if uplink.Name == "" {
 		uplink.Name = uplink.IfName
 	}
-	snap.Ports = append(snap.Ports, uplink)
+	snap.Ports = append([]devicemodel.Port{uplink}, snap.Ports...)
 	slices.SortFunc(snap.MACTable, func(a, b devicemodel.MACEntry) int {
 		if c := strings.Compare(a.MAC, b.MAC); c != 0 {
 			return c

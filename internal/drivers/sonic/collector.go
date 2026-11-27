@@ -198,8 +198,11 @@ type Collector struct {
 	// laneLayoutsTold the count the last snapshot returned to this
 	// device's loop reported in Snapshot.LayoutWritten.
 	laneLayouts, laneLayoutsLast, laneLayoutsTold map[int]int
-	sfp                                           sfpState // the driver's own reads of modules xcvrd has not read (xcvr_read.go)
-	chassisID                                     string
+	sfp                                           sfpState  // the driver's own reads of modules xcvrd has not read (xcvr_read.go)
+	auto                                          autoState // automatic split and join (auto_layout.go)
+	// clock is the collects' time; nil = time.Now (tests step it).
+	clock     func() time.Time
+	chassisID string
 	// applySem serialises the writes and the collect: a lane switch's apply
 	// runs from its own loop, beside this device's (lockApply).
 	applySem  chan struct{}
@@ -343,6 +346,9 @@ func (c *Collector) Collect(ctx context.Context) (*devicemodel.Snapshot, error) 
 		return nil, fmt.Errorf("sonic: collect: %w", err)
 	}
 	now := time.Now()
+	if c.clock != nil {
+		now = c.clock()
+	}
 	c.sfpRefresh(ctx, out, now)
 	snap, err := c.build(out, now)
 	if err != nil {
@@ -432,6 +438,7 @@ func (c *Collector) build(out string, now time.Time) (*devicemodel.Snapshot, err
 	unpolled := unpolledPorts(db)
 	c.mu.Lock()
 	c.unpolled = unpolled
+	c.autoLayouts(ports, c.sfp.present, now)
 	c.mu.Unlock()
 	if len(ports) == 0 {
 		return nil, fmt.Errorf("sonic: CONFIG_DB PORT is empty")

@@ -567,7 +567,8 @@ controller takes the FEC the drawer sends with it only from a QSFP28
 ```go
 // LaneProvider is a device whose broken-out cages can be presented as
 // lane switches (the breakout driver). Lane indexes are 1..N in the
-// device's lane order; a PortDesired's Index is a lane index.
+// cable's leg order (lane N = the leg printed N, §16.16); a
+// PortDesired's Index is a lane index.
 type LaneProvider interface {
 	// Lanes returns the cage's lanes from the last snapshot, each a Port
 	// of its own (Index = lane number, Interfaces = its one interface),
@@ -2271,3 +2272,162 @@ joined (port 26 forced 100G through REST, no `fec_mode`), retired and
 forgotten by the bridge at 22:35 (4 collects over 4m0s, HTTP 200), state
 removed, port 26's override put back as found. Cage 3's adopted lane
 switch: its uplink up at 100G, its mode untouched.
+
+### 16.16 A breakout cable's leg N is lane N (DX010 cage 20, settled 2026-11-25)
+
+**Settled.** On 2026-11-25 at 18:32:41 MST the leg printed 1, read by the
+operator at the far end (an access switch's port 49, LLDP on the lane),
+linked as `Ethernet76` (lane 109, SONiC alias `Eth20/1`), the cage's first
+child: the lane switch's port 1. SONiC's child order is the leg order on
+cage 20, and the driver's lane order (SONiC's) was right all along.
+
+**How it went wrong for a day.** A report on 2026-11-24 ("1 is plugged in
+right now, but it says port 4 on the virtual switch is lit") was checked
+three times. A first pass concluded "not reversed" by assuming which far
+end held leg 1. A second pass took the report as the observation, matched
+it to syslog (`Ethernet79` up 16:48:53, down 16:54:55, while a leg was in
+another switch), and built and deployed a per-cage reversal (2ea394a,
+on the switch from 2026-11-24 17:54). The operator then doubted his own
+recollection, and the plug-in test above, with the label read at the
+moment the link came up, put leg 1 on `Ethernet76`: the reversal was
+reverted. Syslog only says which interface came up when; which leg it was
+is only as good as the reading of the label at that moment. The test that
+settles a leg: one leg plugged in alone, its printed number read at that
+moment, `show interfaces status` on the switch.
+
+**What the platform files cannot say.** `port_config.ini` and
+`platform.json` list each cage's serdes lanes ascending and name the
+children `Eth<cage>/1..4` in that order; the Broadcom config's per-core
+`xgxs_tx_lane_map` / `xgxs_rx_lane_map` and polarity flips differ on every
+core. Whether logical lane 0 is the module's lane 1 is the board's wiring,
+and a 100G link cannot reveal it (100GBASE-R's PCS reorders its lanes).
+Only a plug-in test can. Test: `internal/drivers/sonic/lanes_cage20_test.go`
+against the switch read on 2026-11-24
+(`sonic-igmp-202511.20261116-6c8eb1cf7/collect-cage20-legs.txt`).
+
+**Still unobserved:** legs 2-4 of cage 20 (one leg in alone, its label
+read, the interface that comes up); cages 3 and 22 (leg 1 alone:
+`Ethernet8` / `Ethernet84` expected); the Arista parent (leg 1 alone into
+the 7160's split test cage).
+
+**The UI draws a `USFXG` in index order:** port 1 alone at the left, ports
+2-4, then port 5. Since §16.17 port 1 is the cable and leg N is port N+1.
+
+### 16.17 The cable is port 1 (both parents, deployed 2026-11-25)
+
+**The request.** Clint, with the cage 20 lane switch's picture on screen:
+"the uplink to switch port shouldn't be the last one. it should be the
+left most one" -- the lone tile at the left of the Flex XG's picture,
+which is port 1 (it carried the aggregate's mark). Until then the lanes
+were ports 1-4 and the cable port 5, the real Flex XG's uplink index
+(`docs/breakout-lag.md` §6.6).
+
+**As built (fa3bf0c).** The breakout driver presents the cable as port 1
+and lane N (the parents' numbering, the cable's leg N) as port N+1; the
+parents keep numbering lanes 1..N, and `portOf`/`laneOf` in
+`internal/drivers/breakout/breakout.go` are the one mapping (the push's
+ports, `PlanPorts`' answer, mirror sources, MACs, aliases, a re-split's
+written slots). The lane switch's uplink is fixed to the cable
+(`Snapshot.UplinkFixed`): `UplinkPort()` had preferred any port with a
+bridge LLDP neighbour, so a lane facing another switch took the uplink
+mark and the controller placed the lane switch under that switch (cage
+20 under `access`, 2026-11-24). The controller took a USFXG with its
+uplink on port 1 without a complaint: the record shows port 1 `is_uplink`,
+100 GbE, and the lane switch under its parent's cage. The recorded
+lane-switch pushes are replayed through `lanePorts`
+(`internal/informloop/lane_layout_test.go`), which renumbers them as the
+controller does once the overrides have moved.
+
+**The deploy, and what to do differently next time.** On each parent:
+stop the bridge, move each lane switch's `port_overrides` through `PUT
+rest/device/<id>` (port 5 -> 1, N -> N+1, `aggregate_members` with them),
+install, start. On the DX010 the lane switches' `layout.json` were also
+set aside (`layout.json.pre-uplink1-20261125`) so that the moved config,
+which changed cage 20's aggregate, would not be withheld as fresh ports.
+What went wrong: **at the start each lane switch re-applied the push
+stored in its `device.json`, still in the old numbering, before the
+controller's next push**. On the DX010 that took Ethernet78/79 out of
+PortChannel2001 and wrote shifted descriptions for about 30 s until the
+new push put it right. On the Arista it wrote `Ethernet50/2` on lane 1 and
+so on; the naming step read those descriptions back into the controller
+and the next push kept them, until the names were put back through the
+API (`Ethernet50/1..4` on ports 2-5). A renumbering deploy must keep the
+stored push from being reconciled under the new numbers (renumber it in
+`device.json`, or clear it while the bridge is stopped so the controller's
+next push is the first), and check the port names in the controller after.
+End state, both parents: the cable on port 1 with the uplink mark, leg N
+on port N+1, the controller's names `Eth20/N`, `Eth22/N`, `Ethernet50/N`
+on ports N+1, no lane descriptions; cage 20's aggregate on ports 2-4
+(`PortChannel2001` = Ethernet76-78) and the trunk on port 5 (Ethernet79).
+
+### 16.18 Split and join by what is in the cage (DX010, built 2026-11-25)
+
+**Why.** Clint, 2026-11-25: "I thought we had splitting the cage
+automatically when a breakout dac was inserted. I also thought we had
+automatic deletion, but cage 22 is empty and has no dac". Both existed,
+for narrower cases than he expected. The split of §16.2 ran only for a
+module whose compliance code runs split layouts alone (`CA-25G-S`,
+`CA-25G-N`, `4x10GBASE-SR`); a breakout AOC or a CR4-coded breakout DAC
+carries the same code as a straight cable, so the cage stayed whole
+(cage 16, a 1x4 AOC with one leg in a NIC). The retirement of §16.13 ran
+when the cage became whole again; unplugging a breakout leaves the cage
+split and empty, so nothing happened (cage 22). Clint: "Build both".
+
+**The cable does say it: SFF-8636 byte 113.** A first build went by
+light (split a cage lit on some lanes only); Clint: "by light? This is
+crazy, the dac should report what modes it supports". It does. Byte 113
+of lower page 0, bits 6-4, is the far-end implementation: `100` = four far
+ends of one channel each (a 1x4 breakout), `101` = two far ends of two
+channels, `001` = one far end of four channels (a straight cable), `000`
+unspecified. Read on the DX010 on 2026-11-25: the 1x4 AOC in cage 16 and
+the breakout DAC in cage 20 `0x40`, the straight DACs of the uplink
+(cages 31, 32) `0x10`, every other module `0x00`. xcvrd does not store
+the byte and `sfputil show eeprom` does not print it; `sfputil show
+eeprom-hexdump -p <port> -n 0` does (the driver keeps only the first two
+bytes of the 0x70 line: bytes 123-126 on it are the module's
+password-entry area). The light build was replaced before it split
+anything.
+
+**The rules (`internal/drivers/sonic/auto_layout.go`), on Auto only, as
+the driver's own writes (never in the first-push hold's plan):**
+
+- **Split:** a whole cage with no link whose module's byte 113 says four
+  far ends (or two of two channels) is broken out to the platform mode
+  with that many ports, at once. Byte 113 is read once per module (by its
+  serial) in the driver's sfputil read, in the same pass as the EEPROM of
+  a module xcvrd has not read; a failed read is asked again at that
+  read's pace, not every collect. A module that leaves the byte `0x00`
+  keeps the rule of §16.2.
+- **Join:** a split cage, no link, no module record, and `sfputil show
+  presence` saying its cage is empty for `emptyHold` (5 min), is joined
+  to its whole mode; the cage then retires its lane switch (§16.13).
+  Without a presence reading nothing is joined.
+
+**Tests:** `auto_layout_test.go` against the switch read on 2026-11-25
+20:40 (`collect-farend.txt`, `sfp-read-farend.txt`): byte 113 per module,
+cage 16 split to 4x25G and nothing else, none under a forced speed or in
+the controller-only plan, the byte read once per module, cage 20 (split,
+a module) never joined, no join without a presence reading, and the
+join's plan (cage 20 marked due: its lane aggregate dissolved first, then
+`1x100G[40G]`). No capture holds a split cage left empty: cage 22 was
+joined by the controller at 20:00:44, before it could be read so. The
+join decision is checked live at the next unplug of a breakout.
+
+**The Arista parent: the split, by EOS's own decode (2026-11-25).** EOS
+4.26.14M decodes byte 113 in `show interfaces transceiver eeprom` (the
+command the module rule already reads): `"Far end implementation"` with
+`"Num ends"` and `"Num channels per end"` (4 and 1 on cage 50's CA-25G-S
+breakout DAC; 0 and 0, unspecified, on the CWDM4 and the CA-25G-L DAC);
+`show idprom transceiver EthernetN extended` shows the raw byte (`0x40`).
+`layout.go` `farEndSpeed`: a whole, unlinked cage on Auto whose cable
+says four far ends of one channel (or two of two) is split by `speed
+forced 25gfull` (`50gfull`) on lane 1, refused for an aggregate or a mirror
+as the module rule is. Tests: `far_end_test.go` (`far-end-20261125/`, and
+the 2026-11-17 joined state with that read of the same cable). The empty
+join is SONiC's only: EOS keeps a split cage's lanes when the module goes,
+and the Arista parent has no presence read yet (the register).
+
+**FEC on an AOC's lanes.** This AOC's code is 01h (BER 5e-5): the
+standard wants RS on its lanes, which a 25G lane here cannot run
+(`docs/fec-by-standard.md` §5), so the module rule writes no FEC and says
+why; the far end must be set to the lane's FEC (FC or none) by hand.

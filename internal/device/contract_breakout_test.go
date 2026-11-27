@@ -57,8 +57,9 @@ func buildBreakoutContractPayload(t *testing.T) map[string]any {
 }
 
 // The lane switch's inform has the shape the controller placed and drew in
-// the stub capture: five ports, the lanes as SFP28 at their speed, port 5
-// the uplink as QSFP28 with the parent as its LLDP neighbour, the MAC's
+// the stub capture: five ports, port 1 the uplink as QSFP28 with the
+// parent as its LLDP neighbour (docs/drivers/breakout.md 16.17), the lanes
+// on 2-5 as SFP28 at their speed, the MAC's
 // digits as the serial.
 func TestLaneSwitchPayload(t *testing.T) {
 	m := buildBreakoutContractPayload(t)
@@ -72,9 +73,9 @@ func TestLaneSwitchPayload(t *testing.T) {
 		up, _ := p["is_uplink"].(bool)
 		media, _ := p["media"].(string)
 		switch {
-		case idx == 5 && (!up || media != "QSFP28"):
-			t.Errorf("port 5: is_uplink %v media %q", up, media)
-		case idx < 5 && (up || media != "SFP28"):
+		case idx == 1 && (!up || media != "QSFP28"):
+			t.Errorf("port 1: is_uplink %v media %q", up, media)
+		case idx > 1 && (up || media != "SFP28"):
 			t.Errorf("lane %d: is_uplink %v media %q", idx, up, media)
 		}
 	}
@@ -88,11 +89,11 @@ func TestLaneSwitchPayload(t *testing.T) {
 	found := false
 	for _, x := range lt {
 		e := x.(map[string]any)
-		if int(e["local_port_idx"].(float64)) == 5 && e["chassis_id"] == "02:00:00:00:00:01" {
+		if int(e["local_port_idx"].(float64)) == 1 && e["chassis_id"] == "02:00:00:00:00:01" {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("no LLDP entry for the parent on port 5: %v", lt)
+		t.Errorf("no LLDP entry for the parent on port 1: %v", lt)
 	}
 }

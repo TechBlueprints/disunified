@@ -111,7 +111,10 @@ func TestUnreadModuleIsReadThroughSfputil(t *testing.T) {
 	if len(fr.SfpReads) != 1 {
 		t.Fatalf("%d reads at start, want 1", len(fr.SfpReads))
 	}
-	script := fr.SfpReads[0]
+	// The EEPROM loop (the first); the second reads byte 113 of every whole
+	// cage's module (auto_layout.go) in the same pass.
+	script := strings.Split(fr.SfpReads[0], "for p in ")[1]
+	script = " " + strings.SplitN(script, ";", 2)[0] + " "
 	if !strings.Contains(script, " Ethernet4 Ethernet12 ") || strings.Contains(script, " Ethernet0 ") || strings.Contains(script, " Ethernet8 ") {
 		t.Errorf("the read's cages: %q", script)
 	}

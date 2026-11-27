@@ -704,6 +704,11 @@ type Snapshot struct {
 	// UplinkHint is the driver's own idea of the uplink port when LLDP is
 	// silent (a virtual switch knows which physical NIC carries it); 0 = none.
 	UplinkHint int
+	// UplinkFixed makes UplinkHint the uplink whatever the ports' LLDP
+	// neighbours say: a device whose uplink is known by construction (a
+	// lane switch's breakout cable), where a host behind a port that
+	// speaks LLDP as a bridge must not take the uplink mark.
+	UplinkFixed bool
 
 	// LayoutWritten are the ports whose layout (split, re-split, join)
 	// changed since the device's previous snapshot by a write made at the
@@ -718,6 +723,9 @@ type Snapshot struct {
 // the upstream switch (a bridge that is also a router wins, else the first
 // bridge), or 0 if none.
 func (s *Snapshot) UplinkPort() int {
+	if s.UplinkFixed && s.UplinkHint > 0 {
+		return s.UplinkHint
+	}
 	best := 0
 	for _, p := range s.Ports {
 		if p.Neighbor == nil || !p.Neighbor.IsBridge || p.Neighbor.Child || !p.Up {

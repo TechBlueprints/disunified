@@ -155,6 +155,15 @@ def main(src, dst):
             n = fields.get('lldp_rem_sys_name', '')
             if n:
                 fields['lldp_rem_sys_name'] = nb.setdefault(n, 'neighbor-%d' % (len(nb) + 1))
+        # A UniFi switch's system description starts with its name
+        # ("<name>\n<version>\nRev.6", seen 2026-11-25): the same mapping.
+        for fields in lldp.values():
+            d = fields.get('lldp_rem_sys_desc', '')
+            for real, fake in nb.items():
+                if real and real in d:
+                    d = d.replace(real, fake)
+            if d != fields.get('lldp_rem_sys_desc', ''):
+                fields['lldp_rem_sys_desc'] = d
         if nb:
             text = set_section(text, 'lldp', dump(lldp))
         # The switch's own LLDP name is its FQDN once a DNS domain is set
