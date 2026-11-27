@@ -14,3 +14,4 @@
 0014-saibcm-modules-legacy-th-install-and-load-linux-bcm-.patch
 0015-seastone-the-two-lm75b-at-0x48-get-their-own-high-limits.patch
 0016-seastone-fancontrol-follows-the-highest-of-several-sensors.patch
+0017-seastone-fancontrol-takes-a-sensor-whose-reading-can-go-stale.patch
