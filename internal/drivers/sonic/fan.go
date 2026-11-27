@@ -110,6 +110,11 @@ type fanTable struct {
 	Pct               int
 	StartMin, FullMax int
 	All               []fanSensor
+	// Die says the switch chip's own monitors are an input too, where the
+	// switch has them and pmon's fancontrol takes a sensor with an age
+	// (fan_die.go), with DieHyst as its hysteresis.
+	Die     bool
+	DieHyst int
 }
 
 // fanPlatforms are the platforms with measured tables, by airflow.
@@ -121,7 +126,7 @@ var fanPlatforms = map[string]map[string]map[devicemodel.FanMode]fanTable{
 			// Every board sensor, the one beside the switch chip leading. A
 			// start under what the floor reaches only runs the fans above the
 			// floor in every room.
-			devicemodel.FanModeQuiet: {Sensor: "7-004a", Start: 61, Hyst: 1, Pct: 25, StartMin: 40, FullMax: 70, All: []fanSensor{
+			devicemodel.FanModeQuiet: {Sensor: "7-004a", Start: 61, Hyst: 1, Pct: 25, StartMin: 40, FullMax: 70, Die: true, DieHyst: 2, All: []fanSensor{
 				{"5-0048", 50},  // front-panel sensor 1, the intake
 				{"6-0049", 50},  // front-panel sensor 2
 				{"7-004a", 70},  // beside the switch chip
@@ -133,11 +138,14 @@ var fanPlatforms = map[string]map[string]map[devicemodel.FanMode]fanTable{
 }
 
 // fanSet is what an operator set for a mode; a zero field is the table's.
-type fanSet struct{ Pct, Start, Full int }
+// Die is the switch chip's temperature at full speed (Quiet only).
+type fanSet struct{ Pct, Start, Full, Die int }
 
 // fanKeys are the fancontrol lines a mode sets on every PWM, in the order
 // they are logged.
-var fanKeys = []string{"FCTEMPS", "MINTEMP", "MAXTEMP", "THYST", "MINSTOP", "MINPWM"}
+// MAXAGE is set only by a table with the die (fan_die.go): a table without
+// it has no MAXAGE line.
+var fanKeys = []string{"FCTEMPS", "MINTEMP", "MAXTEMP", "THYST", "MAXAGE", "MINSTOP", "MINPWM"}
 
 // fanFloor is what a mode sets on every PWM: fanKeys' values. A table that
 // follows several sensors joins each line's per-sensor values with "+", in
@@ -146,8 +154,11 @@ type fanFloor map[string]string
 
 func (fl fanFloor) String() string {
 	var b strings.Builder
-	for i, k := range fanKeys {
-		if i > 0 {
+	for _, k := range fanKeys {
+		if fl[k] == "" {
+			continue
+		}
+		if b.Len() > 0 {
 			b.WriteString(" ")
 		}
 		b.WriteString(k + " " + fl[k])
@@ -214,7 +225,7 @@ func fanRampOption(name string, mode devicemodel.FanMode, v string) (start, full
 }
 
 // SetFanOptions reads the fan options of a device's config
-// (fan_floor_<mode>, fan_ramp_<mode>) into FanSet.
+// (fan_floor_<mode>, fan_ramp_<mode>, fan_die_full) into FanSet.
 func (c *Collector) SetFanOptions(options map[string]string) error {
 	c.FanSet = nil
 	for m, name := range map[devicemodel.FanMode]string{devicemodel.FanModeDefault: "default", devicemodel.FanModeQuiet: "quiet"} {
@@ -233,6 +244,18 @@ func (c *Collector) SetFanOptions(options map[string]string) error {
 			c.FanSet[m] = fanSet{Pct: pct, Start: start, Full: full}
 		}
 	}
+	die, err := fanDieOption(options["fan_die_full"])
+	if err != nil {
+		return err
+	}
+	if die != 0 {
+		if c.FanSet == nil {
+			c.FanSet = map[devicemodel.FanMode]fanSet{}
+		}
+		o := c.FanSet[devicemodel.FanModeQuiet]
+		o.Die = die
+		c.FanSet[devicemodel.FanModeQuiet] = o
+	}
 	return nil
 }
 
@@ -248,6 +271,16 @@ type fanState struct {
 	// Max is each i2c sensor's temp1_max in millidegrees, by device; nil
 	// in a capture from before 2026-11-26.
 	Max map[string]string
+	// SensorAge is whether pmon's fancontrol takes a sensor with an age
+	// (SENSORAGE=1, kit patch 0017), as Multi.
+	SensorAge string
+	// Monitors is the number of temperature_N fields in STATE_DB
+	// ASIC_TEMPERATURE_INFO; -1 in a capture from before 2026-11-27.
+	Monitors int
+	// Poller and Helper are the die input's poller rows and helper
+	// (fan_die.go); nil in a capture from before 2026-11-27.
+	Poller *diePoller
+	Helper *dieHelper
 }
 
 // parseFan reads the fancontrol section; nil when the platform has no
@@ -257,7 +290,7 @@ func parseFan(body string) *fanState {
 	if strings.TrimSpace(body) == "" || json.Unmarshal([]byte(body), &raw) != nil || len(raw) == 0 {
 		return nil
 	}
-	fs := &fanState{Files: map[string]map[string]string{}}
+	fs := &fanState{Files: map[string]map[string]string{}, Monitors: -1}
 	for k, v := range raw {
 		switch k {
 		case "platform":
@@ -268,6 +301,16 @@ func parseFan(body string) *fanState {
 			_ = json.Unmarshal(v, &fs.Multi)
 		case "temp_max":
 			_ = json.Unmarshal(v, &fs.Max)
+		case "pmon_sensorage":
+			_ = json.Unmarshal(v, &fs.SensorAge)
+		case "asic_monitors":
+			_ = json.Unmarshal(v, &fs.Monitors)
+		case "asic_poller":
+			fs.Poller = &diePoller{}
+			_ = json.Unmarshal(v, fs.Poller)
+		case "asic_helper":
+			fs.Helper = &dieHelper{}
+			_ = json.Unmarshal(v, fs.Helper)
 		default:
 			var m map[string]string
 			if json.Unmarshal(v, &m) == nil {
@@ -334,7 +377,7 @@ func (fs *fanState) plan(set map[devicemodel.FanMode]fanSet) fanPlan {
 			p.floors[m] = fl
 			continue
 		}
-		if why := fs.sensorLines(t, o.Full != 0, fl, p.notes); why != "" {
+		if why := fs.sensorLines(t, o, fl, p.notes); why != "" {
 			p.refused[m] = why
 			continue
 		}
@@ -345,9 +388,10 @@ func (fs *fanState) plan(set map[devicemodel.FanMode]fanSet) fanPlan {
 
 // sensorLines fills the sensor lines of a table with All: every sensor
 // when pmon's fancontrol takes several, the leading one alone otherwise.
-// It answers why no table can be made ("" when one was). own says the
-// operator set the leading sensor's full speed.
-func (fs *fanState) sensorLines(t fanTable, own bool, fl fanFloor, notes map[string]string) string {
+// It answers why no table can be made ("" when one was). o is what the
+// operator set: the leading sensor's full speed, the die's.
+func (fs *fanState) sensorLines(t fanTable, o fanSet, fl fanFloor, notes map[string]string) string {
+	own := o.Full != 0
 	note := func(s fanSensor, lim int) {
 		if lim != s.Limit {
 			notes["fan-limit "+s.Dev+" "+strconv.Itoa(lim)] = fmt.Sprintf("fan sensor %s's high limit reads %d C, the platform's table says %d C; Quiet goes to full speed at the %d C the policy acts on (a 0x48 sensor on a 50 C limit is the platform sensors.conf collision of issue #6, fixed by kit patch 0015)", s.Dev, lim, s.Limit, lim)
@@ -382,7 +426,7 @@ func (fs *fanState) sensorLines(t fanTable, own bool, fl fanFloor, notes map[str
 		fl["THYST"] = strconv.Itoa(t.Hyst)
 		return ""
 	}
-	var files, mins, maxs, hysts []string
+	var files, mins, maxs, hysts, ages []string
 	for _, s := range t.All {
 		start, full := t.Start, t.Full
 		if s.Dev != lead.Dev {
@@ -400,6 +444,25 @@ func (fs *fanState) sensorLines(t fanTable, own bool, fl fanFloor, notes map[str
 		mins = append(mins, strconv.Itoa(start))
 		maxs = append(maxs, strconv.Itoa(full))
 		hysts = append(hysts, strconv.Itoa(t.Hyst))
+		ages = append(ages, "0")
+	}
+	// The die (fan_die.go): full at its limit, the chip sensor's span under
+	// it, read with an age.
+	if t.Die {
+		if why := fs.dieWhy(); why != "" {
+			notes["fan-die "+why] = "Quiet follows the board sensors without the switch chip's own temperature: " + why
+		} else {
+			full := o.Die
+			if full == 0 {
+				full = fanDieFullDefault
+			}
+			files = append(files, fanDieFile)
+			mins = append(mins, strconv.Itoa(full-span))
+			maxs = append(maxs, strconv.Itoa(full))
+			hysts = append(hysts, strconv.Itoa(t.DieHyst))
+			ages = append(ages, strconv.Itoa(fanDieMaxAge))
+			fl["MAXAGE"] = strings.Join(ages, "+")
+		}
 	}
 	fl["FCTEMPS"] = strings.Join(files, "+")
 	fl["MINTEMP"] = strings.Join(mins, "+")
@@ -436,12 +499,18 @@ func (fs *fanState) why() string {
 }
 
 // modeOf is the mode a file's lines match, "" for none. A file without one
-// of the lines (a table with no THYST) matches nothing.
+// of the mode's lines (a table with no THYST), or with one the mode does
+// not set (a MAXAGE beside a table without the die), matches nothing.
 func modeOf(floors map[devicemodel.FanMode]fanFloor, f map[string]string) devicemodel.FanMode {
 	for m, fl := range floors {
 		match := true
 		for _, k := range fanKeys {
-			if v, ok := f[k]; !ok || v != fl[k] {
+			v, ok := f[k]
+			if fl[k] == "" {
+				if ok {
+					match = false
+				}
+			} else if !ok || v != fl[k] {
 				match = false
 			}
 		}
@@ -500,6 +569,15 @@ func (c *Collector) fanReport(fs *fanState, sys *devicemodel.System) {
 	if !pmon {
 		c.warnOnce("fan-pmon", "pmon's /etc/fancontrol could not be read (docker exec pmon); the fan mode is read from the platform files only")
 	}
+	// A table with the die is that mode only with its input in place: the
+	// helper installed and running with a fresh reading, the poller on and
+	// saved. Anything missing reads as no mode, so the loop writes it.
+	if m != "" && p.floors[m]["MAXAGE"] != "" {
+		if _, gaps, _ := fs.dieSteps(); len(gaps) > 0 {
+			c.warnOnce("fan-die-gaps "+strings.Join(gaps, "; "), "fan mode %s: the switch chip's temperature input lacks %s; it is put in place", m, strings.Join(gaps, ", "))
+			m = ""
+		}
+	}
 	sys.FanMode = m
 }
 
@@ -521,14 +599,33 @@ const fanCommand = "bash -s -- disunified-fancontrol"
 // policy brought fancontrol back outside supervisord, leaves two that
 // overwrite each other's PWMs (seen 2026-11-24), and the policy's stop
 // then ends only one. A stray is ended and the pid file put back.
-func fanScript(fs *fanState, fl fanFloor) string {
+func fanScript(fs *fanState, fl fanFloor, pre []string) string {
 	dir := "/usr/share/sonic/device/" + fs.Platform
-	vals, _ := json.Marshal(map[string]string(fl))
+	w := map[string]string{}
+	for k, v := range fl {
+		w[k] = v
+	}
+	// A MAXAGE line the table no longer sets goes ("" removes the line).
+	if fl["MAXAGE"] == "" {
+		for _, f := range fs.Files {
+			if _, ok := f["MAXAGE"]; ok {
+				w["MAXAGE"] = ""
+			}
+		}
+	}
+	vals, _ := json.Marshal(w)
 	var b strings.Builder
 	b.WriteString("set -e\n")
+	for _, s := range pre {
+		b.WriteString(s + "\n")
+	}
 	b.WriteString("d=" + dir + "\n")
 	b.WriteString("src=\"$d/fancontrol-" + fs.Airflow + "\"\n")
 	for _, f := range fl.files() {
+		if f == fanDieFile {
+			b.WriteString(dieWait())
+			continue
+		}
 		b.WriteString("docker exec pmon sh -c 't=$(cat " + f + ") && [ \"$t\" -gt 0 ]' || { echo 'pmon cannot read the fan sensor " + f + "' >&2; exit 1; }\n")
 	}
 	if len(fl.files()) > 1 {
@@ -541,11 +638,23 @@ vals = ` + string(vals) + `
 with open(path) as f:
     old = f.read()
 out = []
+seen = set()
+pwms = []
 for line in old.split("\n"):
     k, eq, rest = line.partition("=")
+    if eq and k == "FCTEMPS":
+        pwms = [t.partition("=")[0] for t in rest.split()]
     if eq and k in vals:
+        seen.add(k)
+        if vals[k] == "":
+            continue
         line = k + "=" + " ".join(t.partition("=")[0] + "=" + vals[k] for t in rest.split())
     out.append(line)
+add = [k + "=" + " ".join(p + "=" + vals[k] for p in pwms) for k in sorted(vals) if vals[k] and k not in seen]
+if add:
+    while out and out[-1] == "":
+        out.pop()
+    out += add + [""]
 new = "\n".join(out)
 if new != old:
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".fancontrol.")
@@ -623,8 +732,34 @@ func (c *Collector) ApplyFanMode(ctx context.Context, mode devicemodel.FanMode) 
 		}
 		return fmt.Errorf("sonic: fan mode %s not offered: %s", mode, why)
 	}
+	var pre, gaps []string
+	save := false
+	if fl["MAXAGE"] != "" {
+		pre, gaps, save = fs.dieSteps()
+	}
+	// The poller's config save writes the whole running CONFIG_DB: never
+	// beside a control batch's own save.
+	if save {
+		unlock, err := c.lockApply(ctx)
+		if err != nil {
+			return fmt.Errorf("sonic: fan mode %s: %w", mode, err)
+		}
+		defer unlock()
+	}
+	if len(gaps) > 0 {
+		c.Log.Printf("sonic fan mode %s: the switch chip's temperature input: %s", mode, strings.Join(gaps, ", "))
+	}
+	if m, _ := fs.mode(p.floors); m == mode {
+		if len(pre) == 0 {
+			return nil
+		}
+		if _, err := c.run(ctx, fanDieCommand, "set -e\n"+strings.Join(pre, "\n")+"\n"); err != nil {
+			return fmt.Errorf("sonic: fan mode %s: the switch chip's temperature input: %w", mode, err)
+		}
+		return nil
+	}
 	c.Log.Printf("sonic fan mode %s: fancontrol-%s %s on every PWM, copied over fancontrol and into pmon, fancontrol restarted", mode, fs.Airflow, fl)
-	if _, err := c.run(ctx, fanCommand, fanScript(fs, fl)); err != nil {
+	if _, err := c.run(ctx, fanCommand, fanScript(fs, fl, pre)); err != nil {
 		return fmt.Errorf("sonic: fan mode %s: %w", mode, err)
 	}
 	return nil

@@ -527,7 +527,7 @@ try:
             _v = {}
             for _l in body.splitlines():
                 _k, _eq, _rest = _l.partition("=")
-                if _eq and _k in ("FCTEMPS", "MINTEMP", "MAXTEMP", "THYST", "MINSTART", "MINSTOP", "MINPWM", "MAXPWM"):
+                if _eq and _k in ("FCTEMPS", "MINTEMP", "MAXTEMP", "THYST", "MAXAGE", "MINSTART", "MINSTOP", "MINPWM", "MAXPWM"):
                     _v[_k] = ",".join(sorted(set(_t.rpartition("=")[2] for _t in _rest.split())))
             return _v
         _names = ["fancontrol"] + (["fancontrol-" + _fc["airflow"]] if _fc.get("airflow") else [])
@@ -545,15 +545,67 @@ try:
         except Exception:
             pass
         # Whether pmon's fancontrol follows several sensors per PWM (the
-        # image kit's sonic-buildimage 0016 marks it MULTISENSOR=1): "yes",
-        # "no", absent when pmon could not be asked.
+        # image kit's sonic-buildimage 0016 marks it MULTISENSOR=1) and
+        # takes a sensor that can go stale (0017, SENSORAGE=1): "yes", "no",
+        # absent when pmon could not be asked.
         try:
             _r = subprocess.run(["docker", "exec", "pmon", "sh", "-c",
-                                 "grep -q '^MULTISENSOR=1$' /usr/sbin/fancontrol && echo yes || echo no"],
+                                 "for m in MULTISENSOR SENSORAGE; do grep -q \"^$m=1$\" /usr/sbin/fancontrol && echo yes || echo no; done"],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
-            _m = _r.stdout.decode("utf-8", "replace").strip()
-            if _r.returncode == 0 and _m in ("yes", "no"):
-                _fc["pmon_multisensor"] = _m
+            _m = _r.stdout.decode("utf-8", "replace").split()
+            if _r.returncode == 0 and len(_m) == 2 and all(_x in ("yes", "no") for _x in _m):
+                _fc["pmon_multisensor"], _fc["pmon_sensorage"] = _m
+        except Exception:
+            pass
+        # The switch chip's own temperature as a fan input (fan.go): how
+        # many die monitors orchagent's ASIC sensors poller keeps in STATE_DB
+        # (temperature_N; zeros while the poller is off), the poller's
+        # CONFIG_DB rows as running and as saved, and the helper that copies
+        # the reading into a file fancontrol reads: its files' sha256, its
+        # unit's state, the file's two lines (reading, time) and the time now.
+        try:
+            _fc["asic_monitors"] = len([_k for _k in DB.get_all("STATE_DB", "ASIC_TEMPERATURE_INFO")
+                                        if _k.startswith("temperature_")])
+        except Exception:
+            pass
+        _pol = {"running": {}, "saved": {}}
+        for _row, _f in (("ASIC_SENSORS_POLLER_STATUS", "admin_status"), ("ASIC_SENSORS_POLLER_INTERVAL", "interval")):
+            try:
+                _v = DB.get_all("CONFIG_DB", "ASIC_SENSORS|" + _row).get(_f)
+                if _v is not None:
+                    _pol["running"][_f] = _v
+            except Exception:
+                pass
+        try:
+            with open("/etc/sonic/config_db.json") as _f:
+                _sv = json.load(_f).get("ASIC_SENSORS") or {}
+            for _row, _f in (("ASIC_SENSORS_POLLER_STATUS", "admin_status"), ("ASIC_SENSORS_POLLER_INTERVAL", "interval")):
+                if _f in (_sv.get(_row) or {}):
+                    _pol["saved"][_f] = str(_sv[_row][_f])
+        except Exception:
+            pass
+        _fc["asic_poller"] = _pol
+        try:
+            import hashlib
+            import time
+
+            def _sha(path):
+                try:
+                    with open(path, "rb") as f:
+                        return hashlib.sha256(f.read()).hexdigest()
+                except Exception:
+                    return ""
+            _hp = {"files": {_p: _sha(_p) for _p in ("/usr/local/sbin/disunified-asic-temp",
+                                                     "/etc/systemd/system/disunified-asic-temp.service")}}
+            _hp["service"] = subprocess.run(["systemctl", "is-active", "disunified-asic-temp"], stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL, timeout=5).stdout.decode().strip()
+            try:
+                with open("/var/run/platform_cache/disunified/asic-temp") as _f:
+                    _hp["file"] = _f.read().split("\n")[:2]
+            except Exception:
+                _hp["file"] = None
+            _hp["now"] = int(time.time())
+            _fc["asic_helper"] = _hp
         except Exception:
             pass
         # Each i2c sensor's high limit (temp1_max, millidegrees) as the

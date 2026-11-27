@@ -1,0 +1,40 @@
+{"t": 1795799166.808, "event": "hset"}
+{"t": 1795799166.817, "event": "hset"}
+{"t": 1795799166.819, "event": "hset"}
+{"t": 1795799167.12, "fields": {"temperature_0": "83", "temperature_1": "82", "temperature_2": "82", "temperature_3": "81", "temperature_4": "83", "temperature_5": "83", "temperature_6": "85", "temperature_7": "82", "maximum_temperature": "86", "average_temperature": "83"}}
+{"t": 1795799176.816, "event": "hset"}
+{"t": 1795799176.819, "event": "hset"}
+{"t": 1795799176.822, "event": "hset"}
+{"t": 1795799177.124, "fields": {"temperature_0": "81", "temperature_1": "82", "temperature_2": "82", "temperature_3": "81", "temperature_4": "84", "temperature_5": "84", "temperature_6": "83", "temperature_7": "83", "maximum_temperature": "86", "average_temperature": "82"}}
+{"t": 1795799186.811, "event": "hset"}
+{"t": 1795799186.814, "event": "hset"}
+{"t": 1795799186.825, "event": "hset"}
+{"t": 1795799187.126, "fields": {"temperature_0": "82", "temperature_1": "81", "temperature_2": "82", "temperature_3": "81", "temperature_4": "84", "temperature_5": "84", "temperature_6": "83", "temperature_7": "82", "maximum_temperature": "86", "average_temperature": "82"}}
+{"t": 1795799196.808, "event": "hset"}
+{"t": 1795799196.819, "event": "hset"}
+{"t": 1795799196.824, "event": "hset"}
+{"t": 1795799197.126, "fields": {"temperature_0": "82", "temperature_1": "81", "temperature_2": "83", "temperature_3": "82", "temperature_4": "83", "temperature_5": "84", "temperature_6": "84", "temperature_7": "82", "maximum_temperature": "86", "average_temperature": "82"}}
+{"t": 1795799206.879, "event": "hset"}
+{"t": 1795799206.894, "event": "hset"}
+{"t": 1795799206.904, "event": "hset"}
+{"t": 1795799207.205, "fields": {"temperature_0": "83", "temperature_1": "82", "temperature_2": "82", "temperature_3": "82", "temperature_4": "83", "temperature_5": "84", "temperature_6": "83", "temperature_7": "82", "maximum_temperature": "85", "average_temperature": "83"}}
+{"t": 1795799216.82, "event": "hset"}
+{"t": 1795799216.824, "event": "hset"}
+{"t": 1795799216.83, "event": "hset"}
+{"t": 1795799217.132, "fields": {"temperature_0": "82", "temperature_1": "82", "temperature_2": "83", "temperature_3": "80", "temperature_4": "83", "temperature_5": "84", "temperature_6": "83", "temperature_7": "82", "maximum_temperature": "86", "average_temperature": "82"}}
+{"t": 1795799226.809, "event": "hset"}
+{"t": 1795799226.819, "event": "hset"}
+{"t": 1795799226.825, "event": "hset"}
+{"t": 1795799227.126, "fields": {"temperature_0": "81", "temperature_1": "81", "temperature_2": "84", "temperature_3": "81", "temperature_4": "83", "temperature_5": "84", "temperature_6": "83", "temperature_7": "82", "maximum_temperature": "86", "average_temperature": "83"}}
+{"t": 1795799236.811, "event": "hset"}
+{"t": 1795799236.814, "event": "hset"}
+{"t": 1795799236.817, "event": "hset"}
+{"t": 1795799237.118, "fields": {"temperature_0": "82", "temperature_1": "82", "temperature_2": "82", "temperature_3": "81", "temperature_4": "82", "temperature_5": "84", "temperature_6": "83", "temperature_7": "82", "maximum_temperature": "86", "average_temperature": "82"}}
+{"t": 1795799246.813, "event": "hset"}
+{"t": 1795799246.816, "event": "hset"}
+{"t": 1795799246.826, "event": "hset"}
+{"t": 1795799247.128, "fields": {"temperature_0": "82", "temperature_1": "82", "temperature_2": "82", "temperature_3": "82", "temperature_4": "83", "temperature_5": "85", "temperature_6": "84", "temperature_7": "83", "maximum_temperature": "85", "average_temperature": "83"}}
+{"t": 1795799256.817, "event": "hset"}
+{"t": 1795799256.821, "event": "hset"}
+{"t": 1795799256.83, "event": "hset"}
+{"t": 1795799257.131, "fields": {"temperature_0": "81", "temperature_1": "82", "temperature_2": "83", "temperature_3": "81", "temperature_4": "82", "temperature_5": "85", "temperature_6": "84", "temperature_7": "81", "maximum_temperature": "86", "average_temperature": "83"}}

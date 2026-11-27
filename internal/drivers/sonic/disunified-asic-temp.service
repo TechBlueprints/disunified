@@ -1,0 +1,16 @@
+# Installed by the disunified bridge's sonic driver (docs/drivers/sonic.md 11.15).
+# Copies the switch chip's temperature from STATE_DB into the file pmon's
+# fancontrol reads; the fans run at full whenever that file is stale, so this
+# unit never gives up restarting.
+[Unit]
+Description=disunified switch chip temperature for fancontrol
+After=database.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/sbin/disunified-asic-temp
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
