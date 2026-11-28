@@ -1,0 +1,59 @@
+case stp-rx
+  Ethernet8 not forwarding heard a query and a report: router port 1, member 1, sent on Ethernet4 2
+  FAIL Ethernet8 is no router port
+  FAIL Ethernet8 is no member
+  FAIL nothing from Ethernet8 forwarded out of Ethernet4
+  ok   forwarding again, Ethernet8's report makes it a member (the control)
+case mld-stp-rx
+  Ethernet8 not forwarding heard a query and a report: router port 1, member 1, sent on Ethernet4 2
+  FAIL Ethernet8 is no router port
+  FAIL Ethernet8 is no member
+  FAIL nothing from Ethernet8 forwarded out of Ethernet4
+  ok   forwarding again, Ethernet8's report makes it a member (the control)
+case stp-tx
+  a query on Ethernet4: sent on Ethernet8 1
+  FAIL a query from Ethernet4 is not sent out of blocking Ethernet8
+  l2mcd's general query: sent on Ethernet4 1, Ethernet8 1
+  FAIL l2mcd's own query leaves Ethernet4, not Ethernet8
+  FAIL a static router port on blocking Ethernet8 is not made
+  FAIL a report from Ethernet4 is not sent out of Ethernet8
+  ok   forwarding, Ethernet8 is the static router port
+  forwarding again, a query on Ethernet4: sent on Ethernet8 1
+  ok   forwarding, the query leaves Ethernet8 (the control)
+case mld-stp-tx
+  a query on Ethernet4: sent on Ethernet8 1
+  FAIL a query from Ethernet4 is not sent out of blocking Ethernet8
+  FAIL a static router port on blocking Ethernet8 is not made
+  FAIL a report from Ethernet4 is not sent out of Ethernet8
+  ok   forwarding, Ethernet8 is the static router port
+  forwarding again, a query on Ethernet4: sent on Ethernet8 1
+  ok   forwarding, the query leaves Ethernet8 (the control)
+case stp-leave
+  Ethernet8 not forwarding: router port 1, member 1; 0 member and 0 router-port deletion(s) sent, the last under /Ethernet8
+  FAIL Ethernet8's membership is deleted, in APPL_DB too
+  FAIL Ethernet8's router port entry is deleted, in APPL_DB too
+  FAIL forwarding again, nothing learned comes back until it is heard again
+case mld-stp-leave
+  Ethernet8 not forwarding: router port 1, member 1; 0 member and 0 router-port deletion(s) sent, the last under /Ethernet8
+  FAIL Ethernet8's membership is deleted, in APPL_DB too
+  FAIL Ethernet8's router port entry is deleted, in APPL_DB too
+  FAIL forwarding again, nothing learned comes back until it is heard again
+case stp-static
+  static group on Ethernet8 not forwarding: member 1, 2 addition(s), the last under Ethernet8
+  FAIL the static member is not made while Ethernet8 blocks
+  ok   forwarding, Ethernet8 is a static member
+  FAIL blocking again, it is not
+  ok   forwarding again, it is a static member again
+case mld-stp-static
+  static group on Ethernet8 not forwarding: member 1, 2 addition(s), the last under Ethernet8
+  FAIL the static member is not made while Ethernet8 blocks
+  ok   forwarding, Ethernet8 is a static member
+  FAIL blocking again, it is not
+  ok   forwarding again, it is a static member again
+case stp-unknown
+  FAIL out of the bridge (no state), Ethernet8's report makes no member
+  ok   back in a bridge without STP, it does
+case stp-off
+  ok   without STP, Ethernet8 is a member, a router port, and sent to
+case mld-stp-off
+  ok   without STP, Ethernet8 is a member, a router port, and sent to

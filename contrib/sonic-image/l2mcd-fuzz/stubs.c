@@ -23,13 +23,30 @@ static void stub_count_del(const L2MCD_APP_TABLE_ENTRY *msg)
     stub_l2mc_dels++;
     snprintf(stub_l2mc_del_port, sizeof(stub_l2mc_del_port), "%s", msg->port.pnames);
 }
+/* and the additions (the stp-* cases: none may name a port that is not forwarding) */
+unsigned stub_l2mc_adds;
+char stub_l2mc_add_port[L2MCD_IFNAME_SIZE];
 void l2mcsync_add_l2mc_entry(L2MCD_APP_TABLE_ENTRY *msg)
 {
-    if (!msg->op_code)
+    if (!msg->op_code) {
         stub_count_del(msg);
+        return;
+    }
+    stub_l2mc_adds++;
+    snprintf(stub_l2mc_add_port, sizeof(stub_l2mc_add_port), "%s", msg->port.pnames);
 }
 void l2mcsync_del_l2mc_entry(L2MCD_APP_TABLE_ENTRY *msg) { stub_count_del(msg); }
-void l2mcsync_process_mrouterentry(L2MCD_APP_TABLE_ENTRY *msg) { (void)msg; }
+/* router-port rows l2mcd writes (APP_L2MC_MROUTER_TABLE), op_code 1 add, 0 delete */
+unsigned stub_mrouter_adds, stub_mrouter_dels;
+char stub_mrouter_port[L2MCD_IFNAME_SIZE];
+void l2mcsync_process_mrouterentry(L2MCD_APP_TABLE_ENTRY *msg)
+{
+    if (msg->op_code)
+        stub_mrouter_adds++;
+    else
+        stub_mrouter_dels++;
+    snprintf(stub_mrouter_port, sizeof(stub_mrouter_port), "%s", msg->port.pnames);
+}
 void l2mcsync_debug_print(const char *fmt, ...) { (void)fmt; }
 /* l2mcd_sync.cpp makes a std::string of the name (L2mcSync::isPortPeerLink
  * takes one): from NULL that throws std::logic_error, which nothing in l2mcd

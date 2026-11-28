@@ -17,6 +17,9 @@ in_ctr() {
     -v "$here:/fz" -w /fz -e HARNESS_DEBUG -e HARNESS_LOGARGS "$img" bash -c "
       trap 'chown -R $(id -u):$(id -g) /fz' EXIT
       for p in Ethernet4 Ethernet8 Vlan100 Vlan4094; do ip link add \$p type dummy && ip link set \$p up; done
+      # the switch's VLAN bridge, without STP: its ports forward (the stp-* cases set Ethernet8's state)
+      ip link add Bridge type bridge && ip link set Bridge up
+      for p in Ethernet4 Ethernet8; do ip link set \$p master Bridge; done
       $1"
 }
 cmd=$1; shift
@@ -37,7 +40,9 @@ case "$cmd" in
            portdb-name-overwrite portdb-name-moved portdb-name-twice mld-valid mld-65535-sources
            mld-65535-groups mld-zero-sources-with-aux mld-type-0 mld-type-200 mld-no-hbh
            mld-hbh-oversized mld-payload-beyond-packet mld-v2-query-sources
-           query-src-addr-before query-src-addr-after query-src-bare-vid"
+           query-src-addr-before query-src-addr-after query-src-bare-vid
+           stp-rx mld-stp-rx stp-tx mld-stp-tx stp-leave mld-stp-leave stp-static mld-stp-static
+           stp-unknown stp-off mld-stp-off"
     [ -n "$only" ] && cases=$only
     cases=$(echo $cases)
     in_ctr "mkdir -p corpus/igmp corpus/mld
@@ -46,7 +51,7 @@ case "$cmd" in
         # leaks: only what packets allocate (the harness hides setup from LSan)
         if HARNESS_CORPUS=corpus out/$tag/regress \$c > out/$tag/regress-\$c.log 2>&1; then
           r=\"clean \$(grep -o 'dropped as malformed.*' out/$tag/regress-\$c.log)\"
-        else r=\$(grep -m1 -oE 'ERROR: AddressSanitizer: [a-z-]+ on address|ERROR: AddressSanitizer: SEGV|ERROR: LeakSanitizer: [a-z ]+|runtime error: [^:]*|setup failed|open sockets: [0-9]+, then [0-9]+|l2mcd_is_peerlink\(NULL\)|harness: [a-z ]+ (entries|buffer)' out/$tag/regress-\$c.log || echo 'exit '\$?)
+        else r=\$(grep -m1 -oE 'ERROR: AddressSanitizer: [a-z-]+ on address|ERROR: AddressSanitizer: SEGV|ERROR: LeakSanitizer: [a-z ]+|runtime error: [^:]*|setup failed|open sockets: [0-9]+, then [0-9]+|l2mcd_is_peerlink\(NULL\)|harness: [a-z ]+ (entries|buffer)|harness: IGMP/MLD crossed[a-z ]+' out/$tag/regress-\$c.log || echo 'exit '\$?)
           at=\$(grep -m1 -E '^ +#[0-9]+ .* in [a-z_0-9]+ /fz/src' out/$tag/regress-\$c.log | sed -E 's|.* in ([a-z_0-9]+) /fz/src-[a-z0-9]+/([^ ]+).*|\\1 \\2|'); r=\"\$r @ \$at\"; fi
         printf '%-28s %s\n' \$c \"\$r\"
       done" ;;

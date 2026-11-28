@@ -1,0 +1,159 @@
+# The DX010's syslog, 2026-11-25 19:03:46-19:14:24 MST (image igmp-202511.20261116-6c8eb1cf7, l2mcd 0001-0018):
+# every line naming Ethernet79 except FDB events, LLDP and the reserved static groups' member adds (one per group
+# and VLAN at each link-up, all alike), and l2d's state lines for Ethernet79. Host name replaced; no MAC in it.
+# docs/drivers/sonic.md 11.43.
+2026 Nov 25 19:03:46.888951 switch NOTICE swss#orchagent: :- updatePortOperStatus: Port Ethernet79 oper state set from down to up
+2026 Nov 25 19:03:46.895142 switch INFO kernel: [100030.283971] Bridge: port 34(Ethernet79) entered blocking state
+2026 Nov 25 19:03:46.896371 switch NOTICE swss#orchagent: :- setHostIntfsOperStatus: Set operation status UP to host interface Ethernet79
+2026 Nov 25 19:03:46.896371 switch NOTICE swss#orchagent: :- publish: EVENT_PUBLISHED: {"sonic-events-swss:if-state":{"ifname":"Ethernet79","status":"up","timestamp":"2026-11-25T19:03:46.893777Z"}}
+2026 Nov 25 19:03:46.895983 switch INFO disunified-l2d[2410]: Ethernet79: disabled -> blocking
+2026 Nov 25 19:03:46.899853 switch NOTICE swss#orchagent: :- handleNotification: Ethernet79 oper speed is 25000
+2026 Nov 25 19:03:46.901241 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:up) to state db
+2026 Nov 25 19:03:46.903776 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:up) to state db
+2026 Nov 25 19:04:04.242470 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: (0.0.0.0,233.89.188.1,Vlan4094) Add mrouter port Ethernet79 as l2mc group member to l2mc_gid:31000000000b16
+2026 Nov 25 19:04:04.246853 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: Success to add mrouter port Ethernet79 as l2mc group member to l2mc-grp:31000000000b16 rv:0
+2026 Nov 25 19:04:04.247419 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: (0.0.0.0,224.0.1.60,Vlan4094) Add mrouter port Ethernet79 as l2mc group member to l2mc_gid:31000000000b83
+2026 Nov 25 19:04:04.252166 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: Success to add mrouter port Ethernet79 as l2mc group member to l2mc-grp:31000000000b83 rv:0
+2026 Nov 25 19:04:04.252166 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: (0.0.0.0,239.254.127.63,Vlan4094) Add mrouter port Ethernet79 as l2mc group member to l2mc_gid:310000000009c0
+2026 Nov 25 19:04:04.258982 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: Success to add mrouter port Ethernet79 as l2mc group member to l2mc-grp:310000000009c0 rv:0
+2026 Nov 25 19:04:04.259302 switch NOTICE swss#orchagent: :- doL2mcMrouterTask: doL2mcMrouterTask: Mrouter port Ethernet79 added to vlan Vlan4094
+2026 Nov 25 19:04:08.902006 switch NOTICE swss#orchagent: :- AddL2mcGroupMember: AddL2mcGroupMember: (0.0.0.0,233.89.188.1,Vlan4094) router port Ethernet79 is a group member too
+2026 Nov 25 19:04:11.061285 switch NOTICE swss#orchagent: :- AddL2mcGroupMember: AddL2mcGroupMember: (0.0.0.0,239.254.127.63,Vlan4094) router port Ethernet79 is a group member too
+2026 Nov 25 19:04:36.804887 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: (0.0.0.0,239.255.255.251,Vlan4094) Add mrouter port Ethernet79 as l2mc group member to l2mc_gid:31000000000d4c
+2026 Nov 25 19:04:36.812815 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: Success to add mrouter port Ethernet79 as l2mc group member to l2mc-grp:31000000000d4c rv:0
+2026 Nov 25 19:04:36.869002 switch NOTICE swss#orchagent: :- AddL2mcGroupMember: AddL2mcGroupMember: (0.0.0.0,239.255.255.251,Vlan4094) router port Ethernet79 is a group member too
+2026 Nov 25 19:04:45.294166 switch NOTICE swss#orchagent: :- AddL2mcGroupMember: AddL2mcGroupMember: (0.0.0.0,224.0.1.60,Vlan4094) router port Ethernet79 is a group member too
+2026 Nov 25 19:05:22.567561 switch NOTICE swss#orchagent: :- doL2mcMrouterTask: doL2mcMrouterTask: Mrouter port Ethernet79 added to vlan Vlan2
+2026 Nov 25 19:05:29.015465 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: (0.0.0.0,224.0.1.187,Vlan2) Add mrouter port Ethernet79 as l2mc group member to l2mc_gid:31000000000d50
+2026 Nov 25 19:05:29.018653 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: Success to add mrouter port Ethernet79 as l2mc group member to l2mc-grp:31000000000d50 rv:0
+2026 Nov 25 19:05:29.019175 switch NOTICE swss#orchagent: :- AddL2mcGroupMember: AddL2mcGroupMember: (0.0.0.0,224.0.1.187,Vlan2) router port Ethernet79 is a group member too
+2026 Nov 25 19:05:59.065539 switch NOTICE swss#orchagent: :- doL2mcMrouterTask: doL2mcMrouterTask: Mrouter port Ethernet79 added to vlan Vlan69
+2026 Nov 25 19:11:17.625091 switch NOTICE swss#orchagent: :- updatePortOperStatus: Port Ethernet79 oper state set from up to down
+2026 Nov 25 19:11:17.629888 switch NOTICE swss#orchagent: :- setHostIntfsOperStatus: Set operation status DOWN to host interface Ethernet79
+2026 Nov 25 19:11:17.630039 switch NOTICE swss#orchagent: :- publish: EVENT_PUBLISHED: {"sonic-events-swss:if-state":{"ifname":"Ethernet79","status":"down","timestamp":"2026-11-25T19:11:17.629670Z"}}
+2026 Nov 25 19:11:17.641708 switch NOTICE swss#orchagent: :- updatePortErrorStatus: Port Ethernet79 error state set from 0x1-> 0x3
+2026 Nov 25 19:11:17.641708 switch NOTICE swss#orchagent: :- updatePortErrorStatus: Port Ethernet79 oper error event: mac_local_fault occurred
+2026 Nov 25 19:11:17.643207 switch NOTICE swss#orchagent: :- updatePortErrorStatus: Port Ethernet79 oper error event: mac_remote_fault occurred
+2026 Nov 25 19:11:18.351201 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:down) to state db
+2026 Nov 25 19:11:18.351266 switch INFO kernel: [100481.752458] Bridge: port 34(Ethernet79) entered disabled state
+2026 Nov 25 19:11:18.352779 switch INFO disunified-l2d[2410]: Ethernet79: blocking -> disabled
+2026 Nov 25 19:11:18.356919 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:down) to state db
+2026 Nov 25 19:11:18.405432 switch NOTICE swss#orchagent: :- removeMrouterPortFromL2mcEntries: removeMrouterPortFromL2mcEntries: Mrouter port Ethernet79 deleted from vlan Vlan4094
+2026 Nov 25 19:11:18.406693 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.1,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008b5
+2026 Nov 25 19:11:18.411285 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,233.89.188.1,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000b16
+2026 Nov 25 19:11:18.411285 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.22,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008b7
+2026 Nov 25 19:11:18.417713 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.35,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008b9
+2026 Nov 25 19:11:18.422036 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.41,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008bb
+2026 Nov 25 19:11:18.422036 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.60,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000b83
+2026 Nov 25 19:11:18.422036 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.254.127.63,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000009c0
+2026 Nov 25 19:11:18.422036 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.129,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008b3
+2026 Nov 25 19:11:18.422036 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.255.255.250,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008b1
+2026 Nov 25 19:11:18.422036 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.255.255.253,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008bd
+2026 Nov 25 19:11:18.431475 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.129,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000008b3
+2026 Nov 25 19:11:18.436159 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.41,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000008bb
+2026 Nov 25 19:11:18.438718 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.60,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:31000000000b83
+2026 Nov 25 19:11:18.441518 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,233.89.188.1,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:31000000000b16
+2026 Nov 25 19:11:18.444572 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,239.254.127.63,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000009c0
+2026 Nov 25 19:11:18.446310 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,239.255.255.250,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000008b1
+2026 Nov 25 19:11:18.449630 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,239.255.255.253,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000008bd
+2026 Nov 25 19:11:18.457977 switch NOTICE swss#orchagent: :- removeMrouterPortFromL2mcEntries: removeMrouterPortFromL2mcEntries: Mrouter port Ethernet79 deleted from vlan Vlan2
+2026 Nov 25 19:11:18.457977 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.1,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c4c
+2026 Nov 25 19:11:18.460480 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.22,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c51
+2026 Nov 25 19:11:18.463269 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.35,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c56
+2026 Nov 25 19:11:18.466090 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.41,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c5b
+2026 Nov 25 19:11:18.469541 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.129,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c47
+2026 Nov 25 19:11:18.471986 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.255.255.250,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c60
+2026 Nov 25 19:11:18.473556 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.255.255.253,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c65
+2026 Nov 25 19:11:18.476112 switch NOTICE swss#orchagent: :- removeMrouterPortFromL2mcEntries: removeMrouterPortFromL2mcEntries: Mrouter port Ethernet79 deleted from vlan Vlan69
+2026 Nov 25 19:11:18.476112 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.1,Vlan69) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c8e
+2026 Nov 25 19:11:18.479385 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.22,Vlan69) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c90
+2026 Nov 25 19:11:18.482091 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.35,Vlan69) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c92
+2026 Nov 25 19:11:18.484077 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.41,Vlan69) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c94
+2026 Nov 25 19:11:18.486900 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.129,Vlan69) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c8c
+2026 Nov 25 19:11:18.488519 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.255.255.250,Vlan69) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c96
+2026 Nov 25 19:11:18.490584 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.255.255.253,Vlan69) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c98
+2026 Nov 25 19:11:49.652444 switch NOTICE swss#orchagent: :- updatePortOperStatus: Port Ethernet79 oper state set from down to up
+2026 Nov 25 19:11:49.659156 switch INFO kernel: [100513.060646] Bridge: port 34(Ethernet79) entered blocking state
+2026 Nov 25 19:11:49.659104 switch INFO disunified-l2d[2410]: Ethernet79: disabled -> blocking
+2026 Nov 25 19:11:49.660507 switch NOTICE swss#orchagent: :- setHostIntfsOperStatus: Set operation status UP to host interface Ethernet79
+2026 Nov 25 19:11:49.660507 switch NOTICE swss#orchagent: :- publish: EVENT_PUBLISHED: {"sonic-events-swss:if-state":{"ifname":"Ethernet79","status":"up","timestamp":"2026-11-25T19:11:49.660012Z"}}
+2026 Nov 25 19:11:49.662335 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:up) to state db
+2026 Nov 25 19:11:49.665400 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:up) to state db
+2026 Nov 25 19:11:49.672136 switch NOTICE swss#orchagent: :- handleNotification: Ethernet79 oper speed is 25000
+2026 Nov 25 19:12:04.266555 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: (0.0.0.0,233.89.188.1,Vlan4094) Add mrouter port Ethernet79 as l2mc group member to l2mc_gid:31000000000b16
+2026 Nov 25 19:12:04.272139 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: Success to add mrouter port Ethernet79 as l2mc group member to l2mc-grp:31000000000b16 rv:0
+2026 Nov 25 19:12:04.272386 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: (0.0.0.0,224.0.1.60,Vlan4094) Add mrouter port Ethernet79 as l2mc group member to l2mc_gid:31000000000b83
+2026 Nov 25 19:12:04.278004 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: Success to add mrouter port Ethernet79 as l2mc group member to l2mc-grp:31000000000b83 rv:0
+2026 Nov 25 19:12:04.278379 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: (0.0.0.0,239.254.127.63,Vlan4094) Add mrouter port Ethernet79 as l2mc group member to l2mc_gid:310000000009c0
+2026 Nov 25 19:12:04.283978 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: Success to add mrouter port Ethernet79 as l2mc group member to l2mc-grp:310000000009c0 rv:0
+2026 Nov 25 19:12:04.284715 switch NOTICE swss#orchagent: :- doL2mcMrouterTask: doL2mcMrouterTask: Mrouter port Ethernet79 added to vlan Vlan4094
+2026 Nov 25 19:12:40.643622 switch NOTICE swss#orchagent: :- AddL2mcGroupMember: AddL2mcGroupMember: (0.0.0.0,239.254.127.63,Vlan4094) router port Ethernet79 is a group member too
+2026 Nov 25 19:12:40.663666 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: (0.0.0.0,233.89.188.1,Vlan4094) Add mrouter port Ethernet79 as l2mc group member to l2mc_gid:31000000000dd6
+2026 Nov 25 19:12:40.665987 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: Success to add mrouter port Ethernet79 as l2mc group member to l2mc-grp:31000000000dd6 rv:0
+2026 Nov 25 19:12:41.448859 switch NOTICE swss#orchagent: :- AddL2mcGroupMember: AddL2mcGroupMember: (0.0.0.0,233.89.188.1,Vlan4094) router port Ethernet79 is a group member too
+2026 Nov 25 19:12:45.340251 switch NOTICE swss#orchagent: :- AddL2mcGroupMember: AddL2mcGroupMember: (0.0.0.0,224.0.1.60,Vlan4094) router port Ethernet79 is a group member too
+2026 Nov 25 19:13:46.267039 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: (0.0.0.0,224.0.1.187,Vlan2) Add mrouter port Ethernet79 as l2mc group member to l2mc_gid:31000000000d7d
+2026 Nov 25 19:13:46.273227 switch NOTICE swss#orchagent: :- AddL2mcMrouterPort: AddL2mcMrouterPort: Success to add mrouter port Ethernet79 as l2mc group member to l2mc-grp:31000000000d7d rv:0
+2026 Nov 25 19:13:46.273227 switch NOTICE swss#orchagent: :- doL2mcMrouterTask: doL2mcMrouterTask: Mrouter port Ethernet79 added to vlan Vlan2
+2026 Nov 25 19:13:48.550800 switch NOTICE swss#orchagent: :- AddL2mcGroupMember: AddL2mcGroupMember: (0.0.0.0,224.0.1.187,Vlan2) router port Ethernet79 is a group member too
+2026 Nov 25 19:13:51.686876 switch NOTICE swss#orchagent: :- updatePortOperStatus: Port Ethernet79 oper state set from up to down
+2026 Nov 25 19:13:51.691959 switch INFO kernel: [100635.099313] Bridge: port 34(Ethernet79) entered disabled state
+2026 Nov 25 19:13:51.696796 switch NOTICE swss#orchagent: :- setHostIntfsOperStatus: Set operation status DOWN to host interface Ethernet79
+2026 Nov 25 19:13:51.696484 switch INFO disunified-l2d[2410]: Ethernet79: blocking -> disabled
+2026 Nov 25 19:13:51.698821 switch NOTICE swss#orchagent: :- publish: EVENT_PUBLISHED: {"sonic-events-swss:if-state":{"ifname":"Ethernet79","status":"down","timestamp":"2026-11-25T19:13:51.694822Z"}}
+2026 Nov 25 19:13:51.698821 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:down) to state db
+2026 Nov 25 19:13:51.701210 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:down) to state db
+2026 Nov 25 19:13:51.710472 switch NOTICE swss#orchagent: :- updatePortErrorStatus: Port Ethernet79 error state set from 0x3-> 0x3
+2026 Nov 25 19:13:51.710472 switch NOTICE swss#orchagent: :- updatePortErrorStatus: Port Ethernet79 oper error event: mac_local_fault occurred
+2026 Nov 25 19:13:51.712078 switch NOTICE swss#orchagent: :- updatePortErrorStatus: Port Ethernet79 oper error event: mac_remote_fault occurred
+2026 Nov 25 19:13:51.745128 switch NOTICE swss#orchagent: :- removeMrouterPortFromL2mcEntries: removeMrouterPortFromL2mcEntries: Mrouter port Ethernet79 deleted from vlan Vlan4094
+2026 Nov 25 19:13:51.745128 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.1,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008b5
+2026 Nov 25 19:13:51.745208 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,233.89.188.1,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000dd6
+2026 Nov 25 19:13:51.745208 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.22,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008b7
+2026 Nov 25 19:13:51.745859 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.35,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008b9
+2026 Nov 25 19:13:51.745859 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.41,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008bb
+2026 Nov 25 19:13:51.745859 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.60,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000b83
+2026 Nov 25 19:13:51.745859 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.254.127.63,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000009c0
+2026 Nov 25 19:13:51.745859 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.129,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008b3
+2026 Nov 25 19:13:51.745859 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.255.255.250,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008b1
+2026 Nov 25 19:13:51.745859 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.255.255.253,Vlan4094) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:310000000008bd
+2026 Nov 25 19:13:51.752643 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.129,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000008b3
+2026 Nov 25 19:13:51.755190 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.1,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000008b5
+2026 Nov 25 19:13:51.757921 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.22,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000008b7
+2026 Nov 25 19:13:51.760185 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.35,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000008b9
+2026 Nov 25 19:13:51.762674 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.41,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000008bb
+2026 Nov 25 19:13:51.765455 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.60,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:31000000000b83
+2026 Nov 25 19:13:51.767332 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,233.89.188.1,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:31000000000dd6
+2026 Nov 25 19:13:51.769234 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,239.254.127.63,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000009c0
+2026 Nov 25 19:13:51.771368 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,239.255.255.250,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000008b1
+2026 Nov 25 19:13:51.773560 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,239.255.255.253,Vlan4094) Delete l2mc group member Ethernet79 from l2mc_gid:310000000008bd
+2026 Nov 25 19:13:51.778746 switch NOTICE swss#orchagent: :- removeMrouterPortFromL2mcEntries: removeMrouterPortFromL2mcEntries: Mrouter port Ethernet79 deleted from vlan Vlan2
+2026 Nov 25 19:13:51.778746 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.1,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c4c
+2026 Nov 25 19:13:51.780481 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.22,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c51
+2026 Nov 25 19:13:51.782251 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.35,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c56
+2026 Nov 25 19:13:51.783984 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.41,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c5b
+2026 Nov 25 19:13:51.785720 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.129,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c47
+2026 Nov 25 19:13:51.787788 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,224.0.1.187,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000d7d
+2026 Nov 25 19:13:51.789564 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.255.255.250,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c60
+2026 Nov 25 19:13:51.791370 switch NOTICE swss#orchagent: :- RemoveL2mcMrouterPort: RemoveL2mcMrouterPort: (0.0.0.0,239.255.255.253,Vlan2) Delete l2mc mrouter group member Ethernet79 from l2mc_gid:31000000000c65
+2026 Nov 25 19:13:51.794936 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.129,Vlan69) Delete l2mc group member Ethernet79 from l2mc_gid:31000000000c8c
+2026 Nov 25 19:13:51.797070 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.1,Vlan69) Delete l2mc group member Ethernet79 from l2mc_gid:31000000000c8e
+2026 Nov 25 19:13:51.799195 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.22,Vlan69) Delete l2mc group member Ethernet79 from l2mc_gid:31000000000c90
+2026 Nov 25 19:13:51.801223 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.35,Vlan69) Delete l2mc group member Ethernet79 from l2mc_gid:31000000000c92
+2026 Nov 25 19:13:51.803219 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,224.0.1.41,Vlan69) Delete l2mc group member Ethernet79 from l2mc_gid:31000000000c94
+2026 Nov 25 19:13:51.805472 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,239.255.255.250,Vlan69) Delete l2mc group member Ethernet79 from l2mc_gid:31000000000c96
+2026 Nov 25 19:13:51.807618 switch NOTICE swss#orchagent: :- RemoveL2mcGroupMember: RemoveL2mcGroupMember: (0.0.0.0,239.255.255.253,Vlan69) Delete l2mc group member Ethernet79 from l2mc_gid:31000000000c98
+2026 Nov 25 19:14:02.440636 switch NOTICE swss#orchagent: :- updatePortOperStatus: Port Ethernet79 oper state set from down to up
+2026 Nov 25 19:14:02.447845 switch INFO kernel: [100645.853411] Bridge: port 34(Ethernet79) entered blocking state
+2026 Nov 25 19:14:02.448300 switch INFO disunified-l2d[2410]: Ethernet79: disabled -> blocking
+2026 Nov 25 19:14:02.451057 switch NOTICE swss#orchagent: :- setHostIntfsOperStatus: Set operation status UP to host interface Ethernet79
+2026 Nov 25 19:14:02.451144 switch NOTICE swss#orchagent: :- publish: EVENT_PUBLISHED: {"sonic-events-swss:if-state":{"ifname":"Ethernet79","status":"up","timestamp":"2026-11-25T19:14:02.447128Z"}}
+2026 Nov 25 19:14:02.451224 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:up) to state db
+2026 Nov 25 19:14:02.451372 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:up) to state db
+2026 Nov 25 19:14:02.454233 switch NOTICE swss#orchagent: :- handleNotification: Ethernet79 oper speed is 25000
+2026 Nov 25 19:14:22.379182 switch INFO kernel: [100665.786317] Bridge: port 34(Ethernet79) entered learning state
+2026 Nov 25 19:14:22.379723 switch INFO disunified-l2d[2410]: Ethernet79: blocking -> learning
+2026 Nov 25 19:14:22.382023 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:up) to state db
+2026 Nov 25 19:14:24.379739 switch INFO kernel: [100667.786568] Bridge: port 34(Ethernet79) entered forwarding state
+2026 Nov 25 19:14:24.381642 switch INFO disunified-l2d[2410]: Ethernet79: learning -> forwarding
+2026 Nov 25 19:14:24.387809 switch NOTICE swss#portsyncd: :- onMsg: Publish Ethernet79(ok:up) to state db

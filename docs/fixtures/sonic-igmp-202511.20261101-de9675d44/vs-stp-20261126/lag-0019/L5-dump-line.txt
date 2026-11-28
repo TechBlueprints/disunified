@@ -1,0 +1,1 @@
+2026 Nov 26 06:53:55.801765 vs NOTICE l2mcd#l2mcd#Logs: l2mcd_brport_resync: 6 bridge port states read

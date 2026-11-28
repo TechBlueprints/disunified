@@ -1,0 +1,1 @@
+L2MC_MEMBER_TABLE:Vlan100:0.0.0.0:239.1.2.3:PortChannel2
