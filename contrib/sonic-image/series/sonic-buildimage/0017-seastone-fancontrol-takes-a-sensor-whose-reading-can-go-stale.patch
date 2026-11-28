@@ -1,0 +1,246 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Clint Goudie-Nice <clint-goudie-nice@example.net>
+Date: Fri, 27 Nov 2026 10:19:12 -0700
+Subject: [PATCH] seastone: fancontrol takes a sensor whose reading can go
+ stale
+
+A board sensor is a kernel file that is always current. A temperature a
+program copies into a file (the switch chip's own monitors, which the SAI
+reports only through orchagent's ASIC sensors poller into STATE_DB) can
+stop being current without the file going away: the poller stops, the
+database restarts, the copier dies. 0016's fancontrol would follow the
+last value it finds.
+
+For a PWM, MAXAGE may now give each sensor (a +-joined list as THYST's,
+left out 0 for each) the oldest reading in seconds it follows. Such a
+sensor's file holds two lines: the time the reading was taken, in seconds
+since the epoch, then the reading. Each cycle, while that file cannot be
+read, the reading is not a whole number above 0, the time is not a whole
+number or lies more than MAXAGE seconds from now in either direction, the
+sensor asks for MAXPWM, and the table applies again from its next fresh
+reading; the change is logged once each way. Such a file need not exist
+when fancontrol starts: the sensor asks for full speed until it does. A
+sensor with MAXAGE 0 is read exactly as before, and so is every table
+without the line. Ending fancontrol instead, as an unreadable board sensor
+does, would leave the restart to supervisord's three retries and then to
+thermalctld's start once a minute: at boot, before the first reading,
+that is minutes of full fans and a FATAL program.
+
+The time is the first line so that a fancontrol without this, handed such
+a table, reads a temperature of millions of degrees and runs the fans at
+full instead of following a value it cannot judge.
+
+A MAXAGE list of another length or an entry that is not a whole number
+of 0 or more refuses the file at load, as the other checks do.
+
+SENSORAGE=1 near the top says the script has this, for a tool that
+writes such a table.
+
+Run on a Mac with bash 5.3 (pmon has 5.2.15; the time comes from printf's
+%(%s)T, bash 4.2 and later) with the script's own functions against fake
+sensor, PWM and fan files: every table and sweep of 0016's harness that
+name the same sensors (one-sensor tables at 61-68, 61-70, the stock
+26-45 and 30-50 without THYST; the five-sensor table) gave the same PWMs
+as 0016 at every cycle; the two scripts differ only in the text of a
+load refusal. On a six-input table (the five board sensors, and the die
+at 86-95 with MAXAGE 30) a missing file at start, a reading 31 s old or
+31 s in the future, a reading of 0 and one that is not a number each put
+every PWM at 255 for as long as they lasted, a reading 29 s old did not,
+and the table took over again at the next fresh one. 0016's script on
+that table ran every PWM at 255. Not run in pmon.
+---
+ .../services/fancontrol/fancontrol            | 89 ++++++++++++++++---
+ 1 file changed, 75 insertions(+), 14 deletions(-)
+
+diff --git a/platform/broadcom/sonic-platform-modules-cel/services/fancontrol/fancontrol b/platform/broadcom/sonic-platform-modules-cel/services/fancontrol/fancontrol
+index ea0210487..6d1acb162 100755
+--- a/platform/broadcom/sonic-platform-modules-cel/services/fancontrol/fancontrol
++++ b/platform/broadcom/sonic-platform-modules-cel/services/fancontrol/fancontrol
+@@ -47,6 +47,21 @@
+ # behaves as before. MULTISENSOR=1 says this script has it.
+ MULTISENSOR=1
+ 
++# A sensor that can go stale: MAXAGE, a +-joined list like THYST (left out:
++# 0 for every sensor), gives a sensor the largest age in seconds its reading
++# may have. Such a sensor is a file a program writes, not the kernel: its
++# first line is the time the reading was taken, in seconds since the epoch,
++# its second the reading (so a fancontrol that takes the file for a plain
++# sensor reads millions of degrees, full speed). While the file cannot be
++# read, the reading is not
++# a whole number above 0, the time is not a whole number, or the time is
++# more than MAXAGE seconds from now (either way), the sensor asks for
++# MAXPWM; the table applies again from its next fresh reading. Its file
++# need not exist at start. A sensor with MAXAGE 0 is read as before.
++# SENSORAGE=1 says this script has it.
++SENSORAGE=1
++declare -A AGESTALE
++
+ PIDFILE="/var/run/fancontrol.pid"
+ THERMAL_OVERLOAD_CONTROL_FILE="/usr/local/bin/thermal_overload_control.sh"
+ 
+@@ -56,7 +71,7 @@ MAX=255
+ function LoadConfig
+ {
+     local fcvcount fcv k
+-    local -a tlist mintl maxtl thystl
++    local -a tlist mintl maxtl thystl agel
+ 
+     echo "Loading configuration from $1 ..."
+     if [ ! -r "$1" ]
+@@ -79,6 +94,7 @@ function LoadConfig
+     MINPWM=`egrep '^MINPWM=.*$' $1 | sed -e 's/MINPWM=//g'`
+     MAXPWM=`egrep '^MAXPWM=.*$' $1 | sed -e 's/MAXPWM=//g'`
+     THYST=`egrep '^THYST=.*$' $1 | sed -e 's/THYST=//g'`
++    MAXAGE=`egrep '^MAXAGE=.*$' $1 | sed -e 's/MAXAGE=//g'`
+     MAXTEMPCRIT=`egrep '^MAXTEMPCRIT=.*$' $1 | sed -e 's/MAXTEMPCRIT=//g'`
+     MAXTEMPTYPE=`egrep '^MAXTEMPTYPE=.*$' $1 | sed -e 's/MAXTEMPTYPE=//g'`
+     echo 
+@@ -137,20 +153,31 @@ function LoadConfig
+             done
+         fi
+         IFS=+ read -r -a thystl <<< "${AFCTHYST[$fcvcount]}"
+-        if [ ${#tlist[@]} -lt 1 ] || [ ${#mintl[@]} -ne ${#tlist[@]} ] || [ ${#maxtl[@]} -ne ${#tlist[@]} ] || [ ${#thystl[@]} -ne ${#tlist[@]} ]
++        # MAXAGE left out is 0 for each
++        AFCMAXAGE[$fcvcount]=`echo $MAXAGE |sed -e 's/ /\n/g' |egrep "${AFCPWM[$fcvcount]}" |cut -d'=' -f2`
++        if [ -z "${AFCMAXAGE[$fcvcount]}" ]
++        then
++            AFCMAXAGE[$fcvcount]=0
++            for (( k = 1; k < ${#tlist[@]}; k++ ))
++            do
++                AFCMAXAGE[$fcvcount]="${AFCMAXAGE[$fcvcount]}+0"
++            done
++        fi
++        IFS=+ read -r -a agel <<< "${AFCMAXAGE[$fcvcount]}"
++        if [ ${#tlist[@]} -lt 1 ] || [ ${#mintl[@]} -ne ${#tlist[@]} ] || [ ${#maxtl[@]} -ne ${#tlist[@]} ] || [ ${#thystl[@]} -ne ${#tlist[@]} ] || [ ${#agel[@]} -ne ${#tlist[@]} ]
+         then
+             echo "Error in configuration file (${AFCPWM[$fcvcount]}):" >&2
+-            echo "FCTEMPS, MINTEMP, MAXTEMP and THYST must list the same number of sensors" >&2
++            echo "FCTEMPS, MINTEMP, MAXTEMP, THYST and MAXAGE must list the same number of sensors" >&2
+             exit 1
+         fi
+ 
+         # verify the validity of the settings
+         for (( k = 0; k < ${#tlist[@]}; k++ ))
+         do
+-            if [ -z "${tlist[$k]}" ] || ! [[ ${mintl[$k]} =~ ^-?[0-9]+$ && ${maxtl[$k]} =~ ^-?[0-9]+$ && ${thystl[$k]} =~ ^[0-9]+$ ]]
++            if [ -z "${tlist[$k]}" ] || ! [[ ${mintl[$k]} =~ ^-?[0-9]+$ && ${maxtl[$k]} =~ ^-?[0-9]+$ && ${thystl[$k]} =~ ^[0-9]+$ && ${agel[$k]} =~ ^[0-9]+$ ]]
+             then
+                 echo "Error in configuration file (${AFCPWM[$fcvcount]}):" >&2
+-                echo "sensor $((k+1)): FCTEMPS must name a file, MINTEMP and MAXTEMP must be whole degrees and THYST at least 0" >&2
++                echo "sensor $((k+1)): FCTEMPS must name a file, MINTEMP and MAXTEMP must be whole degrees and THYST and MAXAGE at least 0" >&2
+                 exit 1
+             fi
+             if [ "${mintl[$k]}" -ge "${maxtl[$k]}" ]
+@@ -196,6 +223,7 @@ function LoadConfig
+         echo "  MINPWM=${AFCMINPWM[$fcvcount]}"
+         echo "  MAXPWM=${AFCMAXPWM[$fcvcount]}"
+         echo "  THYST=${AFCTHYST[$fcvcount]}"
++        echo "  MAXAGE=${AFCMAXAGE[$fcvcount]}"
+         let fcvcount=fcvcount+1
+     done
+     echo
+@@ -273,8 +301,8 @@ function ValidateDevices()
+ # Check that all referenced sysfs files exist
+ function CheckFiles
+ {
+-    local outdated=0 fcvcount pwmo tsen fan
+-    local -a tlist
++    local outdated=0 fcvcount pwmo tsen fan k
++    local -a tlist agel
+ 
+     let fcvcount=0
+     while (( $fcvcount < ${#AFCPWM[@]} )) # go through all pwm outputs
+@@ -291,11 +319,14 @@ function CheckFiles
+     let fcvcount=0
+     while (( $fcvcount < ${#AFCTEMP[@]} )) # go through all temp inputs
+     do
+-        # every sensor a PWM lists
++        # every sensor a PWM lists, but one with an age (MAXAGE): it asks
++        # for full speed until its file is there
+         IFS=+ read -r -a tlist <<< "${AFCTEMP[$fcvcount]}"
+-        for tsen in "${tlist[@]}"
++        IFS=+ read -r -a agel <<< "${AFCMAXAGE[$fcvcount]}"
++        for (( k = 0; k < ${#tlist[@]}; k++ ))
+         do
+-            if [ ! -r $tsen ]
++            tsen=${tlist[$k]}
++            if (( ${agel[$k]} == 0 )) && [ ! -r $tsen ]
+             then
+                 echo "Error: file $tsen doesn't exist" >&2
+                 outdated=1
+@@ -501,9 +532,11 @@ function UpdateFanSpeeds
+ {
+     local fcvcount k
+     local pwmo tsens fan mint maxt minsa minso minpwm maxpwm tHyst
+-    local tval pwmpval fanval min_fanval one_fan one_fanval
++    local tval tstamp now pwmpval fanval min_fanval one_fan one_fanval
+     local -i pwmval cand ramp pwmramp
+-    local -a tlist mintl maxtl thystl tvals
++    local -a tlist mintl maxtl thystl agel tvals
++
++    printf -v now '%(%s)T' -1
+ 
+     let fcvcount=0
+     while (( $fcvcount < ${#AFCPWM[@]} )) # go through all pwm outputs
+@@ -519,13 +552,38 @@ function UpdateFanSpeeds
+         IFS=+ read -r -a mintl <<< "${AFCMINTEMP[$fcvcount]}"
+         IFS=+ read -r -a maxtl <<< "${AFCMAXTEMP[$fcvcount]}"
+         IFS=+ read -r -a thystl <<< "${AFCTHYST[$fcvcount]}"
++        IFS=+ read -r -a agel <<< "${AFCMAXAGE[$fcvcount]}"
+ 
+         # every sensor of this PWM; one that cannot be read, or reads
+-        # anything but a number, leaves the fans at full
++        # anything but a number, leaves the fans at full. One with an age
++        # that is missing, not a reading above 0 or too old asks for full
++        # speed (tvals empty) and ends nothing.
+         tvals=()
+         for (( k = 0; k < ${#tlist[@]}; k++ ))
+         do
+             tsens=${tlist[$k]}
++            if (( ${agel[$k]} > 0 ))
++            then
++                tval= tstamp=
++                { read -r tstamp && read -r tval; } 2> /dev/null < ${tsens}
++                if [[ $tval =~ ^[0-9]+$ && $tstamp =~ ^[0-9]+$ ]] && (( 10#$tval > 0 && now - 10#$tstamp <= ${agel[$k]} && 10#$tstamp - now <= ${agel[$k]} ))
++                then
++                    if [ -n "${AGESTALE[$tsens]}" ]
++                    then
++                        echo "Temperature from $DIR/$tsens is fresh again"
++                        unset "AGESTALE[$tsens]"
++                    fi
++                    tvals[$k]=$(( 10#$tval ))
++                else
++                    if [ -z "${AGESTALE[$tsens]}" ]
++                    then
++                        echo "No fresh temperature in $DIR/$tsens (older than ${agel[$k]} s, missing or not a reading): full speed until there is"
++                        AGESTALE[$tsens]=1
++                    fi
++                    tvals[$k]=
++                fi
++                continue
++            fi
+             read tval < ${tsens}
+             if [ $? -ne 0 ] || ! [[ $tval =~ ^-?[0-9]+$ ]]
+             then
+@@ -591,6 +649,7 @@ function UpdateFanSpeeds
+             echo "fanval=$fanval"
+             echo "min_fanval=$min_fanval"
+             echo "tHyst=${AFCTHYST[$fcvcount]}"
++            echo "maxAge=${AFCMAXAGE[$fcvcount]}"
+         fi
+ 
+         # each sensor's duty as for a lone sensor, from the PWM's last
+@@ -603,7 +662,9 @@ function UpdateFanSpeeds
+             let tHyst="${thystl[$k]}*1000"
+             cand=$pwmpval
+             ramp=0
+-            if (( $tval+$tHyst <= $mint ))
++            if [ -z "$tval" ]
++                then cand=$maxpwm # a sensor with an age and no fresh reading
++            elif (( $tval+$tHyst <= $mint ))
+                 then cand=$minpwm # below min temp, use defined min pwm
+             elif (( $tval >= $maxt ))
+                 then cand=$maxpwm # over max temp, use defined max pwm
+-- 
+2.50.1 (Apple Git-155)
+
