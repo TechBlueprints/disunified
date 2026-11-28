@@ -165,6 +165,7 @@ The daemon's review happens in
 | [jasper-hou-micas/sonic-l2mcd-micas#13](https://github.com/jasper-hou-micas/sonic-l2mcd-micas/pull/13) (posted 2026-11-16) | 0016 | the port db refuses a second name at a named index and a name at a second index, whose later delete freed a string still in use as a key (§8.13 of [`drivers/sonic.md`](drivers/sonic.md)) |
 | [jasper-hou-micas/sonic-l2mcd-micas#14](https://github.com/jasper-hou-micas/sonic-l2mcd-micas/pull/14) (posted 2026-11-16) | 0017 | a VLAN numbered 2048 or higher is tested as a VLAN before the tunnel-port range in `mcgrp_stop_phy_port()`, so a link-down no longer leaves a dead port entry and an ERR line per entry with every forwarded query (§8.18 of [`drivers/sonic.md`](drivers/sonic.md)) |
 | [jasper-hou-micas/sonic-l2mcd-micas#15](https://github.com/jasper-hou-micas/sonic-l2mcd-micas/pull/15) (posted 2026-11-16) | 0018 | `l2mcd_ctl`'s dump lines are held to their 4000-byte buffer (§8.18 of [`drivers/sonic.md`](drivers/sonic.md)) |
+| [jasper-hou-micas/sonic-l2mcd-micas#17](https://github.com/jasper-hou-micas/sonic-l2mcd-micas/pull/17) (posted 2026-11-28, for issue [#16](https://github.com/jasper-hou-micas/sonic-l2mcd-micas/issues/16)) | 0019 | a port the kernel bridge does not hold forwarding takes no part in snooping: it is no router port or member, and l2mcd neither takes nor sends frames on it (§11.43 of [`drivers/sonic.md`](drivers/sonic.md)) |
 
 #8 and #9 were cut the same way, from branches `fix/breakout-port-index` and `fix/free-socket-event`, on `651a13b` (`dev` and `l2mcd-pre`, both still there on
 2026-11-15; no upstream change to either file since). Each applies and builds alone, and the
@@ -204,6 +205,16 @@ link-down reaches #10's use-after-free first under ASan.
 branches `fix/vlan-not-tunnel-port` (`src/igmp.c` +5 -1) and `fix/cli-dump-buffer`
 (`port/l2mcd_cli.c` +32 -12), one commit each on `651a13b`. Each merges with #2-#13. Their
 harness link is disunified `b5062ef` (the `port-flap-*` and `cli-long-*` cases).
+
+[#17](https://github.com/jasper-hou-micas/sonic-l2mcd-micas/pull/17) (the kit's 0019) came with
+an issue of its own, [#16](https://github.com/jasper-hou-micas/sonic-l2mcd-micas/issues/16), both
+posted 2026-11-28 on Clint's approval: the issue says what was seen on the DX010 and on the
+virtual switch, and that sonic-stp (stpd), which takes a blocking port out of the VLAN instead
+of setting the kernel port state, is likely affected and not fixed by #17. Branch
+`fix/stp-port-state` is one commit on `651a13b` (six files, +414 -48), restructured from the
+series so that it merges with #2-#15 without conflicts. Its harness link is disunified
+`62c4912` (the nine `stp-*` cases and `vs-stp-test.sh`), on branch
+`claude/l2mcd-stp-state-e58111`, pushed for the link before it was merged.
 
 The four sonic-net drafts each got a comment linking a rebase branch on
 Clint's forks (`igmp-snp-202511`, on the commits `series/BASES` pins):
