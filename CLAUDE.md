@@ -128,7 +128,10 @@ and the DX010's
 cage 3 is the first one adopted live (`docs/drivers/breakout.md` §0, §16;
 the Arista parent is fixture-tested only, §7b). It reports a link-local
 address of its own: one that shared its parent's made the controller
-refuse every save of the parent.
+refuse every save of the parent. Since 2026-11-28 the parent's lanes of an
+attached lane switch only receive LLDP: a lane announced the parent, and
+one cabled to the parent's own upstream moved the parent's uplink to that
+port and left it offline once unplugged (`docs/drivers/breakout.md` §16.19).
 The live runs also produced generic fixes: a write budget separate from
 the collect one (`control.apply_timeout`, or the driver's own through
 `devicemodel.ApplyBudget`; the collect budget otherwise), `sshrun` offering

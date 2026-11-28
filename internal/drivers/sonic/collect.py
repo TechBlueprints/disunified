@@ -263,12 +263,14 @@ section("appl_intf", "APPL_DB", "INTF_TABLE:*")
 # local interface, each value as lldpcli reports it; empty when lldpcli
 # cannot be read.
 s("lldp_med")
+_lldp_ifs = {}
 try:
     _out = subprocess.run(["docker", "exec", "lldp", "lldpcli", "-f", "json", "show", "interfaces", "details"],
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout
     _ifs = (json.loads(_out or b"{}").get("lldp") or {}).get("interface") or {}
     if isinstance(_ifs, list):
         _ifs = {k: v for d in _ifs for k, v in d.items()}
+    _lldp_ifs = _ifs
     for _n in sorted(_ifs):
         _u = (_ifs[_n] or {}).get("unknown-tlvs") or {}
         _u = _u.get("unknown-tlv") or []
@@ -278,6 +280,17 @@ try:
         sys.stdout.write("%s %s %s\n" % (_n, _med.get("1") or "-", _med.get("2") or "-"))
 except Exception:
     pass
+
+# lldpd's administrative status of each interface it manages, from the same
+# read (lanes.go: a lane a lane switch owns only receives,
+# docs/drivers/breakout.md 16.19): one "<interface> <status>" line, the
+# status as lldpcli reports it, lower case, spaces as dashes ("rx-and-tx",
+# "rx-only"); empty when lldpcli cannot be read.
+s("lldp_status")
+for _n in sorted(_lldp_ifs):
+    _st = str((_lldp_ifs[_n] or {}).get("status") or "").strip().lower().replace(" ", "-")
+    if _st:
+        sys.stdout.write("%s %s\n" % (_n, _st))
 
 # The DHCP servers the driver runs on routed networks (l3.go, §11.13):
 # one "<iface> <active state> <sha256 of its udhcpd config>" line per

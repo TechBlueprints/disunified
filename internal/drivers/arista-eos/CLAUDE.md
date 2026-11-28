@@ -270,6 +270,13 @@ that cost time on Clint's DCS-7160-48TC6-F.
   running config folds unnamed VLANs into one `vlan 69,3000,4000` section.
   The prune needs this run's `EnsureVLANs` and every attached lane
   switch's `EnsureLaneVLANs`.
+- **An owned cage's lanes send no LLDP** (`lldp_tx.go`,
+  `docs/drivers/breakout.md` §16.19, 2026-11-28): `no lldp transmit` per
+  lane (`lldp receive` stays), read back from the running config as that
+  line, `lldp transmit` to undo it (EOS removes the line); `show lldp`'s
+  `txEnabled`. Captured on the empty test cage's lane 1
+  (`lldp-transmit-20261128/`). EOS sends one chassis id everywhere, so a
+  lane announced this switch, which can move its uplink in the controller.
 - **A breakout cable says so in byte 113, and EOS decodes it** (2026-11-25,
   `docs/drivers/breakout.md` §16.18): `show interfaces transceiver eeprom`'s
   `"Far end implementation"` (`"Num ends"`, `"Num channels per end"`: 4 and 1

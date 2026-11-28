@@ -97,6 +97,12 @@ type portFeat struct {
 	medKnown bool
 	med      map[string]string
 	medPol   map[string]string
+	// lldpKnown: the lldp_status section listed an interface (captures
+	// before 2026-11-28 have none, and nothing is written then); lldpTx is
+	// lldpd's administrative status of each interface it manages, as
+	// collect.py prints it ("rx-and-tx", "rx-only", "tx-only", "disabled").
+	lldpKnown bool
+	lldpTx    map[string]string
 	// dot1xAuth is each 802.1X-controlled interface's hosts disunified-l2d
 	// admitted (STATE_DB DUI_DOT1X_TABLE): l2d writes their FDB entries,
 	// and the plan keeps them (§11.26).
@@ -104,7 +110,10 @@ type portFeat struct {
 }
 
 func (f portFeat) clone() portFeat {
-	c := portFeat{known: f.known, medKnown: f.medKnown, iso: map[string]bool{}, fdb: map[string]string{}, sched: map[string]string{}, qos: map[string]string{}, med: map[string]string{}, medPol: map[string]string{}, dot1xAuth: f.dot1xAuth}
+	c := portFeat{known: f.known, medKnown: f.medKnown, lldpKnown: f.lldpKnown, iso: map[string]bool{}, fdb: map[string]string{}, sched: map[string]string{}, qos: map[string]string{}, med: map[string]string{}, medPol: map[string]string{}, lldpTx: map[string]string{}, dot1xAuth: f.dot1xAuth}
+	for k, v := range f.lldpTx {
+		c.lldpTx[k] = v
+	}
 	for k := range f.iso {
 		c.iso[k] = true
 	}
@@ -129,7 +138,13 @@ func (f portFeat) clone() portFeat {
 // readPortFeat fills portFeat from collect.py's appl_iso, appl_fdb,
 // cfg_qos and lldp_med sections.
 func readPortFeat(db map[string]table, sec map[string]string) portFeat {
-	f := portFeat{iso: map[string]bool{}, fdb: map[string]string{}, sched: map[string]string{}, qos: map[string]string{}, med: map[string]string{}, medPol: map[string]string{}}
+	f := portFeat{iso: map[string]bool{}, fdb: map[string]string{}, sched: map[string]string{}, qos: map[string]string{}, med: map[string]string{}, medPol: map[string]string{}, lldpTx: map[string]string{}}
+	for _, line := range strings.Split(sec["lldp_status"], "\n") {
+		if fs := strings.Fields(line); len(fs) == 2 {
+			f.lldpKnown = true
+			f.lldpTx[fs[0]] = fs[1]
+		}
+	}
 	_, a := sec["appl_iso"]
 	_, b := sec["appl_fdb"]
 	_, q := sec["cfg_qos"]
@@ -230,6 +245,7 @@ func (f *portFeat) forget(names []string) {
 		delete(f.med, n)
 		delete(f.medPol, n)
 		delete(f.qos, n)
+		delete(f.lldpTx, n) // a new port starts at lldpd's default; written once read
 	}
 }
 

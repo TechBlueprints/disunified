@@ -81,6 +81,7 @@ func (c *Collector) ApplyPorts(ctx context.Context, desired []devicemodel.PortDe
 		c.markPortChannels(pr.pcVLAN)
 		c.forgetPortChannels(pr.removed)
 		c.markFEC(pr.fec)
+		c.markLLDPTx(pr.lldpTx)
 		if pr.joins != nil {
 			lanes := map[int][]devicemodel.Port{}
 			for k, v := range c.lanes {
@@ -245,6 +246,7 @@ type planResult struct {
 	layout   map[int]bool                    // the ports whose lane count the batch changes (PlanLayout)
 	resplit  bool                            // a lane scope's batch moves the cage to another split mode (laneResplit)
 	ownSpeed map[int]int                     // the cages the module rule sets a speed on, and to what (layout.go)
+	lldpTx   map[string]bool                 // the interfaces whose LLDP transmit the batch sets (true = off; lldp_tx.go)
 }
 
 // plan computes the batch for desired against snap. PlanPorts and
@@ -262,6 +264,7 @@ func (c *Collector) plan(snap *devicemodel.Snapshot, desired []devicemodel.PortD
 	c.mu.Lock()
 	fecIn := fecInputs{rows: c.fecRows, types: c.ifTypes, codes: c.eeprom, stale: c.eepromStale}
 	channels := c.channelCfg
+	lldpOff := c.lldpTxOff
 	speeds := laneSpeeds(c.props)
 	child := map[int]bool{}
 	childLanes := map[int][]devicemodel.Port{}
@@ -456,7 +459,21 @@ func (c *Collector) plan(snap *devicemodel.Snapshot, desired []devicemodel.PortD
 			}
 			pr.joins[d.Index] = true
 		}
-		if len(portCmds) == 0 && len(speedCmds) == 0 && len(fecCmds) == 0 {
+		// An owned cage's lanes do not announce this switch (lldp_tx.go):
+		// the driver's own write, never in a controller-only plan, and not
+		// in a batch that changes the cage's lane count (the next one).
+		var lldpCmds map[string][]string
+		if !inLanes && !sc.controllerOnly && (len(speedCmds) == 0 || laneCountAt(dSpeed.SpeedMbps) == max(p.Lanes, 1)) {
+			var lldpWant map[string]bool
+			lldpCmds, lldpWant = lldpTxCommands(p, owned, lldpOff)
+			for n, v := range lldpWant {
+				if pr.lldpTx == nil {
+					pr.lldpTx = map[string]bool{}
+				}
+				pr.lldpTx[n] = v
+			}
+		}
+		if len(portCmds) == 0 && len(speedCmds) == 0 && len(fecCmds) == 0 && len(lldpCmds) == 0 {
 			continue
 		}
 		pr.changed++
@@ -488,6 +505,9 @@ func (c *Collector) plan(snap *devicemodel.Snapshot, desired []devicemodel.PortD
 			if f := fecCmds[ifname]; len(f) > 0 {
 				at := len(laneCmds) - len(portCmds) + fecAt
 				laneCmds = slices.Concat(laneCmds[:at], f, laneCmds[at:])
+			}
+			if l := lldpCmds[ifname]; len(l) > 0 {
+				laneCmds = slices.Concat(laneCmds, l)
 			}
 			if len(laneCmds) == 0 {
 				continue

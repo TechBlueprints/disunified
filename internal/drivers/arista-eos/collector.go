@@ -98,6 +98,7 @@ type Collector struct {
 	channelCfg   map[int][]string                // every Port-Channel in the running config: number -> its lines (portchannel.go)
 	managedSNMP  string                          // the SNMP community this bridge last configured
 	macDrops     map[string]bool                 // the running config's static MAC drop entries, by line (block.go)
+	lldpTxOff    map[string]bool                 // the interfaces with `no lldp transmit` (lldp_tx.go)
 	blockNoted   map[string]bool                 // the client Block's notes already logged
 
 	sshKeyUser    string   // user that receives the controller's SSH keys
@@ -353,6 +354,7 @@ func (c *Collector) Collect(ctx context.Context) (*devicemodel.Snapshot, error) 
 	c.portChannels = portChannelVLANs(sp)
 	c.channelCfg = portChannelSections(rc)
 	c.macDrops = macDropsFrom(rc)
+	c.lldpTxOff = lldpTxOffFrom(rc)
 	c.vlanCfg = vlanConfigFrom(rc, vl)
 	c.mu.Unlock()
 	stpMode, stpPrio := stpSystem(stp)

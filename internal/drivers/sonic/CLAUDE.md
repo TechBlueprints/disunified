@@ -1461,6 +1461,15 @@ was restarted.
   a lane aggregate without lane 1 included -- with the cage's settings, and
   `ApplyLanes` re-derives them after a lane batch (§11.25.1, live
   2026-11-15).
+- **An owned cage's lanes only receive LLDP (`lldp_tx.go`,
+  `docs/drivers/breakout.md` §16.19, 2026-11-28).** lldpd has one chassis
+  id for every interface, the switch's own, so a lane cabled to the
+  switch's upstream made the controller move the switch's uplink to that
+  port, and once unplugged the switch read offline (`PORT_DOWN`) while it
+  informed. `lldpcli configure ports <lane> lldp status rx-only`, read from
+  lldpcli's JSON `status` (`collect.py` `lldp_status`); every other
+  interface goes back to `rx-and-tx`. Lost on an lldp restart and for a
+  breakout's new interfaces; the next reconcile writes it again.
 - **A lane's index is SONiC's child order, and on cage 20 that is the
   cable's leg order** (`docs/drivers/breakout.md` §16.16, settled
   2026-11-25): the leg printed 1, read at its far end with LLDP, linked as

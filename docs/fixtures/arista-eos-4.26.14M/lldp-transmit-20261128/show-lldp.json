@@ -1,0 +1,336 @@
+{
+  "enabledTlvTypes": [
+    {
+      "tlvType": "portDescription"
+    },
+    {
+      "tlvType": "systemName"
+    },
+    {
+      "tlvType": "systemDescription"
+    },
+    {
+      "tlvType": "systemCapabilities"
+    },
+    {
+      "tlvType": "managementAddress"
+    },
+    {
+      "tlvType": "portVlan"
+    },
+    {
+      "tlvType": "linkAggregation"
+    },
+    {
+      "tlvType": "maxFrameSize"
+    },
+    {
+      "tlvType": "powerViaMdi"
+    },
+    {
+      "tlvType": "medCapabilities"
+    },
+    {
+      "tlvType": "medNetworkPolicy"
+    }
+  ],
+  "lldpInterfaces": {
+    "Ethernet1": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet10": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet11": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet12": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet13": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet14": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet15": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet16": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet17": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet18": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet19": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet2": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet20": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet21": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet22": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet23": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet24": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet25": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet26": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet27": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet28": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet29": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet3": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet30": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet31": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet32": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet33": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet34": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet35": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet36": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet37": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet38": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet39": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet4": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet40": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet41": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet42": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet43": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet44": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet45": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet46": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet47": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet48": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet49/1": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet49/2": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet49/3": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet49/4": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet5": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet50/1": {
+      "rxEnabled": true,
+      "txEnabled": false
+    },
+    "Ethernet50/2": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet50/3": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet50/4": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet51/1": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet51/2": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet51/3": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet51/4": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet52/1": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet52/2": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet52/3": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet52/4": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet53/1": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet53/2": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet53/3": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet53/4": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet54/1": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet54/2": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet54/3": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet54/4": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet6": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet7": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet8": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Ethernet9": {
+      "rxEnabled": true,
+      "txEnabled": true
+    },
+    "Management1": {
+      "rxEnabled": false,
+      "txEnabled": false
+    }
+  },
+  "managementAddressTransmitted": "best",
+  "managementAddressVrf": "default",
+  "messageTxHoldTime": 120,
+  "messageTxInterval": 30,
+  "reinitDelay": 2
+}
