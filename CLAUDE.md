@@ -270,6 +270,17 @@ switch the same day (§8 there).
   §4); nothing runs on the Mac.
   Redeploy of the container = ship `HEAD` with `git archive`, rebuild,
   recreate.
+- **A site's deploy script, when it has one, is `local-information/deploy`**
+  (gitignored; Clint's lives in his private repo, 2026-11-28). It builds a
+  commit of `main` from `git archive` (never the shared working tree), tests
+  it, and updates each bridge whose running build is an ancestor with a code
+  change since, one at a time, under that device's lock, with a check after
+  each restart (start line, `inform: HTTP 200` from every device it served)
+  and a rollback on failure. It never replaces a build `main` does not
+  contain (a branch installed by hand). A `reference-transaction` hook in
+  `.git/hooks` starts it when `main` moves unless it is paused
+  (`deploy status`, `deploy pause` / `resume`): **while the hook is live, a
+  commit or merge into `main` is a deploy.**
 
 ## 4. Running instance
 
