@@ -6320,7 +6320,7 @@ for (below, "Quiet follows every board sensor"):
 | Mode | Sensors (`FCTEMPS`) | MINTEMP - MAXTEMP | THYST | MINSTOP / MINPWM | Duty at the floor | Source |
 |---|---|---|---|---|---|---|
 | Default | the intake, front-panel sensor 1 (`5-0048`) | 26 - 45 | 3 | 89 | 35 % | the stock 2017 table (the lines patch 0012 removed) |
-| Quiet, fancontrol with 0016 and 0017 | the five board sensors and the switch chip's own monitors (the helper's file, `MAXAGE` 30) | as the row below, and the die `fan_die_full` less 9 to `fan_die_full`: 86-95 by default | 1 on each board sensor, 2 on the die | 64 | 25 % | built 2026-11-27, not yet on the DX010 (below, "The switch chip's own temperature") |
+| Quiet, fancontrol with 0016 and 0017 | the five board sensors and the switch chip's own monitors (the helper's file, `MAXAGE` 30) | as the row below, and the die `fan_die_full` less 9 to `fan_die_full`: 91-100 by default | 1 on each board sensor, 2 on the die | 64 | 25 % | on the DX010 since 2026-11-27, at 100 (below, "The switch chip's own temperature") |
 | Quiet, fancontrol with 0016 | all five: front-panel 1 and 2 (`5-0048`, `6-0049`), the sensor beside the switch chip (`7-004a`), rear-panel 1 and 2 (`14-0048`, `15-004e`) | each sensor's read high limit less 9, to that limit: 41-50, 41-50, 61-70, 61-70, 61-70 | 1 on each | 64 | 25 % | since 2026-11-26 (below) |
 | Quiet, the image's fancontrol | the sensor beside the switch chip, the platform's "ASIC temp sensor" (`7-004a`) | 61 - its read limit (70) | 1 | 64 | 25 % | since 2026-11-26. 61 - 68 from 2026-11-25; until then the intake, 35 - 45, with the same floor; 20 % (PWM 51, patch 0012) until 2026-11-24 |
 
@@ -6733,8 +6733,9 @@ for the supplies read high.
 The "ASIC temp sensor" is a board sensor; the chip's eight monitors read
 20-25 °C above it, by a gap that moves with the fan duty and the load.
 Clint's decision: the die is a fan input under the board sensors' rule,
-the fans at 100 % exactly on its limit. Built and fixture-tested; **not yet
-installed on the DX010** (it needs kit patch 0017's fancontrol in pmon).
+the fans at 100 % exactly on its limit. **On the DX010 since 2026-11-27
+10:50 MST at 100 °C** (it needs kit patch 0017's fancontrol in pmon), and
+100 is the default since the trial (below, *The trial at 100*).
 
 *The die's public figures* (none of them Broadcom's datasheet, which is not
 public):
@@ -6742,7 +6743,9 @@ public):
 - Maximum junction temperature 110 °C: the OCP *Wedge100S 32x100GE TOR
   Switch* specification (a BCM56960 system), §6.5 Table 9. Its §6.3 sets a
   component's stabilised target at least 8 % under its maximum: about
-  101 °C.
+  101 °C (both on PDF pages 23-24, which are images; §6.6 places the
+  board's sensors midway between the chip and the front panel and the
+  CPU module, ±2 °C). The default limit, 100, is one under that.
 - OpenBCM (`sdk-6.5.27/src/soc/esw/tomahawk.c`): eight monitors
   (`TOP_PVTMON_0..7`), monitor 6 "close to core_plls at center of die"; a
   software trip at 125 °C by default that stops the chip's DMA and asks for
@@ -6832,12 +6835,13 @@ script on that table ran every PWM at 255. Not run in pmon.
 | Input | MINTEMP - MAXTEMP | THYST | MAXAGE |
 |---|---|---|---|
 | the five board sensors | as before (41-50, 41-50, 61-70, 61-70, 61-70) | 1 | 0 |
-| the die | `fan_die_full` less the chip ramp's span, to `fan_die_full`: 86-95 by default | 2 | 30 |
+| the die | `fan_die_full` less the chip ramp's span, to `fan_die_full`: 91-100 by default | 2 | 30 |
 
-- `options.fan_die_full`, whole °C from 86 to 105, default 95; anything else
-  refuses the device's start with the reason. 95 is Arista's overheat alarm
-  on the same chip, 101 the Wedge100S rule's 8 % under 110: Clint has not
-  chosen between them, and only the default names 95. The span is the chip
+- `options.fan_die_full`, whole °C from 86 to 105, default 100 (Clint,
+  2026-11-28, after *The trial at 100*); anything else refuses the device's
+  start with the reason. 100 is one under the 101 of the OCP *Wedge100S 32x100GE TOR Switch* specification, a BCM56960 system: §6.5 Table 9's 110 °C maximum junction temperature and §6.3's rule that every component's stabilised target sits at least 8 % under its maximum (PDF pages 23-24); 95 is
+  Arista's overheat alarm on the same chip, 110 the junction maximum. Only
+  the default names 100. The span is the chip
   ramp's (`fan_ramp_quiet`: 9 at 61-70, 8 at 58-66).
 - **Hysteresis 2 on the die** (below: whole degrees hunt at 1). It costs a
   cooling die two degrees, not one, before the duty steps down: one 23-PWM
@@ -6927,6 +6931,19 @@ one reversal in 25). The harness's five-sensor PWMs (90-96) sit above the
 live ones (85-93) because it starts from full and settles on the cooling
 line; the live fans came up the warming line. The run's scripts and series
 are in the fan session notes, not in the tree (the script is GPL).
+
+*The trial at 100* (2026-11-27 10:31 to 11-28 09:22 MST, installed
+10:50; read-only, every 10 s, 7988 rows: the PWMs, the intake, the chip-side
+board sensor and `ASIC_TEMPERATURE_INFO`). The die's hottest monitor read at
+most 89 °C and the poll's `maximum_temperature` at most 90, never the ramp's
+start of 91, so the board sensors set every PWM: 51-99 (the one 255 is the
+install's fail-closed test, the helper stopped for 50 s). The board sensor
+read 59.1-63.0 °C, the intake 26.3-36.6. The die runs hotter when the fans
+are slowest: 86.6-86.9 °C on average in every hour from 18:00 to 09:00 at
+PWM 62-70, against 84-85 °C at 93-99 in the afternoon. A limit of 95 (ramp
+86-95) would have led those nights, asking 74-119 for the 87-89 readings
+against 62-70, so the limit stays at 100 (Clint, 2026-11-28): under the 101
+of the Wedge100S rule above, with the die 10 °C under it at its warmest.
 
 Fixtures: `sonic-igmp-202511.20261116-6c8eb1cf7/collect-fan-die.txt` (the
 DX010 at 10:09 MST that day: the five-sensor table at PWM 51, the poller on

@@ -71,7 +71,7 @@ func TestReplaySonicFanDie(t *testing.T) {
 	if tables() != 1 || repairs() != 0 || fr.DieSaves != 1 || !strings.Contains(buf.String(), "fan mode unknown -> quiet") {
 		t.Fatalf("first write: %d tables, %d repairs, %d saves; log: %s", tables(), repairs(), fr.DieSaves, buf.String())
 	}
-	for _, w := range []string{"/usr/local/sbin/disunified-asic-temp", "sudo systemctl restart disunified-asic-temp", `"MAXAGE":"0+0+0+0+0+30","MAXTEMP":"50+50+70+70+70+95","MINPWM":"51","MINSTOP":"51","MINTEMP":"41+41+61+61+61+86"`} {
+	for _, w := range []string{"/usr/local/sbin/disunified-asic-temp", "sudo systemctl restart disunified-asic-temp", `"MAXAGE":"0+0+0+0+0+30","MAXTEMP":"50+50+70+70+70+100","MINPWM":"51","MINSTOP":"51","MINTEMP":"41+41+61+61+61+91"`} {
 		if !strings.Contains(last(), w) {
 			t.Errorf("the first write lacks %q: %s", w, last())
 		}

@@ -708,8 +708,9 @@ as the LAN's hub 58.6-60.1 °C overnight, and the deployed driver reading
 that switch as Quiet with no write (2026-11-25). Fixture- and loop-tested
 (`fan_test.go`, `replay_sonic_fan_test.go`). **The switch chip's own
 temperature as Quiet's sixth input (2026-11-27): built and fixture-tested,
-not verified live.** Full at `options.fan_die_full` (86-105 °C, default
-95), the reading from orchagent's ASIC sensors poller copied by the
+on the DX010 since 2026-11-27 at 100 °C** (its fail-closed test passed there:
+the helper stopped, every PWM at 255 within 30 s). Full at `options.fan_die_full` (86-105 °C, default
+100, one under the OCP Wedge100S spec's 101 °C target for the chip, §11.15), the reading from orchagent's ASIC sensors poller copied by the
 driver's `disunified-asic-temp` helper into a file the kit's fancontrol
 patch 0017 reads with an age (full speed when missing or older than 30 s);
 the helper ran read-only on the DX010 and the table through 0017's own

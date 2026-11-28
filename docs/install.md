@@ -288,10 +288,12 @@ is settable from 20 to 100 with `options.fan_floor_default` and
 sensor's, and the other sensors take its span). On an image whose
 fancontrol also takes a sensor that can go stale (sonic-buildimage 0017),
 Quiet follows the switch chip's own temperature too, full at
-`options.fan_die_full` (whole °C, 86 to 105, default 95), through a small
+`options.fan_die_full` (whole °C, 86 to 105, default 100: one under the 101 °C that
+the OCP Wedge100S spec's 8 % margin gives the chip's 110 °C junction
+maximum), through a small
 helper the bridge installs on the switch (`disunified-asic-temp`); the fans
 run full whenever that reading is missing or older than 30 s (built,
-fixture-tested, not yet run on a switch; [`docs/drivers/sonic.md`](drivers/sonic.md)
+running on the DX010 since 2026-11-27; [`docs/drivers/sonic.md`](drivers/sonic.md)
 §11.15).
 On `arista-eos` it is EOS's fixed `environment fan-speed override 30`, and
 the switch does not speed the fans up as it heats under it; only the

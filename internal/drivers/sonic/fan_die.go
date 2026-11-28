@@ -12,7 +12,7 @@ import (
 // calls the "ASIC temp sensor" is an lm75 beside the chip; the chip's eight
 // die monitors read 20-25 °C above it, by a gap that moves with the fans
 // and the load. Clint's rule for the die is the board sensors' rule: the
-// fans at 100 % exactly on its limit (options.fan_die_full, 95 °C unless
+// fans at 100 % exactly on its limit (options.fan_die_full, 100 °C unless
 // set), the ramp the chip sensor's span under it, the same hysteresis and
 // floor.
 //
@@ -60,11 +60,13 @@ const (
 	// after the helper and the poller are in place, in s.
 	fanDieWait = 40
 
-	// The die's limit an operator may set (options.fan_die_full), °C. Clint
-	// has not chosen between Arista's overheat alarm on the same chip
-	// (95) and 8 % under the OCP Wedge100S spec's 110 °C junction maximum
-	// (101); 95 is the default only until he does.
-	fanDieFullDefault = 95
+	// The die's limit an operator may set (options.fan_die_full), °C.
+	// 100 by default (Clint, 2026-11-28, after 23 h on the DX010 at 100):
+	// one under the 101 that the OCP Wedge100S spec gives this chip (§6.3's
+	// stabilised target at least 8 % under the maximum, §6.5 Table 9's
+	// 110 °C junction maximum), five over Arista's overheat alarm on the
+	// same chip (95). docs/drivers/sonic.md §11.15.
+	fanDieFullDefault = 100
 	fanDieFullMin     = 86
 	fanDieFullMax     = 105
 

@@ -1058,9 +1058,10 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     and `temp` files; bash 3.2 runs 0016's, 0017's needs bash 4.2+
     (`printf '%(%s)T'`, `declare -A`: Homebrew's bash).
   - **The die is Quiet's sixth input (2026-11-27, `fan_die.go`, §11.15
-    "The switch chip's own temperature"; fixture-tested, not yet on the
-    DX010).** Full at `options.fan_die_full` (86-105, default 95: Clint has
-    not chosen between 95 and 101, so nothing else may assume 95), the chip
+    "The switch chip's own temperature"; on the DX010 since
+    2026-11-27 at 100).** Full at `options.fan_die_full` (86-105, default
+    100: Clint, 2026-11-28, one under the 101 of the OCP Wedge100S spec's
+    §6.3 8 % margin on §6.5 Table 9's 110 °C; nothing else may assume 100), the chip
     ramp's span under it, THYST 2 (1 hunts on whole degrees where the die
     leads: measured), `MAXAGE` 30. Facts that cost time:
     - **The poller is off on the image and has no `config` command**:
