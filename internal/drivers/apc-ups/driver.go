@@ -51,8 +51,11 @@ import (
 //	         battery this long, returning on its own when mains is back. The
 //	         policy is written to the unit at start only when it differs
 //	         (LoadShedConfigSetting_BF + LoadShedTimeOnBatterySetting),
-//	         read back, and logged. Absent = the unit's policy is left as it
-//	         is. The Main group is never shed.
+//	         read back, and logged. "never" clears each switched group's
+//	         time-on-battery condition instead, so no group turns itself off
+//	         for having been on battery (its other conditions are left).
+//	         Absent = the unit's policy is left as it is. The Main group is
+//	         never written.
 //	low_runtime   a duration: the power-event log calls runtime remaining
 //	         below this a low battery even before the unit signals one
 //	         (default 2m; the unit's own low-runtime warning counts as well)
@@ -104,10 +107,12 @@ func (Driver) Open(ctx context.Context, cfg devicemodel.DriverConfig) (devicemod
 	}
 	c := NewCollector(m)
 	c.SetOptions(m.Addr, cfg.Options)
-	if v := cfg.Options["shed_on_battery_after"]; v != "" {
+	if v := cfg.Options["shed_on_battery_after"]; v == "never" {
+		c.ShedNeverOnBattery = true
+	} else if v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d <= 0 || d > maxShedOnBattery {
-			return nil, fmt.Errorf("apc-ups: shed_on_battery_after must be a duration from 1s to %s, got %q", maxShedOnBattery, v)
+			return nil, fmt.Errorf("apc-ups: shed_on_battery_after must be \"never\" or a duration from 1s to %s, got %q", maxShedOnBattery, v)
 		}
 		c.ShedOnBatteryAfter = d.Round(time.Second)
 	}

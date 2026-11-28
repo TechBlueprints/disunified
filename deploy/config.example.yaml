@@ -109,7 +109,7 @@ devices:                             # "switches:" is still accepted (the pre-re
       mac: 02:00:00:00:00:02         # the SmartConnect port's MAC (Modbus does not expose it)
       netmask: 255.255.255.0         # the unit's network, and
       gateway_mac: 02:00:00:00:00:fe # the gateway's L2 MAC as the segment sees it -- what places the device
-      # shed_on_battery_after: 30s   # write the unit's load-shed policy: switched groups turn off this long into an outage
+      # shed_on_battery_after: 30s   # write the unit's load-shed policy: switched groups turn off this long into an outage ("never" clears it)
     control:
       outlets: "2"                   # the switched outlet group (row 2); row 1 is the unswitched main group
       nut: true                      # the UI's NUT Server switch runs a NUT server in the bridge (publish 3493, or macvlan)

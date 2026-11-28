@@ -441,6 +441,13 @@ What it does when on:
   -- the bridge never clears a policy. Chosen 2026-09-27: the expendable
   PDU (~130 W of ~1080 W) is on Group 1, so
   shedding it 30 s into an outage leaves the important PDU the battery.
+  **`shed_on_battery_after: never`** is the way back: every switched
+  group's TimeOnBattery bit is cleared and its threshold set to the unit's
+  "never" (32767), the group's other conditions and the Main group left
+  alone, then read back and logged the same way. Added 2026-11-28, when
+  Group 1 stopped being expendable: since a re-rack its PDU feeds the
+  network core, so a 30 s shed would take the network down while the
+  servers ran on.
   **Applied live 2026-09-27 15:31 UTC**: the SmartConnect port accepted
   both function-16 writes (the first writes the bridge has ever made to
   the unit -- so the outlet command path's transport is proven too), the

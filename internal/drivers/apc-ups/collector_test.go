@@ -412,7 +412,46 @@ func TestShedOnBatteryAfterWriteFailureKeepsInforming(t *testing.T) {
 	}
 }
 
-// The option is a bounded duration; the Main group has no such option.
+// shed_on_battery_after: never undoes a time-on-battery shed: the threshold
+// goes to the unit's "never" (32767) and only the TimeOnBattery bit is
+// cleared. A unit with no such shed is not written at all.
+func TestShedNeverOnBatteryClearsTheShed(t *testing.T) {
+	fr, err := NewFixtureRunner(fixtureDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := NewCollector(fr)
+	set.Addr = "192.0.2.30:502"
+	set.ShedOnBatteryAfter = 30 * time.Second
+	if _, err := set.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	fr.Writes = nil
+	c := NewCollector(fr)
+	c.Addr = "192.0.2.30:502"
+	c.ShedNeverOnBattery = true
+	if _, err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"1068=7fff", "1056=00000000"}
+	if strings.Join(fr.Writes, " ") != strings.Join(want, " ") {
+		t.Errorf("writes = %v, want %v", fr.Writes, want)
+	}
+	for i, l := range c.Sheds() {
+		if l.Enabled() {
+			t.Errorf("group row %d = %q after never", i+1, l)
+		}
+	}
+	fr.Writes = nil
+	if _, err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fr.Writes) != 0 {
+		t.Errorf("second Start wrote %v; nothing was shedding", fr.Writes)
+	}
+}
+
+// The option is "never" or a bounded duration; the Main group has no such option.
 func TestShedOnBatteryAfterOption(t *testing.T) {
 	for _, bad := range []string{"0s", "-5s", "9h30m", "thirty"} {
 		if _, err := (Driver{}).Open(context.Background(), devicemodel.DriverConfig{URL: "192.0.2.30", Options: map[string]string{"shed_on_battery_after": bad}}); err == nil {
@@ -425,5 +464,12 @@ func TestShedOnBatteryAfterOption(t *testing.T) {
 	}
 	if got := d.(*Collector).ShedOnBatteryAfter; got != 30*time.Second {
 		t.Errorf("ShedOnBatteryAfter = %s, want 30s", got)
+	}
+	d, err = (Driver{}).Open(context.Background(), devicemodel.DriverConfig{URL: "192.0.2.30", Options: map[string]string{"shed_on_battery_after": "never"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := d.(*Collector); !c.ShedNeverOnBattery || c.ShedOnBatteryAfter != 0 {
+		t.Errorf("never: ShedNeverOnBattery = %v, ShedOnBatteryAfter = %s", c.ShedNeverOnBattery, c.ShedOnBatteryAfter)
 	}
 }

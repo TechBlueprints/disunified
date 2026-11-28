@@ -65,7 +65,8 @@ const (
 	regShutdownDelay  = 1029 // MOG.TurnOffCountdownSetting_EN: seconds of delay for a delayed off, signed
 	// Outlet-group load shedding (APC "Modbus Register Map - Smart-UPS",
 	// 990-9840A, p.11-12): what makes a group turn itself off during an
-	// outage. Read-only here; the bridge reports it, it does not set it.
+	// outage. Reported at start; written only through the
+	// shed_on_battery_after option (ensureLoadShed).
 	regMOGLoadShedCfg    = 1054 // LoadShedConfigSetting_BF, 2 registers; SOGn at 1056+2n
 	regSOG0LoadShedCfg   = 1056
 	regSOG0ShedRuntime   = 1064 // LoadShedRunTimeRemainingSetting, seconds; SOGn at 1064+n
@@ -233,6 +234,11 @@ type Collector struct {
 	// group is held to: shed after this long on battery, immediate, automatic
 	// return. Start writes it to the unit if the unit's policy differs.
 	ShedOnBatteryAfter time.Duration
+	// ShedNeverOnBattery is the opposite policy (option value "never"):
+	// every switched group's time-on-battery condition is cleared, so no
+	// group turns itself off for having been on battery. The group's other
+	// conditions (runtime remaining, overload) are left as they are.
+	ShedNeverOnBattery bool
 	names              []string   // the unit's own name for each reported outlet group, for logs only
 	shed               []LoadShed // each reported group's load-shed policy, same order; for logs and Sheds
 }
@@ -263,12 +269,12 @@ func (c *Collector) Start(ctx context.Context) (*devicemodel.Snapshot, error) {
 		return nil, fmt.Errorf("apc-ups: %s answered Modbus but reported no Smart-UPS identity or rating; is it a Smart-UPS with Modbus enabled?", c.Addr)
 	}
 	log.Printf("apc-ups: %s %s, %s, rated %.0f W / %.0f VA", snap.System.Vendor, snap.System.Model, snap.System.Version, b.RealPowerRatingW, b.ApparentRatingVA)
-	if c.ShedOnBatteryAfter > 0 {
+	if c.ShedOnBatteryAfter > 0 || c.ShedNeverOnBattery {
 		if err := c.ensureLoadShed(ctx); err != nil {
 			// The bridge still informs: the policy line below says what the
 			// unit actually holds, and the warning says why it is not the
 			// configured one.
-			log.Printf("apc-ups: WARNING: shed_on_battery_after %s not applied: %v", c.ShedOnBatteryAfter, err)
+			log.Printf("apc-ups: WARNING: shed_on_battery_after %s not applied: %v", c.shedOption(), err)
 		}
 	}
 	for i, o := range snap.Outlets {
@@ -281,13 +287,23 @@ func (c *Collector) Start(ctx context.Context) (*devicemodel.Snapshot, error) {
 	return snap, nil
 }
 
+// shedOption is the shed_on_battery_after value as configured, for logs.
+func (c *Collector) shedOption() string {
+	if c.ShedNeverOnBattery {
+		return "never"
+	}
+	return c.ShedOnBatteryAfter.String()
+}
+
 // ensureLoadShed writes the configured time-on-battery policy to every
 // switched group whose policy differs from it -- the TimeOnBattery
 // condition set, UseOffDelay and ManualRestart cleared so the shed is
 // immediate and the group returns with mains, the other conditions left as
-// they are -- then reads the block back and re-decodes it, so the start-up
-// log states what the unit holds rather than what was sent. The Main group
-// (g = -1) is never touched: it cannot be shed and has nothing to gain.
+// they are; or, for "never", the TimeOnBattery condition cleared and its
+// threshold set to the unit's "never", everything else left as it is --
+// then reads the block back and re-decodes it, so the start-up log states
+// what the unit holds rather than what was sent. The Main group (g = -1) is
+// never touched: it cannot be shed and has nothing to gain.
 func (c *Collector) ensureLoadShed(ctx context.Context) error {
 	cfg, err := c.r.ReadRegisters(ctx, blockConfig, blockConfigLen)
 	if err != nil {
@@ -300,17 +316,28 @@ func (c *Collector) ensureLoadShed(ctx context.Context) error {
 	present := static[regSOGConfig-blockStatic]
 	want := LoadShed{OnBatteryAfter: c.ShedOnBatteryAfter}
 	secs := uint16(c.ShedOnBatteryAfter / time.Second)
+	if c.ShedNeverOnBattery {
+		want, secs = LoadShed{}, shedNeverOnBattery
+	}
+	holds := func(have LoadShed) bool {
+		if c.ShedNeverOnBattery {
+			return have.OnBatteryAfter == 0
+		}
+		return have.OnBatteryAfter == want.OnBatteryAfter && !have.UseOffDelay && !have.ManualRestart
+	}
 	wrote := 0
 	for g := 0; g < 3; g++ {
 		if present&(sogGroupPresent<<(g+1)) == 0 {
 			continue
 		}
-		have := loadShed(cfg, g)
-		if have.OnBatteryAfter == want.OnBatteryAfter && !have.UseOffDelay && !have.ManualRestart {
+		if holds(loadShed(cfg, g)) {
 			continue
 		}
 		cfgReg := regSOG0LoadShedCfg + 2*g
 		bits := cfg[cfgReg-blockConfig+1]&^(shedUseOffDelay|shedManualRestart) | shedOnTimeOnBattery
+		if c.ShedNeverOnBattery {
+			bits = cfg[cfgReg-blockConfig+1] &^ shedOnTimeOnBattery
+		}
 		if err := c.r.WriteRegisters(ctx, regSOG0ShedOnBattery+g, []uint16{secs}); err != nil {
 			return fmt.Errorf("group %d time-on-battery threshold: %w", g+1, err)
 		}
@@ -331,7 +358,7 @@ func (c *Collector) ensureLoadShed(ctx context.Context) error {
 		if present&(sogGroupPresent<<(g+1)) == 0 {
 			continue
 		}
-		if have := loadShed(cfg, g); have.OnBatteryAfter != want.OnBatteryAfter || have.UseOffDelay || have.ManualRestart {
+		if have := loadShed(cfg, g); !holds(have) {
 			return fmt.Errorf("group %d holds %q after the write", g+1, have)
 		}
 	}
@@ -343,7 +370,11 @@ func (c *Collector) ensureLoadShed(ctx context.Context) error {
 		}
 	}
 	c.mu.Unlock()
-	log.Printf("apc-ups: load-shed policy written to %d switched group(s): shed after %s on battery, immediate, automatic return", wrote, c.ShedOnBatteryAfter)
+	if c.ShedNeverOnBattery {
+		log.Printf("apc-ups: load-shed policy written to %d switched group(s): never shed for time on battery", wrote)
+	} else {
+		log.Printf("apc-ups: load-shed policy written to %d switched group(s): shed after %s on battery, immediate, automatic return", wrote, c.ShedOnBatteryAfter)
+	}
 	return nil
 }
 
