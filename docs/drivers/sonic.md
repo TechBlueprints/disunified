@@ -11689,6 +11689,16 @@ feature enabled: 31 s from off to l2mcd running.
 Disabling the feature also removed the `l2mcd_group` CoPP group and its
 policer, and enabling it brought the trap back: l2mcd counted IGMP again.
 
+**Upstream.** The issue is
+[jasper-hou-micas/sonic-l2mcd-micas#16](https://github.com/jasper-hou-micas/sonic-l2mcd-micas/issues/16)
+and the fix
+[#17](https://github.com/jasper-hou-micas/sonic-l2mcd-micas/pull/17) (0019 as
+one commit on `651a13b` that merges with #2-#15; posted 2026-11-28;
+[`prior-art.md`](../prior-art.md) §6.1). The issue also names the case #17
+leaves open: sonic-stp (stpd) blocks a port by taking it out of the VLAN, not
+by setting the kernel port state, so the leak is likely there too (not
+reproduced).
+
 **Not tested.**
 - MLD on the virtual switch (the harness covers it).
 - A port that is actually blocking on the DX010 under 0019. None blocked
