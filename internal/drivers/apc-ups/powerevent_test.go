@@ -22,6 +22,7 @@ type eventRig struct {
 	tr    *powerevent.Tracker
 	now   time.Time
 	lines []string
+	snap  *devicemodel.Snapshot // the last good reading, as the tracker left it
 }
 
 func newEventRig(t *testing.T, s devicemodel.PowerEventSettings) *eventRig {
@@ -49,6 +50,7 @@ func (r *eventRig) poll() []string {
 		r.tr.Failed(r.now, err)
 	} else {
 		r.tr.Observe(r.now, snap)
+		r.snap = snap
 	}
 	return r.lines[n:]
 }
@@ -298,4 +300,148 @@ func TestPowerEventsCommLossBeforeFirstReading(t *testing.T) {
 	}
 	r.fr.FailReads = nil
 	expect(t, "first answer", r.poll(), "comm_restored", "initial_state")
+}
+
+// loadRaw is register 136's raw value for w watts of the unit's 1350.
+func loadRaw(w float64) uint16 { return uint16(w / 1350 * 100 * 256) }
+
+// The overload from the measured load, debounced as configured: raised
+// only once the load has held at or above load_alarm_w for
+// load_alarm_after, a dip below it restarting the wait; cleared only once
+// it has held under load_clear_w for load_clear_after, a reading between
+// the two keeping it. The snapshot carries the same state the lines do,
+// for the controller's alarm.
+func TestPowerEventsOverloadDebounce(t *testing.T) {
+	r := newEventRig(t, devicemodel.PowerEventSettings{
+		LoadAlarmW: 1200, LoadClearW: 1100, LoadAlarmAfter: 5 * time.Minute, LoadClearAfter: 10 * time.Minute,
+	})
+	r.poll()
+	alarm := func(step string, want devicemodel.OverloadAlarm) {
+		t.Helper()
+		if got := r.snap.System.Battery.OverloadAlarm; got != want || r.tr.Overload() != want {
+			t.Errorf("%s: snapshot OverloadAlarm %v, tracker %v; want %v", step, got, r.tr.Overload(), want)
+		}
+	}
+	alarm("baseline", devicemodel.OverloadNone)
+
+	r.fr.Regs[regLoadPct] = loadRaw(1250)
+	for i := 0; i < 3; i++ {
+		expect(t, "above, waiting", r.poll())
+	}
+	r.fr.Regs[regLoadPct] = loadRaw(1150) // a dip under the alarm level restarts the wait
+	expect(t, "dip", r.poll())
+	r.fr.Regs[regLoadPct] = loadRaw(1250)
+	for i := 0; i < 5; i++ { // 0..280 s above
+		expect(t, "above again, waiting", r.poll())
+		alarm("waiting", devicemodel.OverloadNone)
+	}
+	got := r.poll() // 350 s above
+	expect(t, "held long enough", got, "overload")
+	has(t, got[0], "level=error", "reason=load_at_or_above_1200w", "held_s=350")
+	alarm("raised", devicemodel.OverloadLoad)
+
+	r.fr.Regs[regLoadPct] = loadRaw(1150) // between clear and alarm: still overloaded
+	for i := 0; i < 4; i++ {
+		expect(t, "in the band", r.poll())
+	}
+	alarm("in the band", devicemodel.OverloadLoad)
+
+	r.fr.Regs[regLoadPct] = loadRaw(1050)
+	for i := 0; i < 9; i++ { // 0..560 s under
+		expect(t, "under, waiting", r.poll())
+	}
+	alarm("clearing", devicemodel.OverloadLoad)
+	got = r.poll() // 630 s under
+	expect(t, "cleared", got, "overload_cleared")
+	// From the first reading above in the run that raised it to the first under.
+	has(t, got[0], "level=info", fmt.Sprintf("overload_s=%d", 6*70+4*70))
+	alarm("cleared", devicemodel.OverloadNone)
+}
+
+// The unit's own overload flag is the severe alarm and is never delayed;
+// while it is set during a load overload, the alarm is the unit's.
+func TestPowerEventsUnitOverloadIsImmediateAndSevere(t *testing.T) {
+	r := newEventRig(t, devicemodel.PowerEventSettings{LoadAlarmW: 1200, LoadAlarmAfter: 30 * time.Minute})
+	r.poll()
+	r.status(statusOverload, 0)
+	got := r.poll()
+	expect(t, "unit flag", got, "overload")
+	has(t, got[0], "reason=ups_overload")
+	if a := r.snap.System.Battery.OverloadAlarm; a != devicemodel.OverloadDevice {
+		t.Errorf("OverloadAlarm = %v, want OverloadDevice", a)
+	}
+	// The flag drops but the load stays over the alarm level: still an
+	// overload, now the load's.
+	r.status(0, statusOverload)
+	r.fr.Regs[regLoadPct] = loadRaw(1250)
+	expect(t, "load still over", r.poll())
+	if a := r.snap.System.Battery.OverloadAlarm; a != devicemodel.OverloadLoad {
+		t.Errorf("OverloadAlarm = %v, want OverloadLoad", a)
+	}
+	r.status(statusOverload, 0)
+	r.poll()
+	if a := r.snap.System.Battery.OverloadAlarm; a != devicemodel.OverloadDevice {
+		t.Errorf("flag back: OverloadAlarm = %v, want OverloadDevice", a)
+	}
+}
+
+// A start with the load already over a delayed alarm level waits like any
+// other run; the defaults (no delay) keep the first-poll behaviour.
+func TestPowerEventsOverloadDelayAtStart(t *testing.T) {
+	r := newEventRig(t, devicemodel.PowerEventSettings{LoadAlarmW: 1000, LoadAlarmAfter: 2 * time.Minute})
+	got := r.poll()
+	has(t, got[0], "event=initial_state", "active=none")
+	if r.tr.Overload() != devicemodel.OverloadNone {
+		t.Error("alarmed at start before the delay")
+	}
+	expect(t, "70 s", r.poll())
+	got = r.poll()
+	expect(t, "140 s", got, "overload")
+	has(t, got[0], "held_s=140")
+}
+
+// The debounce options as the config file gives them, and the refusals.
+func TestOverloadDebounceOptions(t *testing.T) {
+	open := func(opts map[string]string) (devicemodel.PowerEventSettings, error) {
+		d, err := Driver{}.Open(context.Background(), devicemodel.DriverConfig{URL: "192.0.2.30", Options: opts})
+		if err != nil {
+			return devicemodel.PowerEventSettings{}, err
+		}
+		return d.(*Collector).PowerEvents(), nil
+	}
+	s, err := open(map[string]string{"load_alarm_w": "1350", "load_clear_w": "1260", "load_alarm_after": "5m", "load_clear_after": "15m", "overload_alarm": "unit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.LoadAlarmW != 1350 || s.LoadClearW != 1260 || s.LoadAlarmAfter != 5*time.Minute || s.LoadClearAfter != 15*time.Minute || !s.UnitOverloadOnly {
+		t.Errorf("settings = %+v", s)
+	}
+	for _, bad := range []map[string]string{
+		{"load_clear_w": "-1"},
+		{"load_alarm_w": "1200", "load_clear_w": "1300"},
+		{"load_alarm_after": "soon"},
+		{"load_clear_after": "-5m"},
+		{"overload_alarm": "always"},
+	} {
+		if _, err := open(bad); err == nil {
+			t.Errorf("%v: accepted", bad)
+		}
+	}
+}
+
+// overload_alarm: unit -- the load's overload is still logged, but the
+// controller is told only of the unit's own.
+func TestPowerEventsUnitOnlyAlarm(t *testing.T) {
+	r := newEventRig(t, devicemodel.PowerEventSettings{LoadAlarmW: 1200, UnitOverloadOnly: true})
+	r.poll()
+	r.fr.Regs[regLoadPct] = loadRaw(1250)
+	expect(t, "load over", r.poll(), "overload")
+	if a := r.snap.System.Battery.OverloadAlarm; a != devicemodel.OverloadNone {
+		t.Errorf("load overload reported as %v under UnitOverloadOnly", a)
+	}
+	r.status(statusOverload, 0)
+	r.poll()
+	if a := r.snap.System.Battery.OverloadAlarm; a != devicemodel.OverloadDevice {
+		t.Errorf("unit flag: OverloadAlarm = %v, want OverloadDevice", a)
+	}
 }

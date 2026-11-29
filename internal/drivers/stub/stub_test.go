@@ -135,3 +135,33 @@ func TestStubWritesNothing(t *testing.T) {
 		t.Error("stub is an AddressController")
 	}
 }
+
+// The UPS file: a battery present, the output at load_pct of the rating,
+// and the flags as written; a file with no battery block is no UPS.
+func TestUPSFile(t *testing.T) {
+	d := open(t, filepath.Join(fixtures, "ups-2u-pro.yaml"), nil)
+	snap, err := d.Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := snap.System.Battery
+	if b == nil {
+		t.Fatal("no battery")
+	}
+	if !b.HasOutput || b.RealPowerW != 675 || b.RealPowerRatingW != 1350 || !b.HasInput || b.InputVoltageV != 120 || b.ChargePct != 100 || b.Runtime.Seconds() != 900 {
+		t.Errorf("battery = %+v", b)
+	}
+	if b.OnBattery || b.Overload || b.LowBattery || b.OutputOff {
+		t.Errorf("flags = %+v, want none", b)
+	}
+	if len(snap.Ports) != 1 || snap.UplinkPort() != 1 {
+		t.Errorf("%d ports, uplink %d", len(snap.Ports), snap.UplinkPort())
+	}
+	snap2, err := open(t, filepath.Join(fixtures, "flexxg-4x25g.yaml"), nil).Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap2.System.Battery != nil {
+		t.Error("a file with no battery block reported a battery")
+	}
+}

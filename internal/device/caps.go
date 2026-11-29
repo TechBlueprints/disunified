@@ -246,16 +246,27 @@ const (
 )
 
 // bms_run_anomaly bits: each set bit raises an operator-visible alert, so
-// only bits the device can justify from a measurement are ever set.
+// only bits the device can justify are ever set.
 //
 // The four are one enum in unifi-emu's capability_bits.json, which files it
 // under "unplaced" -- v0.5.5 recovered the bit names but could not tie them
 // to a document field. This bridge's live captures are what place them on
-// bms_run_anomaly, so the mapping is ours and is not in that file.
+// bms_run_anomaly, so the mapping is ours and is not in that file. The
+// names unifi-emu gives the overload bits are bands (over 120 %, 100 to
+// 120 %); the alerts the controller raises for them say what happens
+// next (a stub UPS 2U Pro and the bridged Smart-UPS on Network 11.0.99,
+// 2026-11-29, docs/drivers/apc-ups.md §15), so they are named here for
+// what the operator is told.
 const (
-	bmsAnomalyOverloadOver120  = 64
-	bmsAnomalyOverload100to120 = 1024
-	bmsAnomalyBatteryLow       = 4096
+	// 64: "UPS Overload Shutdown", HIGH: "<device> has shut down due to
+	// overload."
+	bmsAnomalyOverloadShutDown = 64
+	// 1024: "UPS Overload Shutting Down", HIGH: "<device> is overloaded
+	// and will shut down within the next five minutes."
+	bmsAnomalyOverloadShuttingDown = 1024
+	// 4096: battery low. No alert seen when set on mains at 100 % charge
+	// (the stub, 2026-11-29); whether one follows on battery is not captured.
+	bmsAnomalyBatteryLow = 4096
 	// DISCHARGE_TIME_LIMIT, the fourth bit. Never set: the bridge has no
 	// discharge-limit policy for a UPS to breach. Listed so the next
 	// reader knows the bitmap is fully enumerated.

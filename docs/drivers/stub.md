@@ -62,6 +62,15 @@ ports:
   `stp_role`, `link_changes` (cumulative link transitions; the payload's
   `link_down_count` is half) and `stp_changes` (the payload's
   `stp_state_change_count`). Grow the counts by rewriting the file.
+- `battery:` makes the stub a UPS (run it with a UPS model, e.g. `model:
+  USPDA2B`): `on_battery`, `charging`, `low_battery`, `overload`,
+  `output_off`, `charge_pct`, `runtime_s`, `load_pct`, `rating_w` (default
+  1350), `output_v` (default 120), `input_v` (0 = no input reading). The
+  payload carries `vbms_table` as `apc-ups`'s does. Reference:
+  [`docs/fixtures/stub/ups-2u-pro.yaml`](../fixtures/stub/ups-2u-pro.yaml),
+  written for the UPS alert test ([`apc-ups.md`](apc-ups.md) §15). The
+  stub reports its `url` as its own address: pointing it at the host that
+  runs it raises one `CLIENT_IP_CONFLICT` alert in the controller.
 - `is_uplink` on at most one port: the device's uplink, reported as a real
   switch reports its own (`port_table[].is_uplink`).
 - `capabilities`: `stp`, `bpdu_guard`, `loop_protection`, `jumbo`, `fec`,

@@ -576,6 +576,14 @@ tables, its informs), read-only, and nothing copied off it is committed.
   start-up cadence); every other device logs a WARNING and keeps its key
   (`internal/informloop/rejectedkey.go`). Not captured: a controller
   restored from an older backup.
+- **A UPS's `bms_run_anomaly` bits are HIGH alerts that say what happens
+  next (11.0.99, live 2026-11-29, `docs/drivers/apc-ups.md` §15).** 1024 is
+  "UPS Overload Shutting Down" ("will shut down within the next five
+  minutes"), 64 "UPS Overload Shutdown" ("has shut down"); each setting of a
+  bit is one alert and clearing it raises none. They are in
+  `system-log/all`, not `system-log/device-alert`. The bridge sets the
+  overload bits from the power-event tracker's held overload, never from
+  one reading: a rack at its rating had raised 55 a day.
 - **UniFi's client Block reaches a switch as `blocked_sta`, not
   `system_cfg` (11.0.99, captured 2026-11-15).** Every `setparam` carries
   the field: the blocked clients' MACs, `""` for none, two joined by a
@@ -711,7 +719,10 @@ see the hostname note above, corrected 2026-09-29.) The alert log
 `/proxy/network/v2/api/site/<site>/system-log/device-alert`, body
 `{"timestampFrom": ms, "timestampTo": ms, "pageSize": N, "pageNumber": 0}`,
 answer `data` plus `total_page_count`; scrub it with
-`sanitize-controller.py` as it comes.
+`sanitize-controller.py` as it comes. `device-alert` is not every alert:
+the UPS ones (category `POWER`: overload, battery power, AC restored) are
+only in `system-log/all`, same body, paged (2026-11-29: a `device-alert`
+read showed none of rack-ups' 166 overload alerts).
 
 **`rest/device` has no GET; the device records are read at `stat/device`
 (11.0.99, read-only requests with the API key, 2026-11-17).** `GET

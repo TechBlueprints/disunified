@@ -58,15 +58,18 @@ func upsTables(_ inform.Descriptor, snap *devicemodel.Snapshot, smartPowerCaps i
 	if b.LowBattery {
 		anomaly |= bmsAnomalyBatteryLow
 	}
-	// Overload is asserted from the measured load, not the device's own
-	// overload flag alone, so the two bands the controller distinguishes are
-	// reported honestly.
-	if b.HasOutput {
-		switch {
-		case b.LoadPct > 120:
-			anomaly |= bmsAnomalyOverloadOver120
-		case b.LoadPct >= 100 || b.Overload:
-			anomaly |= bmsAnomalyOverload100to120
+	// Overload is the power-event tracker's (Battery.OverloadAlarm): held
+	// and cleared with the overload and overload_cleared lines, never
+	// straight from one reading. The controller raises a HIGH alert for
+	// each bit (live, Network 11.0.99, 2026-11-29): 1024 "is overloaded
+	// and will shut down within the next five minutes", 64 "has shut down
+	// due to overload". So 64 only when the output is off while the
+	// overload is held, and 1024 for an overload with the output on.
+	if b.OverloadAlarm != devicemodel.OverloadNone {
+		if b.OutputOff {
+			anomaly |= bmsAnomalyOverloadShutDown
+		} else {
+			anomaly |= bmsAnomalyOverloadShuttingDown
 		}
 	}
 

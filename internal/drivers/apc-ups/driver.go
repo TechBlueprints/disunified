@@ -61,6 +61,18 @@ import (
 //	         (default 2m; the unit's own low-runtime warning counts as well)
 //	load_alarm_w  watts: output power at or above this is logged as an
 //	         overload even before the unit signals one (default: the rating)
+//	load_clear_w  watts: such an overload clears only below this (default:
+//	         95 % of load_alarm_w)
+//	load_alarm_after  a duration: the load must stay at or above
+//	         load_alarm_w this long before it is an overload (default 0: the
+//	         first poll); the unit's own overload flag is never delayed
+//	load_clear_after  a duration: the load must stay below load_clear_w
+//	         this long before the overload clears (default 0: two polls)
+//	         -- the overload lines and the controller's overload alarm
+//	         (bms_run_anomaly) follow the same debounced state
+//	overload_alarm  "load" (default): the controller is told of an overload
+//	         from the held load as well as the unit's own; "unit": only of
+//	         the unit's own overload flag, the load's being logged only
 //	unit_id  Modbus unit id (default 1)
 //	timeout  per-request response timeout (default 3s)
 //
@@ -129,6 +141,35 @@ func (Driver) Open(ctx context.Context, cfg devicemodel.DriverConfig) (devicemod
 			return nil, fmt.Errorf("apc-ups: load_alarm_w must be a positive number of watts, got %q", v)
 		}
 		c.PowerEventSettings.LoadAlarmW = w
+	}
+	if v := cfg.Options["load_clear_w"]; v != "" {
+		w, err := strconv.ParseFloat(v, 64)
+		if err != nil || w <= 0 {
+			return nil, fmt.Errorf("apc-ups: load_clear_w must be a positive number of watts, got %q", v)
+		}
+		if a := c.PowerEventSettings.LoadAlarmW; a > 0 && w > a {
+			return nil, fmt.Errorf("apc-ups: load_clear_w %q is above load_alarm_w %v: an overload would clear while still alarmed", v, a)
+		}
+		c.PowerEventSettings.LoadClearW = w
+	}
+	switch v := cfg.Options["overload_alarm"]; v {
+	case "", "load":
+	case "unit":
+		c.PowerEventSettings.UnitOverloadOnly = true
+	default:
+		return nil, fmt.Errorf("apc-ups: overload_alarm must be \"load\" or \"unit\", got %q", v)
+	}
+	for key, dst := range map[string]*time.Duration{
+		"load_alarm_after": &c.PowerEventSettings.LoadAlarmAfter,
+		"load_clear_after": &c.PowerEventSettings.LoadClearAfter,
+	} {
+		if v := cfg.Options[key]; v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil || d < 0 {
+				return nil, fmt.Errorf("apc-ups: %s must be a duration such as 5m, got %q", key, v)
+			}
+			*dst = d
+		}
 	}
 	return c, nil
 }
