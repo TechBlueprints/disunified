@@ -17,6 +17,13 @@
 #   moved into it blocks every port that has no state there yet, so every
 #   bridge port gets a state in a VLAN's instance before the VLAN is mapped
 #   (checked in ASIC_DB);
+# - but portsorch makes every VLAN in the switch's default instance, which
+#   forwards on every port whatever mstpd holds, so a VLAN is mapped as soon
+#   as it is in the chip: at once, not after a settle, and even when a
+#   state is late (that port then blocks in the new instance until its state
+#   lands); while a VLAN CONFIG_DB has is unmapped, sync_stp runs every FAST
+#   seconds, and the driver adds no member to a VLAN still in the default
+#   instance (docs/drivers/sonic.md 11.44);
 # - deleting a VLAN removes its instance with every STP port in it, so each
 #   VLAN has its own instance (instance id = VLAN id) and the others keep
 #   theirs;
@@ -113,6 +120,13 @@ PROC = "/proc"
 HOOK = "/usr/sbin/bridge-stp"
 SYS = "/sys/class/net"
 SYNC = 2.0  # seconds between full reconciliations
+# While a VLAN CONFIG_DB has is not in its own STP instance, sync_stp runs
+# every FAST seconds (for FAST_FOR seconds per VLAN: one orchagent never
+# makes stops it), and map_vlans waits at most MAP_WAIT for the instances'
+# states to reach the chip before it maps the VLANs anyway (11.44).
+FAST = 0.2
+FAST_FOR = 30.0
+MAP_WAIT = 2.0
 # STP instance ids of VLANs that went (one id per line, "<vid> <time>"):
 # what repair_orphans may remove an instance no VLAN uses by (11.35). In
 # /run: a reboot or a swss restart empties the chip's instances too, and an
@@ -705,7 +719,8 @@ class L2d(object):
         self.conf = load_conf()
         self.reload = False
         self.resync = False
-        self.settle = 0.0  # no VLAN is mapped before this time (mstpd converging)
+        self.pending = {}  # VLAN id in CONFIG_DB, not mapped yet -> first seen (11.44)
+        self.fast = False  # sync_stp every FAST seconds: a VLAN is waiting to be mapped
         self.asic_floor = 0  # STP ports ASIC_DB was seen to hold once a VLAN was mapped
         self.stp_on = False  # mstpd owns Bridge
         self.ifindex = 0
@@ -772,10 +787,14 @@ class L2d(object):
             return False
         self.ifindex = int(rd("%s/%s/ifindex" % (SYS, BRIDGE), "0"))
         self.reconcile(self.mstp.bridge() or {}, self.mstp.ports())
-        # Every port starts discarding; the root port forwards once the root's
-        # next BPDU arrives (hello 2 s). Mapping a VLAN before that would block
-        # the uplink in the ASIC for those seconds.
-        self.settle = time.time() + 6
+        # Every port starts discarding (a fresh mstpd) and the VLANs are
+        # mapped at the next pass: until then the chip forwards every VLAN
+        # on every port. Until 2026-11-26 the mapping waited 6 s for mstpd
+        # to converge, so as not to block the uplink in the chip for those
+        # seconds. At a boot or a swss restart no port has link yet at this
+        # point, so the wait spared nothing there, and the first links came
+        # up forwarding every VLAN for 2-4 s (11.44). The root port forwards
+        # at the root's next BPDU (hello 2 s).
         log("spanning tree on: %s, priority %d" % (self.conf["stp"]["version"], self.conf["stp"]["priority"]))
         return True
 
@@ -840,30 +859,51 @@ class L2d(object):
                 changed = True
         return changed
 
-    def map_vlan(self, vid):
-        """Map a VLAN into its instance once every bridge port has a state there."""
-        if any((p, vid) not in self.written for p in self.ports):
-            return
+    def map_vlans(self, vids):
+        """Map VLANs into their instances, now (11.44): until then the chip
+        holds each in the switch's default instance, which forwards on every
+        port whatever mstpd holds. The bridge ports' states there go first
+        (sync_stp), and this waits up to MAP_WAIT -- once for all of them --
+        for those to reach the chip, so a port that forwards is not blocked
+        in a new instance for an instant. A port whose state is not there --
+        a PortChannel waiting for repair_strays, a state StpOrch has not
+        taken yet -- blocks in it until its state lands: the closed side,
+        where waiting for it left the VLAN forwarding on every port (before
+        2026-11-26: up to 10 s per VLAN and pass, retried while it lasted)."""
         expected = len(self.written)
-        deadline = time.time() + 10
-        while self.db.stp_ports_in_asic() < expected:
-            if time.time() > deadline:
-                log("ASIC holds %d STP ports, expected %d: Vlan%d not mapped yet" %
-                    (self.db.stp_ports_in_asic(), expected, vid), syslog.LOG_WARNING)
-                return
+        deadline = time.time() + MAP_WAIT
+        have = self.db.stp_ports_in_asic()
+        while have < expected and time.time() < deadline:
             time.sleep(0.05)
+            have = self.db.stp_ports_in_asic()
+        for vid in vids:
+            self.map_vlan(vid, expected, have)
+
+    def map_vlan(self, vid, expected, have):
+        missing = sorted(p for p in self.ports if (p, vid) not in self.written)
         put(self.db.vlan_pst, "Vlan%d" % vid, [("stp_instance", str(vid))])
         self.mapped.add(vid)
-        self.asic_floor = expected
-        log("Vlan%d in STP instance %d (%d ports)" % (vid, vid, len(self.ports)))
+        self.pending.pop(vid, None)
+        self.asic_floor = max(self.asic_floor, min(expected, have))
+        late = []
+        if missing:
+            late.append("%s without a state yet" % ",".join(missing))
+        if have < expected:
+            late.append("the chip holding %d of %d STP ports" % (have, expected))
+        if late:
+            log("Vlan%d in STP instance %d (%d ports), %s: those ports block in it until their states land" %
+                (vid, vid, len(self.ports), " and ".join(late)), syslog.LOG_WARNING)
+        else:
+            log("Vlan%d in STP instance %d (%d ports)" % (vid, vid, len(self.ports)))
 
     def sync_stp(self):
         vids = self.db.vlans()
         members = set(bridge_ports())
+        held = self.db.stp_ports_in_asic() if self.mapped else 0
         # An ASIC holding fewer STP ports than it was seen to hold means
         # orchagent restarted (or a VLAN went): rebuild from scratch. Fresh
         # writes it has not processed yet are no sign of that.
-        if self.mapped and self.db.stp_ports_in_asic() < self.asic_floor and not self.pending_vlan_delete(vids):
+        if self.mapped and held < self.asic_floor and not self.pending_vlan_delete(vids):
             log("ASIC lost STP ports (orchagent restart?): rewriting every state", syslog.LOG_WARNING)
             self.written.clear()
             self.mapped.clear()
@@ -891,13 +931,27 @@ class L2d(object):
             self.ports[p] = st
             if p not in waiting:
                 self.write_state(p, st, vids)
-        if time.time() >= self.settle:
-            for vid in sorted(vids - self.mapped):
-                self.map_vlan(vid)
+        if vids - self.mapped:
+            self.map_vlans(sorted(vids - self.mapped))
         for vid in self.mapped:
             if not self.db.hgetall(self.db.appl, "STP_VLAN_INSTANCE_TABLE:Vlan%d" % vid):
                 put(self.db.vlan_pst, "Vlan%d" % vid, [("stp_instance", str(vid))])
+        if self.mapped and held:
+            # The floor follows what the chip took (map_vlan may map before
+            # every state is in), never above what was written.
+            self.asic_floor = max(self.asic_floor, min(len(self.written), held))
         self.repair_orphans(vids)
+        # A VLAN CONFIG_DB has and the chip has not yet: orchagent makes it
+        # within moments of vlanmgrd, and it is mapped at the first look
+        # after that (11.44).
+        now = time.time()
+        waiting = self.db.cfg_vlans() - self.mapped
+        for vid in list(self.pending):
+            if vid not in waiting:
+                del self.pending[vid]
+        for vid in waiting:
+            self.pending.setdefault(vid, now)
+        self.fast = any(now - t < FAST_FOR for t in self.pending.values())
 
     def pending_vlan_delete(self, vids):
         return any(v not in vids for v in self.mapped)
@@ -1246,6 +1300,8 @@ class L2d(object):
         put(self.db.st_bridge, BRIDGE, [("enabled", "no"), ("reason", why)])
         self.written.clear()
         self.mapped.clear()
+        self.pending.clear()
+        self.fast = False
         self.ports.clear()
         self.changes.clear()
         self.asic_floor = 0
@@ -1594,12 +1650,24 @@ class L2d(object):
         sel.addSelectable(self.fdb_sub)
         log("started")
         nxt = 0.0
+        fast_nxt = 0.0
         while True:
             now = time.time()
             if now >= nxt or self.reload or self.resync:
                 self.resync = False
                 self.sync()
                 nxt = time.time() + SYNC
+                fast_nxt = time.time() + FAST
+            elif self.stp_on and self.fast and now >= fast_nxt:
+                # A VLAN waits to be mapped: look again soon (11.44). After a
+                # swss restart it is the new Bridge's VLAN, whose stp_state
+                # is 0 until sync() takes the bridge again: its ports'
+                # states are the kernel's own then, so that comes first.
+                if rd("%s/%s/bridge/stp_state" % (SYS, BRIDGE)) == "2":
+                    self.sync_stp()
+                elif os.path.isdir("%s/%s/brif" % (SYS, BRIDGE)):
+                    nxt = 0.0  # Bridge recreated: the full pass takes it now
+                fast_nxt = time.time() + FAST
             extra = {fd: d for d in self.detectors for fd in d.fds()}
             fds = [self.nl, self.fdb_sub.getFd()] + ([self.dhcp] if self.dhcp.sock is not None else []) + list(extra)
             r, _, _ = select.select(fds, [], [], 0.02)

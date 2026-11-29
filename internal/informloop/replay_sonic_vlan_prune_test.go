@@ -91,9 +91,13 @@ func TestReplaySonicDX010VLANPrune(t *testing.T) {
 	})
 	save := "sudo config save -y"
 	want := map[int][]string{
-		// As live: the VLAN made (at the ports' MTU), then port 20 tagged.
-		2: {"sudo config vlan add 4010", "sudo sonic-db-cli CONFIG_DB hset 'VLAN|Vlan4010' mtu 1500", save,
-			"sudo config vlan member add 4010 Ethernet76", save},
+		// As live: the VLAN made (at the ports' MTU), then port 20 tagged --
+		// since §11.44 only once disunified-l2d has moved Vlan4010 into its
+		// own STP instance (live, the member went in while it was still in
+		// the default one, which forwards on every port).
+		2: append(append([]string{"sudo config vlan add 4010", "sudo sonic-db-cli CONFIG_DB hset 'VLAN|Vlan4010' mtu 1500", save},
+			sonic.STPMapWaitLines(4010)...),
+			"sudo config vlan member add 4010 Ethernet76", save),
 		// As live: the member out, then the VLAN no push names.
 		4: {"sudo config vlan member del 4010 Ethernet76", save, "sudo config vlan del 4010", save},
 	}
@@ -105,6 +109,9 @@ func TestReplaySonicDX010VLANPrune(t *testing.T) {
 		case !ok && got[i] != "":
 			t.Errorf("record %d (%s) wrote %q; a reconcile must write nothing", i, replyKind(recs[i]), got[i])
 		}
+	}
+	if len(fr.UnmappedJoins) > 0 {
+		t.Errorf("members added to a VLAN still in the default STP instance: %v", fr.UnmappedJoins)
 	}
 	end, err := coll.Collect(context.Background())
 	if err != nil {

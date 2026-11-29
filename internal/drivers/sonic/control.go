@@ -76,6 +76,10 @@ type plan struct {
 	// (§8.15).
 	bridgeWait bool
 	appl       []applOp // APPL_DB writes, run together at the end (portfeat.go)
+	// joins are the VLANs the plan adds a member to: one that is not yet
+	// in a spanning-tree instance of its own in the chip waits for it at
+	// the head of the batch (stpMapWait, §11.44).
+	joins map[int]bool
 
 	// The lane scope (ApplyLanes, lanes.go): ports are one cage's lanes
 	// keyed by lane number, aggregates and mirror sessions are numbered
@@ -931,6 +935,7 @@ func (pl *plan) syncVLANs(idx int, iface string, d devicemodel.PortDesired) {
 	}
 	if addUntagged > 0 {
 		vid, ifc := addUntagged, iface
+		pl.joined(vid)
 		pl.add(idx, fmt.Sprintf("config vlan member add -u %d %s", vid, ifc), func(s *swState) { s.setMember(ifc, vid, false) })
 	}
 	pl.vlanMembers(idx, iface, "add", addTagged, untaggedAfter, 0)
@@ -989,6 +994,9 @@ func (pl *plan) vlanMembers(idx int, iface, verb string, ids []int, untagged, al
 				pl.add(idx, "sonic-db-cli CONFIG_DB del "+sshrun.ShellQuote(key), func(s *swState) { delete(s.l2mc, key) })
 			}
 		}
+	}
+	if add {
+		pl.joined(list...)
 	}
 	pl.add(idx, fmt.Sprintf("config vlan member %s %s %s", verb, form, ifc), func(s *swState) {
 		for _, id := range list {
@@ -1490,7 +1498,14 @@ func (c *Collector) runPlan(ctx context.Context, pl *plan, what string) (int, er
 	if len(pl.ops) == 0 {
 		return 0, nil
 	}
-	cmds := make([]string, 0, len(pl.ops)+1)
+	cmds := make([]string, 0, len(pl.ops)+3)
+	waits := pl.stpWaits()
+	if len(waits) > 0 {
+		// No member joins a VLAN the chip still holds in its default STP
+		// instance, which forwards on every port (§11.44): l2d is asked to
+		// look now, and the batch stops here if it has not mapped them.
+		cmds = append(cmds, l2dNudge, stpMapWait(waits))
+	}
 	for _, o := range pl.ops {
 		cmds = append(cmds, o.cmd)
 	}
@@ -1508,6 +1523,17 @@ func (c *Collector) runPlan(ctx context.Context, pl *plan, what string) (int, er
 	c.Log.Printf("sonic apply (%s): %s", label, strings.ReplaceAll(strings.Join(loggedCmds(cmds), " ; "), applCommand, applLogged))
 	if err := c.runBatch(ctx, cmds); err != nil {
 		return 0, fmt.Errorf("sonic apply (%s): %w", label, err)
+	}
+	if len(waits) > 0 {
+		// The wait passed: each is in its own instance now.
+		own := make(map[int]bool, len(pl.sim.stpOwn)+len(waits))
+		for id := range pl.sim.stpOwn {
+			own[id] = true
+		}
+		for _, id := range waits {
+			own[id] = true
+		}
+		pl.sim.stpOwn = own
 	}
 	c.mu.Lock()
 	c.state = pl.sim

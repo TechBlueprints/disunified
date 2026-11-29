@@ -148,6 +148,9 @@ class FakeDB(object):
     def vlans(self):
         return set(vids)
 
+    def cfg_vlans(self):
+        return set(vids)
+
     def known(self, name):
         return True
 

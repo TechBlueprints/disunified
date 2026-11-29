@@ -1,0 +1,127 @@
+# The lab VS (the image kit's igmp-202511.20261101-de9675d44 under KVM on the build VM), 2026-11-26:
+# disunified-l2d run as the driver installs it (the unit, the DX010's own static mstpd), RSTP on,
+# Vlan4094 untagged on Ethernet0 and Ethernet4. A Redis MONITOR of the database container, reduced by
+# the session's parse scripts to the writes that order a VLAN's life: CONFIG_DB VLAN and VLAN_MEMBER
+# rows, l2d's APPL_DB STP rows, and syncd's ASIC_DB VLAN, VLAN_MEMBER and SAI_VLAN_ATTR_STP_INSTANCE.
+# Times in seconds after the run's first line. docs/drivers/sonic.md 11.44.
+#
+# "old" order: `config vlan add`, then at once `config vlan member add` (the driver before 11.44).
+# "new" order: `config vlan add`, then the port batch's two wait lines (l2dNudge, stpMapWait), then
+# the member add. "l2d old" is l2d.py at main 86e77cf, "l2d new" this branch's.
+
+## old order, l2d old, Ethernet8 (new to the Bridge: its join wakes l2d) (Vlan3002)
+  +0.000 s  CONFIG_DB VLAN|Vlan3002 (config vlan add)
+  +0.012 s  ASIC_DB VLAN created (default STP instance)
+  +0.255 s  CONFIG_DB VLAN_MEMBER|Vlan3002|Ethernet8 (config vlan member add)
+  +0.275 s  ASIC_DB VLAN_MEMBER created
+  +0.317 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3002 stp_instance 3002 (l2d)
+  +0.318 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set (its own instance)
+window (member in the chip before the VLAN's own instance): 0.043 s
+
+## old order, l2d new, Ethernet8 (new to the Bridge) (Vlan3004)
+  +0.000 s  CONFIG_DB VLAN|Vlan3004 (config vlan add)
+  +0.023 s  ASIC_DB VLAN created (default STP instance)
+  +0.257 s  CONFIG_DB VLAN_MEMBER|Vlan3004|Ethernet8 (config vlan member add)
+  +0.274 s  ASIC_DB VLAN_MEMBER created
+  +0.324 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3004 stp_instance 3004 (l2d)
+  +0.326 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set (its own instance)
+window (member in the chip before the VLAN's own instance): 0.052 s
+
+## new order, l2d old, Ethernet8 (Vlan3003)
+  +0.000 s  CONFIG_DB VLAN|Vlan3003 (config vlan add)
+  +0.011 s  ASIC_DB VLAN created (default STP instance)
+  +0.142 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3003 stp_instance 3003 (l2d)
+  +0.144 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set (its own instance)
+  +0.432 s  CONFIG_DB VLAN_MEMBER|Vlan3003|Ethernet8 (config vlan member add)
+  +0.453 s  ASIC_DB VLAN_MEMBER created
+window (member in the chip before the VLAN's own instance): 0.000 s
+
+## new order, l2d new, Ethernet8 (Vlan3005)
+  +0.000 s  CONFIG_DB VLAN|Vlan3005 (config vlan add)
+  +0.013 s  ASIC_DB VLAN created (default STP instance)
+  +0.093 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3005 stp_instance 3005 (l2d)
+  +0.098 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set (its own instance)
+  +0.338 s  CONFIG_DB VLAN_MEMBER|Vlan3005|Ethernet8 (config vlan member add)
+  +0.354 s  ASIC_DB VLAN_MEMBER created
+window (member in the chip before the VLAN's own instance): 0.000 s
+
+## old order, l2d new, Ethernet0 (already in the Bridge), run 1 (Vlan3011)
+  +0.000 s  CONFIG_DB VLAN|Vlan3011 (config vlan add)
+  +0.013 s  ASIC_DB VLAN created (default STP instance)
+  +0.262 s  CONFIG_DB VLAN_MEMBER|Vlan3011|Ethernet0 (config vlan member add)
+  +0.272 s  ASIC_DB VLAN_MEMBER created
+  +1.980 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3011 stp_instance 3011 (l2d)
+  +1.986 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set (its own instance)
+window (member in the chip before the VLAN's own instance): 1.714 s
+
+## old order, l2d new, Ethernet0, run 2 (Vlan3012)
+  +0.000 s  CONFIG_DB VLAN|Vlan3012 (config vlan add)
+  +0.023 s  ASIC_DB VLAN created (default STP instance)
+  +0.266 s  CONFIG_DB VLAN_MEMBER|Vlan3012|Ethernet0 (config vlan member add)
+  +0.276 s  ASIC_DB VLAN_MEMBER created
+  +0.968 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3012 stp_instance 3012 (l2d)
+  +0.974 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set (its own instance)
+window (member in the chip before the VLAN's own instance): 0.698 s
+
+## old order, l2d new, Ethernet0, run 3 (Vlan3013)
+  +0.000 s  CONFIG_DB VLAN|Vlan3013 (config vlan add)
+  +0.011 s  ASIC_DB VLAN created (default STP instance)
+  +0.263 s  CONFIG_DB VLAN_MEMBER|Vlan3013|Ethernet0 (config vlan member add)
+  +0.273 s  ASIC_DB VLAN_MEMBER created
+  +1.091 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3013 stp_instance 3013 (l2d)
+  +1.096 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set (its own instance)
+window (member in the chip before the VLAN's own instance): 0.823 s
+
+## new order, l2d new, Ethernet0, run 1 (Vlan3021)
+  +0.000 s  CONFIG_DB VLAN|Vlan3021 (config vlan add)
+  +0.012 s  ASIC_DB VLAN created (default STP instance)
+  +0.112 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3021 stp_instance 3021 (l2d)
+  +0.117 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set (its own instance)
+  +0.343 s  CONFIG_DB VLAN_MEMBER|Vlan3021|Ethernet0 (config vlan member add)
+  +0.356 s  ASIC_DB VLAN_MEMBER created
+window (member in the chip before the VLAN's own instance): 0.000 s
+
+## new order, l2d new, Ethernet0, run 2 (Vlan3022)
+  +0.000 s  CONFIG_DB VLAN|Vlan3022 (config vlan add)
+  +0.014 s  ASIC_DB VLAN created (default STP instance)
+  +0.097 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3022 stp_instance 3022 (l2d)
+  +0.101 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set (its own instance)
+  +0.326 s  CONFIG_DB VLAN_MEMBER|Vlan3022|Ethernet0 (config vlan member add)
+  +0.337 s  ASIC_DB VLAN_MEMBER created
+window (member in the chip before the VLAN's own instance): 0.000 s
+
+## new order, l2d new, Ethernet0, run 3 (Vlan3023)
+  +0.000 s  CONFIG_DB VLAN|Vlan3023 (config vlan add)
+  +0.016 s  ASIC_DB VLAN created (default STP instance)
+  +0.116 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3023 stp_instance 3023 (l2d)
+  +0.124 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set (its own instance)
+  +0.451 s  CONFIG_DB VLAN_MEMBER|Vlan3023|Ethernet0 (config vlan member add)
+  +0.462 s  ASIC_DB VLAN_MEMBER created
+window (member in the chip before the VLAN's own instance): 0.000 s
+
+## swss restart, l2d new before the Bridge check in its quick passes (Vlan4094; t = the chip's VLAN)
+  +0.000 s  ASIC_DB VLAN created (default STP instance)
+  +0.035 s  ASIC_DB VLAN_MEMBER created
+  +0.061 s  ASIC_DB VLAN_MEMBER created
+  +0.168 s  APPL_DB STP_PORT_STATE_TABLE Ethernet0 state 4 (l2d)
+  +0.168 s  APPL_DB STP_PORT_STATE_TABLE Ethernet4 state 0 (l2d)
+  +0.220 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 (l2d)
+  +0.225 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 (l2d)
+  +0.227 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set
+  +1.779 s  APPL_DB STP_PORT_STATE_TABLE Ethernet0 state 1 (l2d)
+  +1.779 s  APPL_DB STP_PORT_STATE_TABLE Ethernet4 state 1 (l2d)
+  (state 4 = StpOrch's forwarding: the kernel's state on a Bridge without STP; l2d's full pass took the Bridge at +1.78 s)
+
+## swss restart, l2d new (Vlan4094)
+  +0.000 s  ASIC_DB VLAN created (default STP instance)
+  +0.012 s  APPL_DB STP_PORT_STATE_TABLE Ethernet0 state 1 (l2d)
+  +0.041 s  ASIC_DB VLAN_MEMBER created
+  +0.065 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 (l2d)
+  +0.067 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 (l2d)
+  +0.072 s  ASIC_DB VLAN SAI_VLAN_ATTR_STP_INSTANCE set
+  +0.085 s  APPL_DB STP_PORT_STATE_TABLE Ethernet4 state 0 (l2d)
+  +0.106 s  ASIC_DB VLAN_MEMBER created
+  +0.150 s  APPL_DB STP_PORT_STATE_TABLE Ethernet4 state 1 (l2d)
+  (state 1 = StpOrch's blocking; mstpd moved the ports to forwarding about 2 s later)
+
+## (a third swss restart, for l2d old, was refused by systemd's start limit; the DX010's syslog has that case: stp-map-boots-20261126.txt)
