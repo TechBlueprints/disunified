@@ -157,6 +157,9 @@ func (f *FixtureRunner) qosWrite(op, key string, fv []string) error {
 // the lldp_med section's "<port> <caps>|- <policy>|-" lines.
 func (f *FixtureRunner) lldpcli(a []string) error {
 	line := strings.Join(a, " ")
+	if len(a) == 6 && a[0] == "configure" && a[1] == "ports" && a[3] == "lldp" && a[4] == "status" {
+		return f.lldpStatus(a[2], a[5])
+	}
 	if len(a) < 6 || a[1] != "ports" || a[3] != "lldp" || a[4] != "custom-tlv" || !strings.Contains(line, "oui 00,12,bb subtype ") {
 		return fmt.Errorf("unmodelled lldpcli %s", line)
 	}
@@ -225,6 +228,40 @@ func (f *FixtureRunner) lldpcli(a []string) error {
 	return nil
 }
 
+// lldpStatus models `configure ports <p> lldp status <s>` in the
+// lldp_status section, in the form the read gives after it (captured on the
+// DX010 2026-11-28, collect-lldp-rx-only.txt: Ethernet20 rx-only). An
+// interface lldpd does not list is refused, as an unmodelled case.
+func (f *FixtureRunner) lldpStatus(port, status string) error {
+	switch status {
+	case "rx-and-tx", "rx-only", "tx-only", "disabled":
+	default:
+		return fmt.Errorf("lldpcli: unknown status %s", status)
+	}
+	sec, ok := sections(f.Fixture)["lldp_status"]
+	if !ok {
+		return fmt.Errorf("unmodelled lldpcli status: the capture has no lldp_status section")
+	}
+	var lines []string
+	found := false
+	for _, l := range strings.Split(sec, "\n") {
+		fs := strings.Fields(l)
+		if len(fs) != 2 {
+			continue
+		}
+		if fs[0] == port {
+			found = true
+			fs[1] = status
+		}
+		lines = append(lines, fs[0]+" "+fs[1])
+	}
+	if !found {
+		return fmt.Errorf("unmodelled lldpcli status for %s: lldpd does not list it", port)
+	}
+	f.UseSection("lldp_status", strings.Join(lines, "\n")+"\n")
+	return nil
+}
+
 // lldpForget models lldpd at a breakout: a port the breakout deletes takes
 // its custom TLVs with it, and a port of the same name made again starts
 // without them (DX010, 2026-11-16: after a 1x100G -> 4x25G[10G] split of
@@ -233,6 +270,7 @@ func (f *FixtureRunner) lldpcli(a []string) error {
 // plan that ran; docs/drivers/breakout.md 16.10). Only with an lldp_med
 // section (an older capture has none).
 func (f *FixtureRunner) lldpForget(gone map[string]bool, added []string) {
+	f.lldpStatusForget(gone, added)
 	sec, ok := sections(f.Fixture)["lldp_med"]
 	if !ok {
 		return
@@ -321,4 +359,33 @@ func (f *FixtureRunner) fdbWaited(port string) error {
 		return fmt.Errorf("exit status 1: %s: static FDB entries still name the port's bridge port after %d s", port, fdbWaitLimit)
 	}
 	return nil
+}
+
+// lldpStatusForget is lldpForget for the lldp_status section: a deleted
+// port leaves lldpd's list, and a port the breakout makes (lane 1's name
+// included) is listed at lldpd's default. Only with the section.
+func (f *FixtureRunner) lldpStatusForget(gone map[string]bool, added []string) {
+	sec, ok := sections(f.Fixture)["lldp_status"]
+	if !ok {
+		return
+	}
+	st := map[string]string{}
+	for _, l := range strings.Split(sec, "\n") {
+		if fs := strings.Fields(l); len(fs) == 2 && !gone[fs[0]] {
+			st[fs[0]] = fs[1]
+		}
+	}
+	for _, a := range added {
+		st[a] = "rx-and-tx"
+	}
+	names := make([]string, 0, len(st))
+	for n := range st {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, n := range names {
+		b.WriteString(n + " " + st[n] + "\n")
+	}
+	f.UseSection("lldp_status", b.String())
 }

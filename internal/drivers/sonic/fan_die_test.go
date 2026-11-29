@@ -61,7 +61,7 @@ func replaceIn(t *testing.T, r *controlRig, re, with string) {
 }
 
 // With 0017's marker the Quiet table has a sixth input, the helper's file:
-// full at fan_die_full (95 unless set), the chip sensor's span under it,
+// full at fan_die_full (100 unless set), the chip sensor's span under it,
 // the same hysteresis, and an age of 30 s on it alone. The operator's die
 // limit moves only the die's ramp; the operator's chip ramp moves its span.
 func TestFanDieTable(t *testing.T) {
@@ -69,10 +69,10 @@ func TestFanDieTable(t *testing.T) {
 		options          map[string]string
 		mins, maxs, mpwm string
 	}{
-		"the driver's own":      {nil, "41+41+61+61+61+86", "50+50+70+70+70+95", "64"},
-		"Clint's floor":         {map[string]string{"fan_floor_quiet": "20"}, "41+41+61+61+61+86", "50+50+70+70+70+95", "51"},
+		"the driver's own":      {nil, "41+41+61+61+61+91", "50+50+70+70+70+100", "64"},
+		"Clint's floor":         {map[string]string{"fan_floor_quiet": "20"}, "41+41+61+61+61+91", "50+50+70+70+70+100", "51"},
 		"the die full at 101":   {map[string]string{"fan_die_full": "101"}, "41+41+61+61+61+92", "50+50+70+70+70+101", "64"},
-		"a chip ramp of 58-66":  {map[string]string{"fan_ramp_quiet": "58-66"}, "42+42+58+62+62+87", "50+50+66+70+70+95", "64"},
+		"a chip ramp of 58-66":  {map[string]string{"fan_ramp_quiet": "58-66"}, "42+42+58+62+62+92", "50+50+66+70+70+100", "64"},
 		"the die's lowest, 86":  {map[string]string{"fan_die_full": "86"}, "41+41+61+61+61+77", "50+50+70+70+70+86", "64"},
 		"the die's highest 105": {map[string]string{"fan_die_full": "105 C"}, "41+41+61+61+61+96", "50+50+70+70+70+105", "64"},
 	} {
@@ -93,7 +93,7 @@ func TestFanDieTable(t *testing.T) {
 }
 
 // fan_die_full is whole degrees from 86 to 105: anything else refuses the
-// device's start with the reason, and nothing assumes 95 but the default.
+// device's start with the reason, and nothing assumes 100 but the default.
 func TestFanDieOption(t *testing.T) {
 	for _, v := range []string{"85", "106", "0", "-95", "95.5", "ninety", "95F"} {
 		c := NewCollector(nil)
@@ -208,7 +208,7 @@ func TestFanDieFirstWrite(t *testing.T) {
 		`docker exec pmon grep -q '^SENSORAGE=1$' /usr/sbin/fancontrol || {`,
 		`for i in $(seq 40); do if docker exec pmon sh -c 'set -- $(cat `+fanDieFile+` 2>/dev/null) && [ "$2" -gt 0 ] && [ $(( $(date +%s) - $1 )) -le 30 ]'`,
 		`docker exec pmon grep -q '^MULTISENSOR=1$' /usr/sbin/fancontrol || {`,
-		`vals = {"FCTEMPS":"`+fanSixFiles+`","MAXAGE":"0+0+0+0+0+30","MAXTEMP":"50+50+70+70+70+95","MINPWM":"51","MINSTOP":"51","MINTEMP":"41+41+61+61+61+86","THYST":"1+1+1+1+1+2"}`,
+		`vals = {"FCTEMPS":"`+fanSixFiles+`","MAXAGE":"0+0+0+0+0+30","MAXTEMP":"50+50+70+70+70+100","MINPWM":"51","MINSTOP":"51","MINTEMP":"41+41+61+61+61+91","THYST":"1+1+1+1+1+2"}`,
 		`docker exec pmon supervisorctl restart fancontrol`,
 	)
 	for _, w := range want {
@@ -231,7 +231,7 @@ func TestFanDieFirstWrite(t *testing.T) {
 	}
 	for _, w := range []string{
 		"sonic fan mode quiet: the switch chip's temperature input: " + asicTempPath + ", " + asicTempUnitPath + ", ASIC_SENSORS|ASIC_SENSORS_POLLER_INTERVAL interval 10 in the saved config, ASIC_SENSORS|ASIC_SENSORS_POLLER_STATUS admin_status enable in the saved config, disunified-asic-temp running",
-		"sonic fan mode quiet: fancontrol-F2B FCTEMPS " + fanSixFiles + " MINTEMP 41+41+61+61+61+86 MAXTEMP 50+50+70+70+70+95 THYST 1+1+1+1+1+2 MAXAGE 0+0+0+0+0+30 MINSTOP 51 MINPWM 51 on every PWM",
+		"sonic fan mode quiet: fancontrol-F2B FCTEMPS " + fanSixFiles + " MINTEMP 41+41+61+61+61+91 MAXTEMP 50+50+70+70+70+100 THYST 1+1+1+1+1+2 MAXAGE 0+0+0+0+0+30 MINSTOP 51 MINPWM 51 on every PWM",
 	} {
 		if !strings.Contains(r.log.String(), w) {
 			t.Errorf("log lacks %q: %s", w, r.log)

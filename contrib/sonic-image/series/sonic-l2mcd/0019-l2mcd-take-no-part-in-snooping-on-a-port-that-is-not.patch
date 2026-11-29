@@ -1,0 +1,798 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Clint Goudie-Nice <clint-goudie-nice@example.net>
+Date: Wed, 25 Nov 2026 23:30:00 -0700
+Subject: [PATCH] l2mcd: take no part in snooping on a port that is not
+ forwarding
+
+l2mcd receives IGMP and MLD on a per-port AF_PACKET socket (ETH_P_ALL)
+and sends them with a raw socket on the port's own netdev. Both paths
+are outside the kernel bridge, so the bridge's STP port state does not
+apply to them, and a frame the CPU sends to a port is not held by the
+chip's STP check either. The chip's IGMP trap delivers what arrives on
+a blocking port. l2mcd never read STP state (PORT_ATTR.stp_state in
+l2mcd_ipc.h is declared and never set or read), so on a switch running
+STP a blocking port took full part in snooping: a query that arrived on
+it made it a router port, a report made it a group member (and the
+router port is a member of every L2MC group in the chip), and l2mcd
+forwarded both out of the other ports, while every query and report
+from those ports was forwarded out of the blocking one. A neighbour
+without STP that is cabled to two ports of the switch then receives its
+own queries and reports back.
+
+Found on a Celestica DX010 (community SONiC 202511, mstpd in RSTP mode):
+a 25G link to the gateway beside a LAG to it, held blocking by mstpd
+throughout, became a router port 18 s after it came up and a member of
+the groups the gateway itself reported, and the gateway logged its own
+source MAC coming back on both of its ports in bursts about 250 s apart.
+Ordinary traffic was held.
+
+The state is the kernel bridge port's (BR_STATE_*): the STP daemon sets
+it and SONiC's STP glue copies it into the chip, and the bridge
+announces each change in an AF_BRIDGE RTM_NEWLINK (IFLA_PROTINFO,
+IFLA_BRPORT_STATE) on the RTNLGRP_LINK group l2mcd's netlink socket
+already joins. l2mcd now keeps each netdev's state from those messages
+(RTM_DELLINK: no state), reads every bridge port's state with an
+AF_BRIDGE RTM_GETLINK dump at start, right after it subscribes, and
+again when its socket reports ENOBUFS, and gives the socket a 4 MB
+buffer. l2mcd_parseRtattr() masks NLA_F_NESTED off an attribute's type;
+the kernel sets it on IFLA_PROTINFO, so the nested state was never
+reachable before.
+
+A port's oper state in the port tree is now its link (the new `link`
+field) and, unless it is a LAG member, its bridge port forwarding.
+Learning is not forwarding. A LAG member follows its link: its frames
+are mapped to the LAG (l2mcd_kif_to_rx_if()) and sent as the LAG's, so
+the LAG's bridge port state decides for its members. A change of either
+reaches the protocol through the link-state path
+(l2mcd_port_state_notify_handler()): a port that stops forwarding loses
+its learned groups and its router-port entry as at a link-down, in
+l2mcd and in APPL_DB, so the chip's L2MC members on it go too; when it
+forwards again its static groups and static router port are replayed,
+as at a link-up, and nothing learned comes back until it is heard
+again. The link-status notification to STATE_DB stays the link's.
+
+- Receive: a frame from a port that is not forwarding is dropped before
+  it is parsed (l2mcd_rx_port_ok(), in l2mcd_recv_igmp_msg() and
+  l2mcd_recv_mld_msg()): no group, no router port, nothing forwarded.
+  Counted as not-fwd in l2mcd_ctl's receive statistics, logged at INFO.
+- Send: l2mcd_send_pkt() and l2mcd_fwd_pkt() send nothing out of a port
+  that is not forwarding (l2mcd_tx_port_ok(); tx-not-fwd), which holds
+  every flood loop above them. A VLAN-wide send through the VLAN netdev
+  leaves through the kernel bridge, which already sends nothing out of a
+  port that is not forwarding.
+- Static entries: their IPC gates take the link alone
+  (is_interface_link_up()), so a static group or router port configured
+  while the port has link but does not forward is kept; it is not made
+  (mcgrp_notify_l2_staticGroup_change() writes no member, in l2mcd or in
+  APPL_DB, and sends no report for a port that is not up;
+  mld_snooping_mrouter_if_set_api() makes no router port) until the port
+  forwards and the replay makes it.
+- A port whose state is not known (not, or not yet, a bridge port) is
+  not forwarding. A bridge without STP holds every port with link
+  forwarding, so snooping without STP (no STP daemon, a stock image)
+  works as before, with no special case.
+- The state is per port, not per VLAN: the STP daemons this has been
+  built for (mstpd in RSTP mode) hold one state per port, and the kernel
+  bridge keeps per-VLAN states only in its MST mode.
+
+l2mcd_ctl's port dump shows each port's link and bridge port state.
+
+The l2mcd fuzz harness's stp-* cases (disunified contrib/sonic-image
+l2mcd-fuzz) run the daemon's own netlink socket and handler against a
+kernel bridge in the harness's network namespace: a port that is not
+forwarding hears a query and a report (IGMP, MLD), is sent a query and
+l2mcd's own general query, is made a static router port and a static
+member, stops forwarding while it is a member and a router port, and
+leaves the bridge. The tree before this change fails all nine; with it
+they pass, and so do the cases without STP and every earlier case.
+---
+ include/l2mcd.h       |  41 +++++++-
+ port/l2mcd_cli.c      |  12 ++-
+ port/l2mcd_mld_port.c |  25 +++++
+ port/l2mcd_system.c   | 211 +++++++++++++++++++++++++++++++++++-------
+ port/l2mcd_utils.c    | 166 ++++++++++++++++++++++++++++++---
+ port/mld_pkt.c        |  10 ++
+ 6 files changed, 415 insertions(+), 50 deletions(-)
+
+diff --git a/include/l2mcd.h b/include/l2mcd.h
+index 73af938..7764957 100644
+--- a/include/l2mcd.h
++++ b/include/l2mcd.h
+@@ -188,8 +188,10 @@ typedef struct l2mcd_if_tree_s
+     uint32_t ifid;
+     int sock_fd;
+     char iname[L2MCD_IFNAME_SIZE];
+-    int oper;
++    int oper;       /* the port takes part in snooping: link up and, unless it is a
++                     * LAG member, its kernel bridge port forwarding (l2mcd_if_forwarding) */
+     int po_id;
++    int link;       /* the netdev's link (IFF_RUNNING) as last reported */
+     int rx_pkts;
+     uint32_t sock_pkts;
+     uint32_t sock_drops;
+@@ -226,6 +228,8 @@ typedef struct
+     uint32_t malformed_igmp;    /* dropped: lengths or records past the packet */
+     uint32_t malformed_mld;
+     uint32_t mld_off;           /* IPv6 frames on a VLAN without MLD snooping, or not ICMPv6 */
++    uint32_t not_fwd;           /* IGMP/MLD received on a port that is not forwarding */
++    uint32_t tx_not_fwd;        /* IGMP/MLD not sent: the port is not forwarding */
+ } L2MCD_RX_SOCK_STATS;
+ 
+ typedef struct L2MCD_CONTEXT {
+@@ -335,6 +339,8 @@ extern L2MCD_CONTEXT l2mcd_context;
+ #define g_rx_stats_malformed_mld          l2mcd_context.rx_stats.malformed_mld
+ #define g_rx_stats_mld_off                l2mcd_context.rx_stats.mld_off
+ #define g_rx_stats_inv_tags               l2mcd_context.rx_stats.inv_tags
++#define g_rx_stats_not_fwd                l2mcd_context.rx_stats.not_fwd
++#define g_tx_stats_not_fwd                l2mcd_context.rx_stats.tx_not_fwd
+ #define g_portdb_pending_count            l2mcd_context.portdb_pending_count
+ #define g_port_init_done                  l2mcd_context.port_init_done
+ 
+@@ -454,6 +460,39 @@ void portdb_insert_addr_ipv4_list(L2MCD_AVL_TREE *portdb_tree, UINT32 port_index
+ void portdb_insert_addr_ipv6_list(L2MCD_AVL_TREE *portdb_tree, UINT32 port_index,
+                      IPV6_ADDRESS *ipaddress, UINT8 prefix_length, VRF_INDEX vrf_index, UINT32 flags);
+ int l2mcd_portstate_update(int kif, int state, char *iname);
++
++/* Spanning tree (sonic-l2mcd 0019). l2mcd receives and sends IGMP/MLD on the
++ * ports' own netdevs, outside the kernel bridge and the chip's STP check, so
++ * it must hold itself to the ports' STP state. The state is the kernel bridge
++ * port's (BR_STATE_*), which the STP daemon sets and which SONiC's STP glue
++ * copies into the chip; l2mcd reads it from the AF_BRIDGE link messages on the
++ * netlink socket it already has, and from a dump at start and after a lost
++ * message. A port takes part in snooping only while it is forwarding: frames
++ * from any other port are dropped before they are parsed, nothing is sent out
++ * of one, and a port that stops forwarding loses its groups and router-port
++ * entry as at a link-down (they come back, with its static entries, when it
++ * forwards again). A bridge without STP holds every port with link
++ * forwarding, so snooping without STP is as before. A port whose state is not
++ * known (not, or not yet, a bridge port) is not forwarding. A LAG member
++ * follows its link: its frames are taken, and sent, as the LAG's, whose
++ * bridge port state decides. The state is per port, not per VLAN: the STP
++ * daemons SONiC runs (mstpd in RSTP mode under disunified-l2d) hold one state
++ * for every VLAN of a port. */
++#define L2MCD_STP_STATE
++#define L2MCD_BRSTATE_UNKNOWN (-1)
++struct nlmsghdr;
++int l2mcd_brport_state(uint32_t kif);
++const char *l2mcd_brport_state_name(int state);
++void l2mcd_brport_set(uint32_t kif, int state);
++void l2mcd_brport_clear_all(void);
++int l2mcd_if_forwarding(l2mcd_if_tree_t *t);
++void l2mcd_port_reevaluate(uint32_t kif, const char *why);
++void l2mcd_port_reevaluate_all(const char *why);
++int l2mcd_rx_port_ok(int afi, uint32_t vid, l2mcd_if_tree_t *t);
++int l2mcd_tx_port_ok(l2mcd_if_tree_t *t, uint32_t vid);
++int is_interface_link_up(char *ifname);
++void l2mcd_nl_link_msg(struct nlmsghdr *h, int dump);
++int l2mcd_brport_resync(void);
+ int l3_time_freq_init(void);
+ int l2mcd_port_list_update(char *pnames, int oper_state, int is_add);
+ void l2mcsyncd_send_notify(char *type, char *option, char *param);
+diff --git a/port/l2mcd_cli.c b/port/l2mcd_cli.c
+index 439bbf9..b13b61c 100644
+--- a/port/l2mcd_cli.c
++++ b/port/l2mcd_cli.c
+@@ -80,7 +80,7 @@ void l2mcd_dump_portdb_tree(int id)
+     if (id) L2MCD_CLI_PRINT("\nIF to KIF Tree:");
+     else L2MCD_CLI_PRINT("\nKIF to IF Tree:");
+     L2MCD_CLI_PRINT("========================================================================================================================");
+-    L2MCD_CLI_PRINT("  Interface           Po          ifindex   Kif  Oper  EventPtr   RxPkts  Sk:Id  Sk:Tpkts/Ipkts/Tdrops/Idrops");
++    L2MCD_CLI_PRINT("  Interface           Po          ifindex   Kif  Oper  EventPtr   RxPkts  Sk:Id  Sk:Tpkts/Ipkts/Tdrops/Idrops  Link STP");
+     L2MCD_CLI_PRINT("=========================================================================================================================");
+     for (l2mcd_if_tree = M_AVLL_FIRST(l2mcd_kif_if_tree); l2mcd_if_tree; l2mcd_if_tree = M_AVLL_NEXT(l2mcd_kif_if_tree, l2mcd_if_tree->node))
+     {
+@@ -91,11 +91,12 @@ void l2mcd_dump_portdb_tree(int id)
+             l2mcd_if_tree->sock_pkts +=lStats.tp_packets;
+             l2mcd_if_tree->sock_drops+=lStats.tp_drops;
+         }
+-        L2MCD_CLI_PRINT("%14s %14s      %5d %5d %s %10p %5d %5d %d/%d/%d/%d ", 
++        L2MCD_CLI_PRINT("%14s %14s      %5d %5d %s %10p %5d %5d %d/%d/%d/%d  %s %s", 
+           l2mcd_if_tree->iname,  l2mcd_if_tree->po_id ? portdb_get_ifname_from_portindex(l2mcd_if_tree->po_id):" ",
+           l2mcd_if_tree->ifid, l2mcd_if_tree->kif, l2mcd_if_tree->oper?"UP  ":"DOWN", 
+           l2mcd_if_tree->igmp_rx_event, l2mcd_if_tree->rx_pkts, l2mcd_if_tree->sock_fd,l2mcd_if_tree->sock_pkts, lStats.tp_packets,  
+-          l2mcd_if_tree->sock_drops,lStats.tp_drops);
++          l2mcd_if_tree->sock_drops,lStats.tp_drops, l2mcd_if_tree->link ? "up  " : "down",
++          l2mcd_if_tree->po_id ? "(LAG)" : l2mcd_brport_state_name(l2mcd_brport_state(l2mcd_if_tree->kif)));
+     }
+     L2MCD_CLI_PRINT("=========================================================================");
+ }
+@@ -435,9 +436,10 @@ void l2mcd_print_global_var()
+ 	L2MCD_CLI_PRINT("Global Config Version=%d",gIgmp.cfg_version);
+ 	L2MCD_CLI_PRINT("Snooping Vlan Count=%d",gIgmp.mld_snp_vlan_count);
+ 	L2MCD_CLI_PRINT("Global Mac=0x%x:0x%x:0x%x:0x%x:0x%x:0x%x",gIgmp.mac[0],gIgmp.mac[1],gIgmp.mac[2],gIgmp.mac[3],gIgmp.mac[4],gIgmp.mac[5]);
+-	L2MCD_CLI_PRINT("Pkt Recv-Stats: Total:%d igmp:%d, pim:%d, non-igmp:%d, no_aux:%d, no_tag:%d, inv-tag:%d, malformed-igmp:%u, malformed-mld:%u, non-mld:%u, mld-off:%u",
++	L2MCD_CLI_PRINT("Pkt Recv-Stats: Total:%d igmp:%d, pim:%d, non-igmp:%d, no_aux:%d, no_tag:%d, inv-tag:%d, malformed-igmp:%u, malformed-mld:%u, non-mld:%u, mld-off:%u, not-fwd:%u, tx-not-fwd:%u",
+ 		 g_rx_stats_tot_pkts, g_rx_stats_igmp_pkts, g_rx_stats_pim_pkts, g_rx_stats_non_igmp_pkts,  g_rx_stats_no_aux, g_rx_stats_no_tag, g_rx_stats_inv_tags,
+-		 g_rx_stats_malformed_igmp, g_rx_stats_malformed_mld, g_rx_stats_non_mld_pkts, g_rx_stats_mld_off);
++		 g_rx_stats_malformed_igmp, g_rx_stats_malformed_mld, g_rx_stats_non_mld_pkts, g_rx_stats_mld_off,
++		 g_rx_stats_not_fwd, g_tx_stats_not_fwd);
+     L2MCD_CLI_PRINT("Log Level : %d, Flags: vlanlog_to_syslog:%d, vlanlog_mask:0x%x, vlan_dbg_log_all:%d g_l2mcd_pkt_fp:%p",
+      g_curr_dbg_level, g_l2mcd_vlan_dbg_to_sys_log,g_l2mcd_vlan_log_mask,g_l2mcd_dbg_vlan_log_all,g_l2mcd_pkt_fp);
+     L2MCD_CLI_PRINT("g_portdb_pending_count:%d, libev_no_of_sockets:%d",g_portdb_pending_count,g_l2mcd_stats_libev_no_of_sockets);
+diff --git a/port/l2mcd_mld_port.c b/port/l2mcd_mld_port.c
+index fff66f8..67476db 100644
+--- a/port/l2mcd_mld_port.c
++++ b/port/l2mcd_mld_port.c
+@@ -265,6 +265,8 @@ int mld_if_set_version_api(int vrf_index, uint32_t vid, int version, int afi,uin
+ 	return 0; 
+ }
+ 
++int is_interface_up(char *ifname);
++
+ int mld_snooping_mrouter_if_set_api(int vid, int iftype, char *ifname, int enable, uint8_t afi, uint8_t type)
+ {
+ 	ifindex_t ifindex = 0;
+@@ -305,6 +307,14 @@ int mld_snooping_mrouter_if_set_api(int vid, int iftype, char *ifname, int enabl
+ 		return (MLD_SUCCESS);
+ 	}
+ 
++	if (enable && !is_interface_up(if_name))
++	{
++		/* kept (the pending list above), not made: a port that is not
++		 * forwarding is no router port; mld_protocol_port_state_notify()
++		 * makes it when the port forwards (L2MCD_STP_STATE) */
++		L2MCD_VLAN_LOG_INFO(vid, "%s:%d:[vlan:%d] static mrouter %s kept: the port is not forwarding", FN, LN, vid, if_name);
++		return (MLD_SUCCESS);
++	}
+ 	if (mld_vdb_vlan_is_present_in_protocol(vlan_node, afi))
+ 	{
+ 		mld_proto_snooping_mrouter_if_set_api(vlan_node,
+@@ -1644,6 +1654,21 @@ mcgrp_notify_l2_staticGroup_change(UINT32 afi,
+         L2MCD_LOG_NOTICE("%s port:%d vport NULL port:%d", FN, vir_port_id,phy_port_id);
+ 		return;
+     }
++    if (insert_flag)
++    {
++        MCGRP_PORT_ENTRY *pport = mcgrp_find_phy_port_entry(mcgrp, mcgrp_vport, phy_port_id);
++
++        if (!pport || !pport->is_up)
++        {
++            /* kept (the port tree above), not made: a port that is not up --
++             * one that has link but is not forwarding (L2MCD_STP_STATE) -- gets
++             * no member, in l2mcd or in APPL_DB, and sends no report;
++             * mld_static_grp_replay_confg() makes it when the port comes up */
++            L2MCD_VLAN_LOG_INFO(vir_port_id, "%s:%d static %s on port %d kept: the port is not up",
++                                FN, LN, mcast_print_addr(group_addr), phy_port_id);
++            return;
++        }
++    }
+     // Join is equivalent to a EXCL none; Leave is equivalent to INCL none
+     mcgrp_action = (insert_flag ? IS_EXCL : TO_INCL);
+     mcgrp_update_l2_static_group(mcgrp, mcgrp_vport, mcgrp_entry, mcgrp_action, phy_port_id);
+diff --git a/port/l2mcd_system.c b/port/l2mcd_system.c
+index bfd144d..c4786d1 100644
+--- a/port/l2mcd_system.c
++++ b/port/l2mcd_system.c
+@@ -345,6 +345,17 @@ void l2mcd_igmp_process_remote_mrouter (
+     return;
+ }
+ 
++/* The port's link alone, whatever its spanning tree state: the gate for
++ * static entries, which are kept for a port that is not forwarding and come
++ * back when it forwards (mld_protocol_port_state_notify()), as they do for a
++ * port whose link comes up. is_interface_up() is link and spanning tree. */
++int is_interface_link_up(char *ifname)
++{
++    l2mcd_if_tree_t *t = l2mcd_kif_to_if(if_nametoindex(ifname));
++
++    return t && t->link == TRUE;
++}
++
+ int is_interface_up(char *ifname)
+ {
+     uint32_t kif;
+@@ -864,7 +875,7 @@ static void l2mcd_process_ipc_msg(L2MCD_IPC_MSG *msg, int len, struct sockaddr_u
+             L2MCD_LOG_NOTICE("%s:%d:[vlan:%d] MROUTER IPC rx op:%d cnt:%d afi:%d msg_len:%u port[0]:%s vlan_node:%p",
+                     FN, LN, vlan_id, data->op_code, data->count, afi, msg->msg_len,
+                     data->ports[0].pnames, (void *)vlan_node);
+-            if (!is_interface_up(data->ports[0].pnames))
++            if (!is_interface_link_up(data->ports[0].pnames))
+             {
+                 L2MCD_LOG_NOTICE("Interface %s is not up or not in vlan %d", data->ports[0].pnames, data->vlan_id);
+                 break;
+@@ -961,7 +972,7 @@ static void l2mcd_process_ipc_msg(L2MCD_IPC_MSG *msg, int len, struct sockaddr_u
+             afi = data->afi;
+             vlan_id = data->vlan_id;
+             vlan_node = mld_vdb_vlan_get(vlan_id, MLD_VLAN);
+-            if (!is_interface_up(data->ports[0].pnames))
++            if (!is_interface_link_up(data->ports[0].pnames))
+             {
+                 L2MCD_LOG_NOTICE("Interface %s is not up or not in vlan %d", data->ports[0].pnames, data->vlan_id);
+                 break;
+@@ -1422,13 +1433,156 @@ void l2mcd_parseRtattr(struct rtattr *tb[], int max, struct rtattr *rta, int len
+ {
+     memset(tb, 0, sizeof(struct rtattr *) * (max + 1));
+     while (RTA_OK(rta, len)) {  
+-        if (rta->rta_type <= max) {
+-            tb[rta->rta_type] = rta; 
++        /* the kernel sets NLA_F_NESTED on a nested attribute's type
++         * (IFLA_PROTINFO in an AF_BRIDGE message): the type is what is left */
++        unsigned short type = rta->rta_type & NLA_TYPE_MASK;
++        if (type <= max) {
++            tb[type] = rta; 
+         }
+         rta = RTA_NEXT(rta,len);  
+     }
+ }
+ 
++/*
++ * l2mcd_nl_link_msg - one RTM_NEWLINK/RTM_DELLINK, from the netlink socket or
++ * from l2mcd_brport_resync()'s dump (dump: only the bridge port states and the
++ * links of ports l2mcd already has).
++ *
++ * An AF_BRIDGE message is a bridge port's: its IFLA_PROTINFO carries the port's
++ * STP state (IFLA_BRPORT_STATE), and RTM_DELLINK means the netdev left the
++ * bridge. A netdev deleted (RTM_DELLINK of any family) has no state either.
++ */
++void l2mcd_nl_link_msg(struct nlmsghdr *h, int dump)
++{
++    struct ifinfomsg *ifi;
++    struct rtattr *tb[IFLA_MAX + 1];
++    struct rtattr *pt[IFLA_BRPORT_MAX + 1];
++    int if_up=0;
++    int if_run=0;
++    char *ifName=NULL;
++    int len, old, st = -2;  /* -2: this message says nothing of the bridge port */
++
++    if (h->nlmsg_len < NLMSG_LENGTH(sizeof(*ifi)))
++    {
++        L2MCD_LOG_NOTICE("NL sock msg_len:%d too short", h->nlmsg_len);
++        return;
++    }
++    ifi = (struct ifinfomsg*) NLMSG_DATA(h);
++    len = h->nlmsg_len - NLMSG_LENGTH(sizeof(*ifi));
++    l2mcd_parseRtattr(tb, IFLA_MAX, IFLA_RTA(ifi), len);
++    if (tb[IFLA_IFNAME]) ifName = (char*)RTA_DATA(tb[IFLA_IFNAME]);
++    if_up = (ifi->ifi_flags & IFF_UP)? 1:0;
++    if_run= (ifi->ifi_flags & IFF_RUNNING)? 1:0;
++
++    if (h->nlmsg_type == RTM_DELLINK)
++    {
++        st = L2MCD_BRSTATE_UNKNOWN;
++    }
++    else if (ifi->ifi_family == AF_BRIDGE && tb[IFLA_PROTINFO])
++    {
++        /* the bridge's own message (br_ifinfo_notify(): mstpd's writes, the
++         * kernel's link-up and link-down states, a port joining) */
++        l2mcd_parseRtattr(pt, IFLA_BRPORT_MAX, RTA_DATA(tb[IFLA_PROTINFO]), RTA_PAYLOAD(tb[IFLA_PROTINFO]));
++        if (pt[IFLA_BRPORT_STATE] && RTA_PAYLOAD(pt[IFLA_BRPORT_STATE]) >= 1)
++            st = *(uint8_t *)RTA_DATA(pt[IFLA_BRPORT_STATE]);
++    }
++    if (st != -2 && ifi->ifi_index > 0)
++    {
++        old = l2mcd_brport_state(ifi->ifi_index);
++        l2mcd_brport_set(ifi->ifi_index, st);
++        if (old != st && ifName && (strstr(ifName, "PortChannel") || strstr(ifName, "Ethernet")))
++            L2MCD_LOG_INFO("%s: bridge port %s -> %s%s", ifName, l2mcd_brport_state_name(old),
++                           l2mcd_brport_state_name(st), dump ? " (dump)" : "");
++    }
++
++    L2MCD_LOG_DEBUG("IF Event: %s type:%d family:%d up:%d if_run:%d index:%d stp:%d",
++                    ifName, h->nlmsg_type, ifi->ifi_family, if_up, if_run, ifi->ifi_index, st);
++    if (h->nlmsg_type == RTM_NEWLINK && ifName && g_port_init_done &&
++        (strstr((char*)ifName, "PortChannel") || strstr((char*)ifName, "Ethernet")) &&
++        (!dump || l2mcd_kif_to_if(ifi->ifi_index)))
++    {
++        l2mcd_portstate_update(ifi->ifi_index, if_run, ifName);     /* link and spanning tree */
++        return;
++    }
++    if (st != -2)
++        l2mcd_port_reevaluate(ifi->ifi_index, h->nlmsg_type == RTM_DELLINK ? "(no bridge port)" : "(spanning tree)");
++}
++
++/*
++ * l2mcd_brport_resync - every bridge port's STP state, from a dump: at start,
++ * and when the netlink socket lost messages (ENOBUFS), since a lost message may
++ * have been a port's state. States not in the dump are forgotten (unknown, so
++ * not forwarding) before it is read.
++ */
++int l2mcd_brport_resync(void)
++{
++    struct {
++        struct nlmsghdr n;
++        struct ifinfomsg i;
++    } req;
++    struct sockaddr_nl sa;
++    static uint8_t buf[32768];
++    struct nlmsghdr *h;
++    ssize_t len;
++    int fd, done = 0, ports = 0;
++
++    fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
++    if (fd < 0)
++    {
++        L2MCD_LOG_ERR("%s: netlink socket: %s (bridge port states unknown: not forwarding)", FN, strerror(errno));
++        return -1;
++    }
++    {
++        struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };   /* a dump answers at once */
++        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++    }
++    memset(&sa, 0, sizeof(sa));
++    sa.nl_family = AF_NETLINK;
++    memset(&req, 0, sizeof(req));
++    req.n.nlmsg_len = NLMSG_LENGTH(sizeof(struct ifinfomsg));
++    req.n.nlmsg_type = RTM_GETLINK;
++    req.n.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
++    req.n.nlmsg_seq = 1;
++    req.i.ifi_family = AF_BRIDGE;
++    struct iovec iov = { .iov_base = &req, .iov_len = req.n.nlmsg_len };
++    struct msghdr mh = { .msg_name = &sa, .msg_namelen = sizeof(sa), .msg_iov = &iov, .msg_iovlen = 1 };
++    if (sendmsg(fd, &mh, 0) < 0)
++    {
++        L2MCD_LOG_ERR("%s: bridge port dump: %s (states unknown: not forwarding)", FN, strerror(errno));
++        close(fd);
++        return -1;
++    }
++    l2mcd_brport_clear_all();
++    while (!done)
++    {
++        len = recv(fd, buf, sizeof(buf), 0);
++        if (len < 0)
++        {
++            if (errno == EINTR)
++                continue;
++            L2MCD_LOG_ERR("%s: bridge port dump: %s", FN, strerror(errno));
++            break;
++        }
++        for (h = (struct nlmsghdr *)buf; NLMSG_OK(h, len); h = NLMSG_NEXT(h, len))
++        {
++            if (h->nlmsg_type == NLMSG_DONE || h->nlmsg_type == NLMSG_ERROR)
++            {
++                done = 1;
++                break;
++            }
++            if (h->nlmsg_type == RTM_NEWLINK)
++            {
++                l2mcd_nl_link_msg(h, TRUE);
++                ports++;
++            }
++        }
++    }
++    close(fd);
++    L2MCD_LOG_NOTICE("%s: %d bridge port states read", FN, ports);
++    l2mcd_port_reevaluate_all("(bridge port dump)");
++    return 0;
++}
++
+ /*
+  * l2mcd_nl_msg - Netlink Message handler 
+  */
+@@ -1440,11 +1594,6 @@ void l2mcd_nl_msg(evutil_socket_t fd, short what, void *arg)
+     struct msghdr msg = {0};
+             
+     struct nlmsghdr *h;
+-    struct ifinfomsg *ifi; 
+-    struct rtattr *tb[IFLA_MAX + 1];
+-    int if_up=0;
+-    int if_run=0;
+-    char *ifName=NULL;
+     ssize_t status=0;
+ 
+     memset(&nl_sa, 0, sizeof(nl_sa));
+@@ -1458,33 +1607,21 @@ void l2mcd_nl_msg(evutil_socket_t fd, short what, void *arg)
+     status = recvmsg(fd, &msg, 0);
+     if (status <0) 
+     {
++        if (errno == ENOBUFS)
++        {
++            /* link messages were lost: a port's STP state among them, perhaps */
++            L2MCD_LOG_NOTICE("%s: netlink messages lost (ENOBUFS): reading every bridge port state", FN);
++            l2mcd_brport_resync();
++            return;
++        }
+         L2MCD_VLAN_LOG_INFO(4095, "%s:%d  event Received status %li invalid", FN, LN, status);
+         return;
+     }
+-    for (h = (struct nlmsghdr*)buf; status >= (ssize_t)sizeof(*h); ) 
++    for (h = (struct nlmsghdr*)buf; NLMSG_OK(h, status); h = NLMSG_NEXT(h, status))
+     {
+         L2MCD_VLAN_LOG_DEBUG(4095, "NL event Received %d", h->nlmsg_type);
+-        if (h->nlmsg_type == RTM_NEWLINK)
+-        {
+-            if (h->nlmsg_len<0) 
+-            {
+-                L2MCD_LOG_NOTICE("NL sock msg_len:%d  len:%d",h->nlmsg_len, status);
+-                continue;
+-            } 
+-            ifi = (struct ifinfomsg*) NLMSG_DATA(h);
+-            l2mcd_parseRtattr(tb, IFLA_MAX, IFLA_RTA(ifi), h->nlmsg_len);
+-
+-            if (tb[IFLA_IFNAME]) ifName = (char*)RTA_DATA(tb[IFLA_IFNAME]); 
+-            if_up = (ifi->ifi_flags & IFF_UP)? 1:0;
+-            if_run= (ifi->ifi_flags & IFF_RUNNING)? 1:0;
+-            L2MCD_LOG_DEBUG("IF Event: %s up:%d if_run:%d index:%d", ifName, if_up, if_run, ifi->ifi_index);  
+-            if (ifName && g_port_init_done && (strstr((char*)ifName, "PortChannel") || strstr((char*)ifName, "Ethernet")))
+-            {
+-                l2mcd_portstate_update(ifi->ifi_index, if_run, ifName);
+-            }
+-        }
+-        status -= NLMSG_ALIGN(h->nlmsg_len);
+-        h = (struct nlmsghdr*)((char*)h + NLMSG_ALIGN(h->nlmsg_len));
++        if (h->nlmsg_type == RTM_NEWLINK || h->nlmsg_type == RTM_DELLINK)
++            l2mcd_nl_link_msg(h, FALSE);
+     }
+     return; 
+ }
+@@ -1709,6 +1846,8 @@ void l2mcd_recv_igmp_msg(evutil_socket_t fd, short what, void *arg)
+                     L2MCD_LOG_NOTICE("%s unknown RX interface :kif:%d iname:%d",FN, rx_sa[i].sll_ifindex,iname1);
+                     continue;
+                 }
++                if (!l2mcd_rx_port_ok(L2MCD_IPV4_AFI, vid, l2mcd_if_tree))
++                    continue;   /* not forwarding: nothing learned, nothing forwarded */
+                 ip_param->rx_phy_port_number = l2mcd_if_tree->ifid;// l2mcd_if_tree1->po_id ? l2mcd_if_tree1->po_id:l2mcd_if_tree->ifid;
+                 l2mcd_if_tree->rx_pkts++;
+                 pkt_len = l2mcd_pkt_rx_batch_proc ? mmsg[i].msg_len : len;
+@@ -2009,6 +2148,8 @@ void l2mcd_recv_mld_msg(evutil_socket_t fd, short what, void *arg)
+             L2MCD_LOG_NOTICE("%s unknown RX interface :kif:%d iname:%d", FN, rx_sa6[i].sll_ifindex, ifname);
+             continue;
+         }
++        if (!l2mcd_rx_port_ok(L2MCD_IPV6_AFI, vlan_id, l2mcd_if_tree))
++            continue;   /* not forwarding: nothing learned, nothing forwarded */
+         if (vlan_id <= 0)
+         {
+             g_rx_stats_no_tag++;
+@@ -2321,6 +2462,14 @@ int l2mcd_nl_init()
+         close(g_l2mcd_nl_fd);
+         return -1;
+     }   
++    {
++        /* a breakout or a topology change is a burst of link messages, each
++         * port's STP state among them (a lost one is read again: ENOBUFS) */
++        int rcvbuf = 4 << 20;
++        setsockopt(g_l2mcd_nl_fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
++    }
++    /* subscribed first, then dumped: no state change falls between the two */
++    l2mcd_brport_resync();
+     //Add ipc socket to libevent list
+     ipc_event = l2mcd_libevent_create(g_l2mcd_evbase, g_l2mcd_nl_fd,
+                 EV_READ|EV_PERSIST, l2mcd_nl_msg, (char *)"L2MCD NL", NULL,-1);
+diff --git a/port/l2mcd_utils.c b/port/l2mcd_utils.c
+index 5efb53a..334e7b5 100644
+--- a/port/l2mcd_utils.c
++++ b/port/l2mcd_utils.c
+@@ -19,6 +19,7 @@
+ #include "l2mcd_mcast_co.h"
+ #include "l2mcd_mld_port.h"
+ #include "l2mcd_portdb.h"
++#include <linux/if_bridge.h>
+ 
+ extern struct list *snooping_enabled_vlans[MCAST_AFI_MAX];
+ struct list *pending_interface;
+@@ -92,12 +93,18 @@ int l2mcd_add_kif_to_if(char *ifname, uint32_t ifid, int fd, struct event *ev, i
+     l2mcd_if_tree1->kif = l2mcd_if_tree2->kif = kif;
+     if (oper != -1)
+     {
+-        l2mcd_if_tree1->oper = l2mcd_if_tree2->oper = oper;
++        l2mcd_if_tree1->link = l2mcd_if_tree2->link = oper;
+     }
+     if (po_id != -1)
+     {
+         l2mcd_if_tree1->po_id = l2mcd_if_tree2->po_id = po_id;
+     }
++    if (oper != -1 || po_id != -1)
++    {
++        /* link and spanning tree: what the port list says is its link, not
++         * whether it forwards (L2MCD_STP_STATE) */
++        l2mcd_if_tree1->oper = l2mcd_if_tree2->oper = l2mcd_if_forwarding(l2mcd_if_tree1);
++    }
+ 
+     if (fd != -1 && ev) {
+         if (proto == L2MCD_PROTO_IGMP) {
+@@ -195,11 +202,25 @@ l2mcd_if_tree_t* l2mcd_kif_to_rx_if(uint32_t kif)
+     return l2mcd_if_tree;
+ }
+ 
++static void l2mcd_port_oper_set(l2mcd_if_tree_t *t1, l2mcd_if_tree_t *t2, int oper, int notify, const char *why)
++{
++    t1->oper = t2->oper = oper;
++    if (!notify)
++        return;
++    l2mcd_port_state_notify_handler(t2, oper);
++    if (!strcmp(why, "(link change)"))
++        return;     /* l2mcd_portstate_update() logs the link */
++    L2MCD_LOG_NOTICE("%s port:%s kif:%d link:%s stp:%s: %s %s", FN, t2->iname, t2->kif,
++                     t2->link ? "up" : "down",
++                     t2->po_id ? "(LAG member)" : l2mcd_brport_state_name(l2mcd_brport_state(t2->kif)),
++                     oper ? "snooping on" : "snooping off", why);
++}
++
+ int l2mcd_portstate_update(int kif, int state, char *iname)
+ {
+     l2mcd_if_tree_t *l2mcd_if_tree1 = NULL;
+     l2mcd_if_tree_t *l2mcd_if_tree2 = NULL;
+-    int prev_oper;
++    int prev_oper, prev_link, oper;
+     int recreated = FALSE;
+ 
+     l2mcd_if_tree1 = l2mcd_kif_to_if(kif);
+@@ -238,24 +259,24 @@ int l2mcd_portstate_update(int kif, int state, char *iname)
+         /*
+          * The port tree has just been rebuilt and needs to be forcibly synchronized once.
+          */
+-        prev_oper = !state;
+         recreated = TRUE;
+     }
+-    else
+-    {
+-        prev_oper = l2mcd_if_tree1->oper;
+-    }
++    prev_oper = l2mcd_if_tree1->oper;
++    prev_link = l2mcd_if_tree1->link;
+ 
+-    l2mcd_if_tree1->oper = state;
+-    l2mcd_if_tree2->oper = state;
++    l2mcd_if_tree1->link = l2mcd_if_tree2->link = state;
++    oper = l2mcd_if_forwarding(l2mcd_if_tree1);
+ 
+     /*
+-     * Notifications are only triggered when the state actually changes, or when the port tree has just been rebuilt.
++     * The protocol hears of the port's state (link and spanning tree,
++     * L2MCD_STP_STATE) only when it actually changes, or when the port tree
++     * has just been rebuilt; the link status notification only when the link
++     * changes.
+      */
+-    if (recreated || prev_oper != state)
++    l2mcd_port_oper_set(l2mcd_if_tree1, l2mcd_if_tree2, oper, recreated || prev_oper != oper,
++                        state != prev_link ? "(link change)" : "(spanning tree)");
++    if (recreated || prev_link != state)
+     {
+-        l2mcd_port_state_notify_handler(l2mcd_if_tree2, state);
+-
+         l2mcsyncd_send_notify(
+             NOTIFY_PARAM_LINK_STATUS,
+             state ? "up" : "down",
+@@ -270,6 +291,125 @@ int l2mcd_portstate_update(int kif, int state, char *iname)
+     return 0;
+ }
+ 
++/* ---- spanning tree (L2MCD_STP_STATE, l2mcd.h) ---- */
++
++/* The kernel bridge port state of each netdev, by ifindex: BR_STATE_* from
++ * the AF_BRIDGE link messages, L2MCD_BRSTATE_UNKNOWN for a netdev that is no
++ * bridge port or whose state has not been seen. */
++static int8_t *g_brstate;
++static uint32_t g_brstate_n;
++#define L2MCD_BRSTATE_MAX_KIF (1u << 20)
++
++int l2mcd_brport_state(uint32_t kif)
++{
++    return kif < g_brstate_n ? g_brstate[kif] : L2MCD_BRSTATE_UNKNOWN;
++}
++
++const char *l2mcd_brport_state_name(int state)
++{
++    switch (state) {
++    case BR_STATE_DISABLED:   return "disabled";
++    case BR_STATE_LISTENING:  return "listening";
++    case BR_STATE_LEARNING:   return "learning";
++    case BR_STATE_FORWARDING: return "forwarding";
++    case BR_STATE_BLOCKING:   return "blocking";
++    default:                  return "unknown";
++    }
++}
++
++void l2mcd_brport_set(uint32_t kif, int state)
++{
++    if (kif >= g_brstate_n) {
++        uint32_t n = g_brstate_n ? g_brstate_n : 256;
++        int8_t *t;
++
++        if (state == L2MCD_BRSTATE_UNKNOWN)
++            return;
++        if (kif >= L2MCD_BRSTATE_MAX_KIF) {
++            L2MCD_LOG_NOTICE("%s kif %u: no state kept for an ifindex this high (not forwarding)", FN, kif);
++            return;
++        }
++        while (n <= kif)
++            n *= 2;
++        t = realloc(g_brstate, n);
++        if (!t) {
++            L2MCD_LOG_ERR("%s kif %u: no memory for its state (not forwarding)", FN, kif);
++            return;
++        }
++        memset(t + g_brstate_n, L2MCD_BRSTATE_UNKNOWN, n - g_brstate_n);
++        g_brstate = t;
++        g_brstate_n = n;
++    }
++    g_brstate[kif] = (int8_t)state;
++}
++
++void l2mcd_brport_clear_all(void)
++{
++    if (g_brstate)
++        memset(g_brstate, L2MCD_BRSTATE_UNKNOWN, g_brstate_n);
++}
++
++/* Whether the port takes part in snooping: its link is up and, unless it is a
++ * LAG member (whose frames are the LAG's, l2mcd_kif_to_rx_if), its bridge
++ * port is forwarding. Learning is not forwarding: the chip learns and drops. */
++int l2mcd_if_forwarding(l2mcd_if_tree_t *t)
++{
++    if (!t || !t->link)
++        return FALSE;
++    if (t->po_id)
++        return TRUE;
++    return l2mcd_brport_state(t->kif) == BR_STATE_FORWARDING;
++}
++
++/* The port's bridge state changed (or may have): tell the protocol if that
++ * changes whether it takes part, as l2mcd_portstate_update() does for a link. */
++void l2mcd_port_reevaluate(uint32_t kif, const char *why)
++{
++    l2mcd_if_tree_t *t1 = l2mcd_kif_to_if(kif), *t2;
++    int oper;
++
++    if (!t1 || !(t2 = l2mcd_if_to_kif(t1->ifid)))
++        return;
++    oper = l2mcd_if_forwarding(t1);
++    if (oper != t1->oper)
++        l2mcd_port_oper_set(t1, t2, oper, TRUE, why);
++}
++
++void l2mcd_port_reevaluate_all(const char *why)
++{
++    l2mcd_if_tree_t *t, *next;
++
++    for (t = M_AVLL_FIRST(g_l2mcd_kif_to_if_tree); t; t = next) {
++        next = M_AVLL_NEXT(g_l2mcd_kif_to_if_tree, t->node);
++        l2mcd_port_reevaluate(t->kif, why);
++    }
++}
++
++/* A frame arrived on port t (the LAG for a member): dropped, before anything
++ * reads it, unless the port takes part in snooping. Counted (l2mcd_ctl's
++ * not-fwd); the log line is at INFO: a blocking port hears a querier for as
++ * long as it blocks. */
++int l2mcd_rx_port_ok(int afi, uint32_t vid, l2mcd_if_tree_t *t)
++{
++    if (t->oper)
++        return TRUE;
++    g_rx_stats_not_fwd++;
++    L2MCD_LOG_INFO("%s rx: dropped on Vlan%u port %s: not forwarding (link %s, spanning tree %s)",
++                   afi == L2MCD_IPV6_AFI ? "MLD" : "IGMP", vid, t->iname, t->link ? "up" : "down",
++                   t->po_id ? "LAG member" : l2mcd_brport_state_name(l2mcd_brport_state(t->kif)));
++    return FALSE;
++}
++
++/* Nothing is sent out of a port that does not take part in snooping. */
++int l2mcd_tx_port_ok(l2mcd_if_tree_t *t, uint32_t vid)
++{
++    if (t->oper)
++        return TRUE;
++    g_tx_stats_not_fwd++;
++    L2MCD_LOG_DEBUG("tx: not sent on Vlan%u port %s: not forwarding", vid, t->iname);
++    return FALSE;
++}
++
+ /*
+  * The port index for a name portdb does not hold, as when a breakout deleted
+  * the port and creates it again. An EthernetN is given the index that
+diff --git a/port/mld_pkt.c b/port/mld_pkt.c
+index 61332ea..d235a66 100644
+--- a/port/mld_pkt.c
++++ b/port/mld_pkt.c
+@@ -472,6 +472,14 @@ int l2mcd_send_pkt(void *msg, ifindex_t phy_port_id, uint16_t ivid,
+             return -1;
+         }
+         l2mcd_if_tree = M_AVLL_FIND(g_l2mcd_if_to_kif_tree, &phy_port_id);
++        if (l2mcd_if_tree && !l2mcd_tx_port_ok(l2mcd_if_tree, ivid))
++        {
++            /* not forwarding (L2MCD_STP_STATE): nothing goes out of it. A
++             * VLAN-wide send (is_bcast) leaves through the kernel bridge,
++             * which sends nothing out of a port that is not forwarding. */
++            free(send_pkt);
++            return 0;
++        }
+         if (l2mcd_if_tree)
+         {
+             sa.sll_ifindex = l2mcd_if_tree->kif;
+@@ -560,6 +568,8 @@ int l2mcd_fwd_pkt(void *msg, ifindex_t phy_port_id, uint16_t vlan_id, MCGRP_CLAS
+         L2MCD_LOG_ERR("Interface not found for phy_port:%d", phy_port_id);
+         return -1;
+     }
++    if (!l2mcd_tx_port_ok(l2mcd_if_tree, vlan_id))
++        return 0;   /* not forwarding (L2MCD_STP_STATE): nothing goes out of it */
+     sa.sll_ifindex = l2mcd_if_tree->kif;
+     memcpy(ifname, l2mcd_if_tree->iname, L2MCD_IFNAME_SIZE);
+ 

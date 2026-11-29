@@ -1,0 +1,8 @@
+[ 1056.382289] nbr0: received packet on nbra with own address as source address (addr:02:00:00:00:00:01, vlan:0)
+[ 1064.986111] nbr0: received packet on nbrb with own address as source address (addr:02:00:00:00:00:01, vlan:0)
+[ 1080.594630] nbr0: received packet on nbra with own address as source address (addr:02:00:00:00:00:01, vlan:0)
+[ 1080.595072] nbr0: received packet on nbra with own address as source address (addr:02:00:00:00:00:01, vlan:0)
+[ 1081.656794] nbr0: received packet on nbra with own address as source address (addr:02:00:00:00:00:01, vlan:0)
+[ 1081.657206] nbr0: received packet on nbra with own address as source address (addr:02:00:00:00:00:01, vlan:0)
+[ 1096.487263] nbr0: received packet on nbra with own address as source address (addr:02:00:00:00:00:01, vlan:0)
+[ 1096.487542] nbr0: received packet on nbra with own address as source address (addr:02:00:00:00:00:01, vlan:0)

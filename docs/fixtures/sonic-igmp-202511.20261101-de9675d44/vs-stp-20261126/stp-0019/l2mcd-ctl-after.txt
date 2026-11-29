@@ -1,0 +1,5 @@
+Pkt Recv-Stats: Total:42 igmp:7, pim:0, non-igmp:15, no_aux:0, no_tag:5, inv-tag:0, malformed-igmp:0, malformed-mld:0, non-mld:0, mld-off:0, not-fwd:6, tx-not-fwd:1
+  Interface           Po          ifindex   Kif  Oper  EventPtr   RxPkts  Sk:Id  Sk:Tpkts/Ipkts/Tdrops/Idrops  Link STP
+     Ethernet8                      4104    46 UP   0xPTR     2     0 0/0/0/0  up   forwarding
+    Ethernet12                      4108    47 DOWN 0xPTR     3     0 0/0/0/0  up   blocking
+    Ethernet16                      4112    48 UP   0xPTR     2     0 0/0/0/0  up   forwarding

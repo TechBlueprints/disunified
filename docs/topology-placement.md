@@ -59,6 +59,18 @@ any port.
   because nothing reported it, not because it was synthetic. The run is
   `docs/breakout-lag.md` §6.7, the records
   `docs/fixtures/controller-10.6.109/rest-device-flexxg-placement.json`.
+- **A second report on the same upstream moves the uplink, and a down
+  port then takes the device offline (Network 11.0.99, 2026-11-25).** A
+  breakout lane of the DX010, which announced the DX010's own chassis id,
+  sat in a port of the gateway for ten minutes. The controller moved the
+  DX010's uplink to that port, though the DX010's own report still named
+  its real local port. Once the lane was pulled the record read `PORT_DOWN`
+  on that port, `state 0`, while every inform was answered and config
+  still reached the switch. A fresh LLDP sighting on the real ports did not
+  move it back; the next provision of the device did (once). So a device
+  must never announce itself on a port it does not uplink through: the
+  parents' lanes of a lane switch only receive (`docs/drivers/breakout.md`
+  §16.19).
 - **The address must be in-band**, behind the same port the MAC is seen on.
   An OOB management address puts the IP behind one switch and the identity
   behind another, and the controller places nothing (the Arista lesson,

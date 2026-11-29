@@ -301,8 +301,16 @@ func TestCagePlanWithALaneSwitch(t *testing.T) {
 	if got := c.PlanPorts(desired); len(got) != 0 {
 		t.Errorf("PlanPorts = %v: the lanes' settings must not count", got)
 	}
-	if n, _ := c.ApplyPorts(ctx, desired); n != 0 || len(ft.Configured) != 0 {
-		t.Errorf("wrote %d: %v", n, ft.Configured)
+	// The one write: the lanes stop sending this switch's LLDP (lldp_tx.go),
+	// the driver's own, so not in PlanPorts.
+	if _, err := c.ApplyPorts(ctx, desired); err != nil || len(ft.Configured) != 1 {
+		t.Fatalf("wrote %v (%v)", ft.Configured, err)
+	}
+	if got, want := lastBatch(t, ft), "enable | configure | interface Ethernet54/1 | no lldp transmit | interface Ethernet54/2 | no lldp transmit | interface Ethernet54/3 | no lldp transmit | interface Ethernet54/4 | no lldp transmit | end | write memory"; got != want {
+		t.Errorf("attached\n%s\nwant\n%s", got, want)
+	}
+	if n, _ := c.ApplyPorts(ctx, desired); n != 0 || len(ft.Configured) != 1 {
+		t.Errorf("wrote %d: %v", n, ft.Configured[1:])
 	}
 	if !strings.Contains(buf.String(), "port 54: a lane switch sets its lanes") {
 		t.Errorf("no note: %s", buf.String())

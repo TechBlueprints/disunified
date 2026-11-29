@@ -606,7 +606,8 @@ func (f *FixtureTransport) interfaceCmd(iface, c string) bool {
 			f.unmodelled("interface "+iface, c)
 		}
 	case strings.HasPrefix(c, "spanning-tree "), strings.HasPrefix(c, "no spanning-tree "),
-		strings.HasPrefix(c, "ip access-group "), strings.HasPrefix(c, "no ip access-group "):
+		strings.HasPrefix(c, "ip access-group "), strings.HasPrefix(c, "no ip access-group "),
+		c == "lldp transmit", c == "no lldp transmit":
 		if !f.ifLine(iface, c) {
 			f.unmodelled("interface "+iface, c)
 		}
@@ -818,7 +819,9 @@ func (f *FixtureTransport) storm(iface, c string) bool {
 //     bpdufilter enable` and their `no` (write-forms/);
 //   - the FEC lines are fec's (below);
 //   - `ip access-group NAME in` (show-running-config-dui-acl.json, after
-//     session-dui-acl-test-ports.txt) and its `no`.
+//     session-dui-acl-test-ports.txt) and its `no`;
+//   - `no lldp transmit` and `lldp transmit`, which takes it out
+//     (lldp-transmit-20261128/).
 func (f *FixtureTransport) ifLine(iface, c string) bool {
 	s := f.rcSection("interface "+iface, true)
 	if s == nil {
@@ -833,6 +836,13 @@ func (f *FixtureTransport) ifLine(iface, c string) bool {
 		delete(s, "spanning-tree bpdufilter enable")
 	case "spanning-tree bpduguard enable", "spanning-tree portfast", "spanning-tree bpdufilter enable":
 		s[c] = nil
+	case "no lldp transmit":
+		// The line as EOS keeps it; `lldp transmit`, the default, takes it
+		// out (lldp-transmit-20261128/: `show running-config diffs` empty
+		// after it).
+		s[c] = nil
+	case "lldp transmit":
+		delete(s, "no lldp transmit")
 	default:
 		if name, ok := strings.CutPrefix(c, "no ip access-group "); ok {
 			delete(s, "ip access-group "+name)

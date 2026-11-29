@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -134,14 +135,21 @@ func (r *aristaLaneRig) writes() []string {
 	return out
 }
 
+// ownedLaneLLDP is the one write the parent makes on an owned cage's lanes
+// besides its admin state: their LLDP transmit off (arista-eos lldp_tx.go,
+// docs/drivers/breakout.md 16.19).
+var ownedLaneLLDP = regexp.MustCompile(`interface Ethernet54/\d+ \| no lldp transmit( \| |$)`)
+
 // cycleParent runs the parent's collect and reconcile: whatever its own
-// (stale) push asks of its own ports, nothing may reach cage 54's lanes.
+// (stale) push asks of its own ports, nothing but the lanes' LLDP transmit
+// may reach cage 54's lanes.
 func (r *aristaLaneRig) cycleParent(after string) []string {
 	r.t.Helper()
 	r.parent.collect(context.Background())
 	r.parent.reconcile(context.Background())
 	ws := r.writes()
 	for _, w := range ws {
+		w := ownedLaneLLDP.ReplaceAllString(w, "")
 		if strings.Contains(w, "Ethernet54/") || strings.Contains(w, "Port-Channel15") || strings.Contains(w, "monitor session 15") {
 			r.t.Errorf("the parent's reconcile after %s touched the lane switch's cage: %q", after, w)
 		}

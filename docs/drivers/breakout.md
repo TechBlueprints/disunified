@@ -2431,3 +2431,65 @@ and the Arista parent has no presence read yet (the register).
 standard wants RS on its lanes, which a 25G lane here cannot run
 (`docs/fec-by-standard.md` §5), so the module rule writes no FEC and says
 why; the far end must be set to the lane's FEC (FC or none) by hand.
+
+### 16.19 A lane does not announce its parent (both parents, built 2026-11-28)
+
+**What happened (DX010, 2026-11-25, Network 11.0.99).** Cage 20's leg 4
+sat in the gateway's SFP28 1 (its port 11) for ten minutes, 19:03:48 to
+19:13:53, on its way to `access`. The controller moved the DX010's uplink
+from the gateway's port 15 (the DX010's aggregate) to port 11; once the leg
+was pulled, the DX010's record read `state 0`, `disconnection_reason:
+PORT_DOWN, uplink <gateway>, port '11'`, and so it stayed, while every
+inform was answered HTTP 200 and the next one marked it connected and
+disconnected in the same second. Forwarding was untouched, and a config
+change still reached the switch: a port override saved at 20:00:30 was
+applied at 20:01:01. That save's provision is also when the record came
+back, on port 15 with `uplink_source: lldp_uplink` (seen once, cause not
+proven). Restarting the switch's lldp container at 19:45, so that the
+gateway saw the DX010 afresh on 15 and 19, did not move it.
+
+**Why.** lldpd sends one chassis id on every interface (eth0's MAC, the
+switch's own; EOS does the same), so a lane announced the parent itself:
+`Eth20/4` with the DX010's chassis id. The gateway listed the DX010 as its
+neighbour on port 11 beside 15 and 19, and the controller took port 11
+(`docs/topology-placement.md` §2: an upstream switch's report places a
+device, and the placement outlives the report). The DX010's own report
+named the right local port (31) throughout; the controller paired it with
+the gateway's port 11.
+
+**The fix: the parent's lanes only receive.** On a split cage with a lane
+switch attached, every lane's LLDP transmit is off; everywhere else it is
+the default, so a lane handed back (a detach, a join) sends again. The
+lanes keep receiving, so their neighbours still reach the lane switch's
+report. It is the driver's own write: never in `PlanPorts` (the first-push
+hold), counted in the apply as the module's FEC is.
+
+- **sonic** (`lldp_tx.go`): `docker exec lldp lldpcli configure ports
+  <lane> lldp status rx-only` (`rx-and-tx` back), read from lldpcli's JSON
+  `status` (`collect.py` `lldp_status`; lldpd 1.0.16 on the image). lldpd
+  forgets it on an lldp container restart and for an interface a breakout
+  makes; the read shows that and the next reconcile writes it again.
+  lldpmgrd never touches it (it sets only the port id and description).
+  Capture: `sonic-igmp-202511.20261116-6c8eb1cf7/collect-lldp-rx-only.txt`
+  (the empty cage 6 set rx-only by hand for the read).
+- **arista-eos** (`lldp_tx.go`): `no lldp transmit` on each lane (`lldp
+  transmit` takes the line out), read back from the running config as that
+  line; `show lldp` then lists the lane `txEnabled: false`. Not in a batch
+  that changes the cage's lane count. Capture:
+  `arista-eos-4.26.14M/lldp-transmit-20261128/` (the empty test cage's
+  lane 1).
+
+**What it costs.** A host or switch on a lane no longer sees an LLDP
+neighbour on that port (aggregation and access switches on cage 20's
+lanes showed the DX010 there). Making the lane switch announce itself on
+its lanes, with its own chassis id, as a real Flex XG would, gives that
+back. lldpd and EOS both have one chassis id per system, so those frames
+would come from the bridge, and the bridge needs `CAP_NET_RAW` on SONiC,
+where it runs as `admin`. Not built: whether the controller would then
+place the lane switch on a lane's far end instead of its cage is not
+captured.
+
+**Not yet seen live.** Built and tested against the captures above. The
+check after a deploy: each owned lane reads `RX only` (`lldpcli show
+interfaces`), or `Tx Enabled No` in the Arista's `show lldp`, and a UniFi
+switch on a lane lists no neighbour of the parent's chassis on that port.

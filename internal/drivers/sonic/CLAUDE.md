@@ -862,6 +862,26 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   sends `Group-DEL ... static:0`, and the static is not put back; its own
   dump (`l2mcd_ctl -s <f> -v <vid>`) then lists fewer ports in `Static-Group`
   than CONFIG_DB names. Open (the register).
+- **l2mcd works outside spanning tree unless the image has sonic-l2mcd 0019
+  (`docs/drivers/sonic.md` §11.43, 2026-11-25).** Its packet sockets on the
+  port netdevs bypass the kernel bridge, and its CPU sends bypass the chip's
+  STP check: before 0019, a port l2d held blocking became a router port and a
+  group member, and IGMP crossed it both ways. 0019 reads the kernel bridge
+  port state; the running image (`20261116-6c8eb1cf7`) does not have it.
+  Facts that cost time on the way:
+  - A bridge port's state reaches userspace in an AF_BRIDGE `RTM_NEWLINK`
+    whose `IFLA_PROTINFO` type carries `NLA_F_NESTED`; mask the flag.
+  - `ip link set … type bridge_slave state N` returns 0 and changes nothing
+    (kernel 6.1); use mstpd's AF_BRIDGE `RTM_SETLINK`.
+  - On a bridge without STP only `disabled` sticks, and blocking needs
+    user-space mode, which is impossible outside the initial netns. When
+    user-space STP stops, the kernel leaves each port as it was.
+  - The SONiC host has no `bridge(8)`; the swss container does.
+  - `supervisorctl restart l2mcd` with the feature enabled keeps l2mcd's
+    APPL_DB rows (a warm-restart path), and the new process does not adopt
+    them: they stay as orphans. `config feature state l2mcd disabled` clears
+    them.
+  - `docker cp` into a container's `/tmp` lands under its tmpfs, unseen.
 - **Port isolation, MAC filter, egress limit, LLDP-MED, Voice VLAN,
   router ports (`portfeat.go`, `docs/drivers/sonic.md` §11.12, built and
   verified live on the DX010 2026-11-07).** Isolation is one SAI isolation
@@ -1058,9 +1078,10 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     and `temp` files; bash 3.2 runs 0016's, 0017's needs bash 4.2+
     (`printf '%(%s)T'`, `declare -A`: Homebrew's bash).
   - **The die is Quiet's sixth input (2026-11-27, `fan_die.go`, §11.15
-    "The switch chip's own temperature"; fixture-tested, not yet on the
-    DX010).** Full at `options.fan_die_full` (86-105, default 95: Clint has
-    not chosen between 95 and 101, so nothing else may assume 95), the chip
+    "The switch chip's own temperature"; on the DX010 since
+    2026-11-27 at 100).** Full at `options.fan_die_full` (86-105, default
+    100: Clint, 2026-11-28, one under the 101 of the OCP Wedge100S spec's
+    §6.3 8 % margin on §6.5 Table 9's 110 °C; nothing else may assume 100), the chip
     ramp's span under it, THYST 2 (1 hunts on whole degrees where the die
     leads: measured), `MAXAGE` 30. Facts that cost time:
     - **The poller is off on the image and has no `config` command**:
@@ -1469,6 +1490,15 @@ was restarted.
   a lane aggregate without lane 1 included -- with the cage's settings, and
   `ApplyLanes` re-derives them after a lane batch (§11.25.1, live
   2026-11-15).
+- **An owned cage's lanes only receive LLDP (`lldp_tx.go`,
+  `docs/drivers/breakout.md` §16.19, 2026-11-28).** lldpd has one chassis
+  id for every interface, the switch's own, so a lane cabled to the
+  switch's upstream made the controller move the switch's uplink to that
+  port, and once unplugged the switch read offline (`PORT_DOWN`) while it
+  informed. `lldpcli configure ports <lane> lldp status rx-only`, read from
+  lldpcli's JSON `status` (`collect.py` `lldp_status`); every other
+  interface goes back to `rx-and-tx`. Lost on an lldp restart and for a
+  breakout's new interfaces; the next reconcile writes it again.
 - **A lane's index is SONiC's child order, and on cage 20 that is the
   cable's leg order** (`docs/drivers/breakout.md` §16.16, settled
   2026-11-25): the leg printed 1, read at its far end with LLDP, linked as

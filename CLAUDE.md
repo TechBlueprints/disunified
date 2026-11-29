@@ -128,7 +128,10 @@ and the DX010's
 cage 3 is the first one adopted live (`docs/drivers/breakout.md` §0, §16;
 the Arista parent is fixture-tested only, §7b). It reports a link-local
 address of its own: one that shared its parent's made the controller
-refuse every save of the parent.
+refuse every save of the parent. Since 2026-11-28 the parent's lanes of an
+attached lane switch only receive LLDP: a lane announced the parent, and
+one cabled to the parent's own upstream moved the parent's uplink to that
+port and left it offline once unplugged (`docs/drivers/breakout.md` §16.19).
 The live runs also produced generic fixes: a write budget separate from
 the collect one (`control.apply_timeout`, or the driver's own through
 `devicemodel.ApplyBudget`; the collect budget otherwise), `sshrun` offering
@@ -207,6 +210,8 @@ switch the same day (§8 there).
   before it is committed, and **`scripts/check-site-info.sh --staged` must
   pass before every commit** (`scripts/check-site-info.sh` scans the whole
   tree). If it flags something, fix the file; never add an exception.
+  Read its exit status: piped into `tail` it reports `tail`'s, and a
+  flagged LLDP name went into a commit that way (2026-11-25).
 - **The bridge writes no pushed secret** (2026-11-15): the reply log, its
   effect texts and `payload-last.json` are redacted by key, and every log
   line masks the push's secret values (one table,
@@ -268,6 +273,17 @@ switch the same day (§8 there).
   §4); nothing runs on the Mac.
   Redeploy of the container = ship `HEAD` with `git archive`, rebuild,
   recreate.
+- **A site's deploy script, when it has one, is `local-information/deploy`**
+  (gitignored; Clint's lives in his private repo, 2026-11-28). It builds a
+  commit of `main` from `git archive` (never the shared working tree), tests
+  it, and updates each bridge whose running build is an ancestor with a code
+  change since, one at a time, under that device's lock, with a check after
+  each restart (start line, `inform: HTTP 200` from every device it served)
+  and a rollback on failure. It never replaces a build `main` does not
+  contain (a branch installed by hand). A `reference-transaction` hook in
+  `.git/hooks` starts it when `main` moves unless it is paused
+  (`deploy status`, `deploy pause` / `resume`): **while the hook is live, a
+  commit or merge into `main` is a deploy.**
 
 ## 4. Running instance
 

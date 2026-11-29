@@ -1,0 +1,42 @@
+Custom command /dev/pts/1
+
+KIF to IF Tree:
+========================================================================================================================
+  Interface           Po          ifindex   Kif  Oper  EventPtr   RxPkts  Sk:Id  Sk:Tpkts/Ipkts/Tdrops/Idrops
+=========================================================================================================================
+    Ethernet24   PortChannel1       4120    90 UP   0xPTR     1     0 0/0/0/0 
+    Ethernet28   PortChannel2       4124    91 UP   0xPTR     0     0 0/0/0/0 
+    Ethernet32   PortChannel2       4128    92 UP   0xPTR     0     0 0/0/0/0 
+     Ethernet8                      4104    93 UP   0xPTR     0     0 0/0/0/0 
+    Ethernet12                      4108    94 UP   0xPTR     0     0 0/0/0/0 
+    Ethernet20   PortChannel1       4116    95 UP   0xPTR     0     0 0/0/0/0 
+    Ethernet16                      4112    96 UP   0xPTR     3     0 0/0/0/0 
+    Ethernet36                      4132    97 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet40                      4136    98 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet44                      4140    99 DOWN 0xPTR     0     0 0/0/0/0 
+     Ethernet0                      4096   100 DOWN 0xPTR     0     0 0/0/0/0 
+     Ethernet4                      4100   101 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet52                      4148   102 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet48                      4144   103 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet56                      4152   104 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet60                      4156   105 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet68                      4164   106 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet64                      4160   107 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet72                      4168   108 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet76                      4172   109 DOWN 0xPTR     0     0 0/0/0/0 
+   Ethernet104                      4200   110 DOWN 0xPTR     0     0 0/0/0/0 
+   Ethernet108                      4204   111 DOWN 0xPTR     0     0 0/0/0/0 
+   Ethernet116                      4212   112 DOWN 0xPTR     0     0 0/0/0/0 
+   Ethernet112                      4208   113 DOWN 0xPTR     0     0 0/0/0/0 
+   Ethernet124                      4220   114 DOWN 0xPTR     0     0 0/0/0/0 
+   Ethernet120                      4216   115 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet84                      4180   116 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet80                      4176   117 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet88                      4184   118 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet92                      4188   119 DOWN 0xPTR     0     0 0/0/0/0 
+   Ethernet100                      4196   120 DOWN 0xPTR     0     0 0/0/0/0 
+    Ethernet96                      4192   121 DOWN 0xPTR     0     0 0/0/0/0 
+  PortChannel1                      4730   122 UP        (nil)     0     0 0/0/0/0 
+  PortChannel2                      4731   123 UP        (nil)     0     0 0/0/0/0 
+       Vlan100                       100   126 UP        (nil)     0     0 0/0/0/0 
+=========================================================================

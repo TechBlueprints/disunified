@@ -386,6 +386,8 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 		// Switch-wide: isolation, port security, the egress limit and
 		// LLDP-MED are computed over every port the device has.
 		pl.portFeatures(ds, caps)
+		// An owned cage's lanes do not announce this switch (lldp_tx.go).
+		pl.lldpTransmit()
 	}
 	if len(pl.owned) > 0 && pl.laneCage == 0 {
 		var owned []int
