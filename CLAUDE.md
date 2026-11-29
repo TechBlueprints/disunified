@@ -576,6 +576,14 @@ tables, its informs), read-only, and nothing copied off it is committed.
   start-up cadence); every other device logs a WARNING and keeps its key
   (`internal/informloop/rejectedkey.go`). Not captured: a controller
   restored from an older backup.
+- **A UPS's `bms_run_anomaly` bits are HIGH alerts that say what happens
+  next (11.0.99, live 2026-11-29, `docs/drivers/apc-ups.md` §15).** 1024 is
+  "UPS Overload Shutting Down" ("will shut down within the next five
+  minutes"), 64 "UPS Overload Shutdown" ("has shut down"); each setting of a
+  bit is one alert and clearing it raises none. They are in
+  `system-log/all`, not `system-log/device-alert`. The bridge sets the
+  overload bits from the power-event tracker's held overload, never from
+  one reading: a rack at its rating had raised 55 a day.
 - **UniFi's client Block reaches a switch as `blocked_sta`, not
   `system_cfg` (11.0.99, captured 2026-11-15).** Every `setparam` carries
   the field: the blocked clients' MACs, `""` for none, two joined by a

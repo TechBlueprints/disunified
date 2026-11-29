@@ -1,0 +1,16 @@
+# A UPS for alert experiments (2026-11-29): one network port, its uplink,
+# and a battery the file describes. Run with `model: USPDA2B`; edit the
+# battery block (load_pct, overload, on_battery, low_battery) to change
+# what the next inform reports.
+hostname: ups-stub
+serial: SSJ00000000
+version: 1.6.9
+ports:
+  - {index: 1, ifname: eth0, up: true, enabled: true, speed: 100, full_duplex: true, media: 1G-T, speed_caps: [10, 100], is_uplink: true}
+battery:
+  charge_pct: 100
+  runtime_s: 900
+  load_pct: 50
+  rating_w: 1350
+  output_v: 120
+  input_v: 120

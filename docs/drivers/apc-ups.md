@@ -61,7 +61,7 @@ The controller runs its battery pipeline for any device that sends
   the controller republishes them under other names — a device using those
   reports nothing it will read).
 - `bms_run_anomaly` — battery-low from the unit's shutdown-imminent signal;
-  the two overload bands from the measured load.
+  the overload bits from the overload the power-event tracker holds (§15).
 - `smart_power_caps: 0` — no beeper, EPO, AC-recovery or NUT-server control
   is claimed, because none is honoured.
 
@@ -94,7 +94,10 @@ devices:
       # gateway_mac: 02:00:00:00:00:fe
       # shed_on_battery_after: 30s  # hold every switched group to "shed after 30 s on battery" (written to the unit at start if it differs)
       # low_runtime: 2m           # power-event log: runtime below this is low_battery (§13); the unit's own warning counts too
-      # load_alarm_w: 1200        # power-event log: output at or above this is overload (default: the rating)
+      # load_alarm_w: 1200        # power-event log and controller alarm: output at or above this is overload (default: the rating)
+      # load_clear_w: 1140        # ... which clears only below this (default: 5 % under load_alarm_w)
+      # load_alarm_after: 5m      # ... once the load has held over it this long (default 0); the unit's own overload flag is never delayed
+      # load_clear_after: 10m     # ... and clears once it has held under load_clear_w this long (default 0: two polls) (§15)
     # control:
     #   outlets: "2"              # switch Outlet Group 1 (row 2) from the controller; absent = read-only
     #   nut: true                 # run a NUT server in the bridge when the controller's NUT Server switch is on (§12); publish its port
@@ -558,7 +561,7 @@ own logger, so it lands wherever the container's output goes:
 | `initial_state` | info, warning if any alarm is already active | the first reading after a start: the baseline, never logged as transitions; `active=` names what is on (`none`, or e.g. `on_battery,overload`), `test=` the last self-test outcome when the unit holds one |
 | `on_battery` / `ac_restored` | error / info | status bit 2; `ac_restored` carries `on_battery_s` |
 | `low_battery` / `battery_ok` | error / info | shutdown-imminent (register 18), the unit's own low-runtime warning (the Main group's `OutletStatus_BF` bit 14, against the threshold set at its display), or runtime below `low_runtime` (default 2 min); `reason=` says which. Clears at 20 % above the threshold; `low_s` |
-| `overload` / `overload_cleared` | error / info | status bit 21, or output at or above `load_alarm_w` (default: the 1350 W rating); clears 5 % below; `overload_s` |
+| `overload` / `overload_cleared` | error / info | status bit 21 (at once, `reason=ups_overload`), or output at or above `load_alarm_w` (default: the 1350 W rating) held for `load_alarm_after` (default 0: the first poll; `held_s=` says how long it held); clears below `load_clear_w` (default 5 % under the alarm level) held for `load_clear_after` (default 0: two polls); `overload_s` from the first poll over to the first under. The controller's overload alarm follows the same state (§15) |
 | `output_off` / `output_on` | error / info | status bit 4; `off_s` |
 | `self_test` | info passed, error failed, warning refused/aborted | `ReplaceBatteryTestStatus_BF` (register 23) changing to a final outcome; `result=` |
 | `comm_lost` / `comm_restored` | error / info | 3 failed polls in a row (`failures`, `since_s`, `error="..."`, the last good readings) / the first success after (`failures`, `lost_s`); a change that happened in the gap is logged right after |
@@ -646,3 +649,62 @@ and the gateway MAC every other bridge in the container reports. Both kept
 their topology parents. Before the options were removed, the log named the
 stale MAC each one overrode. The nudge for a missing neighbour entry has not
 run live: the container always holds the gateway's entry.
+
+## 15. The controller's overload alarm -- held, and named for what it says (2026-11-29)
+
+**What the controller does with each `bms_run_anomaly` bit** (Network
+11.0.99, live: the bridged Smart-UPS's own record and alerts, and a stub
+UPS 2U Pro adopted for the test, [`stub.md`](stub.md)). Every alert is in
+the controller's system log (`/proxy/network/v2/api/site/<site>/system-log/all`,
+the same POST body as `device-alert`, which does not list them) under
+category `POWER`; the labels are the ones Settings -> Notifications offers
+(`system-log/setting`).
+
+| Signal | Alert key, severity | Label / text |
+|---|---|---|
+| `is_battery_mode` true | `DEVICE_UPS_BATTERY_POWER`, MEDIUM | "UPS Battery Power In Use": "<device> has lost AC power and has 100.0% of battery power remaining." |
+| `is_battery_mode` back to false | `DEVICE_UPS_POWER_RESTORED`, LOW | "UPS AC Power Restored" |
+| bit 1024 | `DEVICE_UPS_OFFLINE_TIME`, HIGH, type `UPS_OVERLOADED` | "UPS Overload Shutting Down": "<device> is overloaded and will shut down within the next five minutes." |
+| bit 64 | `DEVICE_UPS_OFFLINE`, HIGH, type `UPS_OVERLOADED` | "UPS Overload Shutdown": "<device> has shut down due to overload." |
+
+A bit set raises its alert once; clearing it raises nothing (no
+"overload cleared" alert exists), and setting it again raises it again.
+There is no milder overload alert: the controller's vocabulary for a UPS
+is these four.
+
+**What went wrong before.** Until this day the payload set 1024 from one
+reading at or above 100 % (or the unit's flag) and 64 above 120 %, with no
+hold and no clear band. The rack's load sits around its rating, so every
+crossing of 100 % was a new HIGH "will shut down within the next five
+minutes": 55 on 2026-11-28, while the bridge's own `overload` line, which
+already cleared only at 95 %, fired 11 times. The unit's own overload flag
+(status bit 21) never set and it never shut down. `load_alarm_w` moved only
+the log line.
+
+**Now.** The power-event tracker (§13) decides the overload once, and both
+the `overload`/`overload_cleared` lines and the payload follow it
+(`Battery.OverloadAlarm`, set by the tracker after each collect):
+
+- The unit's own overload flag raises it at once (`OverloadDevice`).
+- A measured load at or above `load_alarm_w` (default: the rating) raises
+  it once it has held for `load_alarm_after` (default 0: the first poll);
+  a reading under the level restarts the wait.
+- It clears once the load has held under `load_clear_w` (default 95 % of
+  `load_alarm_w`) for `load_clear_after` (default 0) and two polls in a
+  row, and the unit's flag is off. A reading between the two levels keeps
+  it.
+- `overload_alarm: unit` keeps the load's overload in the log only: the
+  controller is told of the unit's own flag alone.
+- While it is held, the payload sends 1024; 64 only if the unit's output is
+  off while it is held. A load over 120 % with the output on is 1024: the
+  controller would otherwise announce a shutdown that has not happened.
+
+Every device with a battery gets the same tracked alarm: the loop runs a
+tracker for each device, writing lines only for one that asks for them
+(`PowerEventSource`), so `apc-backups` (whose card logs its own events)
+now reports a held overload too, with the defaults.
+
+Tests: `internal/drivers/apc-ups/powerevent_test.go` (hold, a dip restarting
+it, the band, the clear hold, the unit's flag immediate and severe, a start
+already over, `overload_alarm: unit`, the options) and
+`internal/device/ups_test.go` (which bit for which state).

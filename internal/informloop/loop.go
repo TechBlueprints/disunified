@@ -364,12 +364,19 @@ func New(desc inform.Descriptor, sess *device.Session, cfg Config) (*Loop, error
 	if _, _, ok := sess.Applied(); ok {
 		l.everApplied = true
 	}
-	if ps, ok := cfg.Collector.(devicemodel.PowerEventSource); ok {
+	// Every device gets a power-event tracker: it is what decides a
+	// battery's reported overload (Battery.OverloadAlarm, debounced), and
+	// it does nothing for a device with no battery. Only a device that asks
+	// for power-event lines (no log of its own) gets them written.
+	{
 		name := cfg.DeviceName
 		if name == "" {
 			name = desc.MAC
 		}
-		l.power = &powerevent.Tracker{Device: name, Name: l.controllerName, Settings: ps.PowerEvents(), Logf: cfg.Logger.Printf}
+		l.power = &powerevent.Tracker{Device: name, Name: l.controllerName}
+		if ps, ok := cfg.Collector.(devicemodel.PowerEventSource); ok {
+			l.power.Settings, l.power.Logf = ps.PowerEvents(), cfg.Logger.Printf
+		}
 	}
 	if cfg.RecordDir != "" {
 		r, err := newRecorder(cfg.RecordDir, desc.MAC, cfg.RecordMaxSize, cfg.RecordKeep)
