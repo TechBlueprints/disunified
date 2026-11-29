@@ -719,7 +719,10 @@ see the hostname note above, corrected 2026-09-29.) The alert log
 `/proxy/network/v2/api/site/<site>/system-log/device-alert`, body
 `{"timestampFrom": ms, "timestampTo": ms, "pageSize": N, "pageNumber": 0}`,
 answer `data` plus `total_page_count`; scrub it with
-`sanitize-controller.py` as it comes.
+`sanitize-controller.py` as it comes. `device-alert` is not every alert:
+the UPS ones (category `POWER`: overload, battery power, AC restored) are
+only in `system-log/all`, same body, paged (2026-11-29: a `device-alert`
+read showed none of rack-ups' 166 overload alerts).
 
 **`rest/device` has no GET; the device records are read at `stat/device`
 (11.0.99, read-only requests with the API key, 2026-11-17).** `GET

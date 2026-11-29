@@ -701,6 +701,11 @@ the `overload`/`overload_cleared` lines and the payload follow it
   off while it is held. A load over 120 % with the output on is 1024: the
   controller would otherwise announce a shutdown that has not happened.
 
+Deployed 2026-11-29 at the site's chosen level and hold; the record's
+`bms_run_anomaly` went from 1024 to 0 on the first inform. An alert raised
+by a held overload of the real unit has not been seen yet (the load has not
+held the level that long since).
+
 Every device with a battery gets the same tracked alarm: the loop runs a
 tracker for each device, writing lines only for one that asks for them
 (`PowerEventSource`), so `apc-backups` (whose card logs its own events)
