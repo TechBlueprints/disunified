@@ -264,7 +264,9 @@ const (
 	// 1024: "UPS Overload Shutting Down", HIGH: "<device> is overloaded
 	// and will shut down within the next five minutes."
 	bmsAnomalyOverloadShuttingDown = 1024
-	bmsAnomalyBatteryLow           = 4096
+	// 4096: battery low. No alert seen when set on mains at 100 % charge
+	// (the stub, 2026-11-29); whether one follows on battery is not captured.
+	bmsAnomalyBatteryLow = 4096
 	// DISCHARGE_TIME_LIMIT, the fourth bit. Never set: the bridge has no
 	// discharge-limit policy for a UPS to breach. Listed so the next
 	// reader knows the bitmap is fully enumerated.

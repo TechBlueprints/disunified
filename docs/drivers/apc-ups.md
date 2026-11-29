@@ -666,7 +666,9 @@ category `POWER`; the labels are the ones Settings -> Notifications offers
 | `is_battery_mode` back to false | `DEVICE_UPS_POWER_RESTORED`, LOW | "UPS AC Power Restored" |
 | bit 1024 | `DEVICE_UPS_OFFLINE_TIME`, HIGH, type `UPS_OVERLOADED` | "UPS Overload Shutting Down": "<device> is overloaded and will shut down within the next five minutes." |
 | bit 64 | `DEVICE_UPS_OFFLINE`, HIGH, type `UPS_OVERLOADED` | "UPS Overload Shutdown": "<device> has shut down due to overload." |
+| bit 4096 (battery low), bit 16384 | none (each set for two informs on the stub, on mains at 100 % charge) | -- |
 
+Bit 64 with `is_battery_mode` raised both alerts in the same second.
 A bit set raises its alert once; clearing it raises nothing (no
 "overload cleared" alert exists), and setting it again raises it again.
 There is no milder overload alert: the controller's vocabulary for a UPS
