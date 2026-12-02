@@ -604,11 +604,16 @@ on the lab VS** (the move and what does not undo it, every MAB case and
 Credentials through this branch's l2d against hostapd's integrated server,
 the hostapd spike); fixture- and replay-tested: the driver's hold, the
 lanes of a cage with a lane switch, the idle timer from receive counters,
-the 11.0.104 pushes. **Not run on the DX010.**
+the 11.0.104 pushes. **By hand on the DX010** (2026-12-02, a looped empty
+cage): the hold (ASIC_DB and the chip's member lists), MAC Address into a
+RADIUS-assigned VLAN through the anchor and back at the idle timeout, a
+restart, a `kill -9` and a kill between two writes; two fixes came out of
+it (the idle credit and the teardown's learn mode).
 
 | Gap | What the PR needs |
 |---|---|
-| The hold VLAN and the run-time move on the DX010's chip: a closed cage's transmit counters while Default floods, the move's order in ASIC_DB, the return, an l2d restart | Clint's yes for the hand test on a looped empty cage (radius-vlan spec §6 step 1), then a test deb (step 2) |
+| A test deb on the DX010: each method from the UI on an empty cage, a split empty cage with a host on lane 2 (radius-vlan spec §6 step 2) | Clint's yes for a test deb |
+| Credentials with a RADIUS-assigned VLAN on the DX010, a held port's transmit counters with a forwarding (cabled) host | the deb, then a cabled host |
 | The gateway's Access-Accept for a user with a VLAN | a RADIUS user with a VLAN on the gateway (the home-setup session's site change); the parser (`radius_vlan`) is written against RFC 2868/3580 and hostapd's server's bytes |
 | The idle timer from the port's receive counters on a host in a VLAN without the switch's address | a cabled host (the work Mac on the dock) |
 | hostapd's refusal of a VLAN its file does not list is not counted (no control-socket event) | a source of that event (hostapd's syslog line), or none |

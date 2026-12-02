@@ -505,6 +505,15 @@ g3.teardown()
 ADMITTED_VLANS.clear()
 show(g3)
 
+step("teardown, a fresh process")
+# as `disunified-l2d --teardown` runs it: a new daemon over an earlier one's
+# cpu_trap port (the DX010's run of 2026-12-02 left it trapped)
+STORE["APPL_DB"]["PORT_TABLE:" + PORT]["learn_mode"] = "cpu_trap"
+STORE["STATE_DB"][l2d.DOT1X_TABLE + "|" + PORT] = {"mode": "mac_based", "authorized": "", "failures": "0"}
+gt = l2d.Dot1xGuard(g.l2d)
+gt.teardown()
+state("learn", STORE["APPL_DB"]["PORT_TABLE:" + PORT].get("learn_mode"))
+
 step("dynvlan off")
 reset_switch()
 Clock.now += 100

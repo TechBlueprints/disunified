@@ -10096,6 +10096,44 @@ cage's method opens, the parent puts the lanes back in the lane switch's
 VLANs at once (`inHoldOf`). Fixture-tested (`TestLanesHeldBy8021X`, the
 4x25G capture); never run with a host on a lane.
 
+**By hand on the DX010** (2026-12-02, Clint's yes; empty cage 30 in MAC
+loopback, the deployed bridge stopped, the installed l2d running throughout,
+`sonic-igmp-202511.20261116-6c8eb1cf7/dot1x-hold-live-20261202.txt`, rig
+`contrib/sonic-image/vs-dot1x-move/dx010/`):
+
+- **held**: the cage an untagged member of 4093 alone. ASIC_DB showed it,
+  and the chip agreed (`bcmcmd`: default VLAN 4093, the port in 4093's
+  member list and not in 4094's);
+- **the move into a host's VLAN and back, through the anchor**, in the chip
+  (below, §11.26.16): 0.5 s each way at the guard's 20 ms tick;
+- **a restart, a `kill -9` with a host admitted** (kept, nothing written),
+  and **a kill between two writes of a move** (the port stopped in 4093 plus
+  the anchor, closed; the next guard dropped the host and took the anchor
+  out);
+- **not shown by counters**: a looped cage is STP-blocked in every VLAN, so
+  its transmit counters stay still whether held or not (20 s: 0 broadcast
+  out, while the switch's busiest link sent 110). The member lists are the
+  proof that Default no longer floods out of it.
+- **what the run changed in the code**: a frame of the switch's own (a loop)
+  now also withholds the idle timer's counter credit, with an allowance for
+  the counter's lag (§11.26.16). `--teardown` from a fresh process now puts
+  back the learn modes an earlier l2d set: it had left the port at
+  `cpu_trap` with the kernel's chain gone, which is open. The same gap is
+  in the code before this work.
+- **the rig's own lessons**: in the hold VLAN a looped cage is blocked, and
+  the chip drops a blocked port's frames before `cpu_trap`; ARP's trap fires
+  only in a VLAN with the switch's address. So MAB needs a VLAN in the
+  default instance to carry the looped host frames: 3998 made in APPL_DB
+  alone, hidden from the guard. A cabled dock port is edge and forwards in
+  the hold VLAN. A control script that keeps `sudo`'s pid kills only `sudo`;
+  two guards then fought over the port, and for 0.8 s it was back in the
+  host's VLAN after the host was revoked. That is recorded in the fixture,
+  and the steps were run again with the python pid.
+
+**Not run on the DX010**: the installed l2d's `kill -9` (§11.26.14's reaper
+check; never on the unit that holds the LAN's spanning tree), a swss
+restart, a test deb, a cabled host.
+
 **Not changed, and noted:** IGMP snooping's static members follow CONFIG_DB
 membership, so a held port admitted at run time is no static member of its
 VLANs' reserved groups. A port in an aggregate is still never controlled.
@@ -10155,6 +10193,16 @@ a second host whose result differed were refused and counted. The silent
 host went at the idle timeout and the port went back to the hold VLAN. An
 l2d restart kept a host with no write.
 
+**On the DX010** (2026-12-02, by hand, §11.26.15's run): the accept naming
+VLAN 3997 admitted the host 5 ms after the request. The port went through
+the anchor to 3997 untagged: `bcmcmd` read default VLAN 3997 and the port
+in 3997's member list only (beside the rig's 3998). The static entry was in
+APPL_DB and ASIC_DB, the kernel had 3997 as PVID untagged, the chain had
+the RETURN, and CONFIG_DB still said 4093. A second host whose accept named
+no VLAN was refused and counted. Once the counter fix below was in, the
+silent host went 30.5 s after its last frame (timeout 30 s), and the port
+went back to 4093.
+
 **Credentials and Multiple Credentials** (hostapd). **The spike** (spec
 §3.2, run on the VS: `dot1x-hostapd-vlan-20261201.txt`): hostapd 2.11 built
 without `CONFIG_NO_VLAN`, wired, `dynamic_vlan=1`, a `vlan_file` naming
@@ -10193,8 +10241,11 @@ at every idle timeout (VLAN 200 for the work Mac). While exactly one host
 is admitted on a port, by its MAC, growth of the port's receive counters
 (COUNTERS_DB `IF_IN_UCAST_PKTS` + `IF_IN_NON_UCAST_PKTS`, read each pass)
 now counts as that host's activity, **unless a source that is not admitted
-was heard on the port in that interval** (`drain_frames` sees every frame
-from one, quiet or not). Without that rule a host swapped on a dock whose
+was heard on the port in that interval, or up to `RX_LAG` (3 s) before it**
+(`drain_frames` sees every frame from one, quiet or not, the switch's own
+included; COUNTERS_DB counts a frame up to a poll after l2d hears it: on the
+DX010's looped cage the switch's own LLDP, counted a pass late, kept a
+silent host admitted until both rules were in). Without that rule a host swapped on a dock whose
 link stays up kept the absent one admitted for good: the work Mac admitted
 to VLAN 200, then the home Mac on the same dock, refused (its accept
 differs from the port's VLAN) and counted every quiet period, while its own
@@ -10227,9 +10278,7 @@ make it.
 - the gateway's Access-Accept for a user with a VLAN: the parser follows
   the RFCs and hostapd's server's bytes and is one function to correct
   (`radius_vlan`);
-- anything on the DX010: the chip half (ASIC_DB's order, the PVID, a held
-  port's transmit counters while Default floods) is the hand test of spec
-  §6 step 1, waiting on Clint's yes;
+- Credentials on the DX010, and a test deb (spec §6 step 2);
 - a cabled host, and what a real UniFi switch does with these settings;
 - hostapd's refusal of an unlisted VLAN is not counted (it raises no event
   on the control socket);

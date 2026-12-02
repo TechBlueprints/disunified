@@ -2479,6 +2479,11 @@ MAB_PENDING = 32  # requests in flight at most (a burst of new sources is police
 MAB_HEARD_STEP = 5.0
 # seconds a step of a port's VLAN move may wait for ASIC_DB (11.26.15)
 MOVE_WAIT = 5.0
+# seconds a port's receive counter in COUNTERS_DB may lag the frame it counts
+# (the port flex counters are read about once a second): a source not admitted
+# heard this long before an interval may be what that interval counted
+# (seen on the DX010's looped cage, 2026-12-02, 11.26.16)
+RX_LAG = 3.0
 ETH_P_PAE = 0x888E
 ETH_P_8021Q = 0x8100
 RADIUS_ACCESS_REQUEST, RADIUS_ACCESS_ACCEPT, RADIUS_ACCESS_REJECT = 1, 2, 3
@@ -3502,10 +3507,14 @@ class Dot1xGuard(object):
             if addr[2] == PACKET_OUTGOING or len(data) < 14 or bytearray(data)[6] & 1:
                 continue
             src = mac_text(data[6:12])
+            if src not in self.admitted.get(port, ()):
+                # rx_activity credits no host while one is heard: another host,
+                # or the switch's own frames come back round a loop (its BPDUs
+                # and LLDP kept a silent host admitted on the DX010's looped
+                # cage, 2026-12-02)
+                self.stranger[port] = now
             if src == self.own:
                 continue
-            if src not in self.admitted.get(port, ()):
-                self.stranger[port] = now  # rx_activity credits no host while one is heard
             etype = struct.unpack("!H", data[12:14])[0]
             if etype == ETH_P_8021Q and len(data) >= 18:
                 etype = struct.unpack("!H", data[16:18])[0]
@@ -3638,14 +3647,16 @@ class Dot1xGuard(object):
             return
         last, since = self.rx.get(port), self.rx_at.get(port, now)
         self.rx[port], self.rx_at[port] = n, now
-        # A source that is not admitted was heard in the interval (a host
-        # refused, or waiting in its quiet period): the growth may be its own
-        # frames, so the admitted host gets no credit for it. A host swapped
+        # A source that is not admitted was heard in the interval, or up to
+        # RX_LAG before it (the counter lags the frame), a host refused or
+        # waiting in its quiet period, or the switch's own frames round a
+        # loop: the growth may be its frames, so the admitted host gets no
+        # credit for it. A host swapped
         # on a dock whose link stays up then frees the port at the idle
         # timeout instead of keeping the absent one admitted for good; where
         # both are there, the admitted one goes at the timeout and comes back
         # with its next frame (the closed side).
-        if last is not None and n > last and self.stranger.get(port, float("-inf")) < since:
+        if last is not None and n > last and self.stranger.get(port, float("-inf")) < since - RX_LAG:
             self.mark_seen(port, next(iter(hosts)), now)
 
     def mark_seen(self, port, mac, now):
@@ -4142,6 +4153,18 @@ class Dot1xGuard(object):
         the trap gone; the ports stay closed (CONFIG_DB keeps learn_mode drop).
         The counts stay: they are since boot."""
         self.auth_ports, self.mab_ports = set(), set()
+        # The learn modes an earlier l2d set (a fresh --teardown process has
+        # none of its own): each port in a row back to its CONFIG_DB mode
+        # before the chain goes, or a cpu_trap port would hand unknown
+        # sources to a kernel that no longer drops them (found on the
+        # DX010, 2026-12-02).
+        maclock = getattr(self.l2d, "maclock", None)
+        for k in self.db.keys(self.db.state, DOT1X_TABLE + "|*"):
+            port = k.split("|", 1)[1]
+            have = self.db.hgetall(self.db.appl, "PORT_TABLE:" + port).get("learn_mode")
+            if port not in self.learn and have in (LEARN_TRAP, LEARN_HARDWARE) and \
+                    self.configured_mode(port) == "drop" and not (maclock and port in maclock.want):
+                self.learn[port] = have
         self.learn_sync(close_only=True)
         # The ports moved at run time, as a fresh daemon finds them: its
         # rows' placements and any port holding the anchor (11.26.15).

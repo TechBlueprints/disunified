@@ -1660,6 +1660,16 @@ was restarted.
       plane is the kernel, so read the chip half in ASIC_DB (the port's
       `SAI_PORT_ATTR_PORT_VLAN_ID`), and it refuses a fourth swss restart in
       a row (`systemctl reset-failed swss`).
+    - **On the DX010 a looped cage in the hold VLAN hears nothing**
+      (2026-12-02): it is STP-blocked there, the chip drops a blocked port's
+      frames before `cpu_trap`, and ARP's trap fires only in a VLAN with the
+      switch's address. Carry the looped host frames in a VLAN made in
+      APPL_DB alone (the default instance, forwarding), hidden from the
+      guard (`contrib/sonic-image/vs-dot1x-move/dx010/`). `bcmcmd "pvlan show
+      <ceN>"` and `"vlan show <id>"` are the chip's read; Ethernet116 is
+      `ce27` (`show pmap`'s physical column). A script that starts a guard
+      under `sudo` must record the python pid, not `sudo`'s: a `kill -9` of
+      `sudo` leaves the guard running, and two guards fight over the port.
   - **A RADIUS-assigned VLAN (`switch.dot1x.dynvlan`, 11.0.104; §11.26.16,
     proven on the VS).** MAC Address: l2d reads the accept's tunnel
     attributes (`radius_vlan`, RFC 2868/3580, tag optional; a name is
