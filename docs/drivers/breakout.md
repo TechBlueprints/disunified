@@ -2489,7 +2489,15 @@ where it runs as `admin`. Not built: whether the controller would then
 place the lane switch on a lane's far end instead of its cage is not
 captured.
 
-**Not yet seen live.** Built and tested against the captures above. The
-check after a deploy: each owned lane reads `RX only` (`lldpcli show
-interfaces`), or `Tx Enabled No` in the Arista's `show lldp`, and a UniFi
-switch on a lane lists no neighbour of the parent's chassis on that port.
+**Seen live 2026-11-29** (Network 11.0.99). On the Arista the first cycle
+after the restart wrote `no lldp transmit` on the four lanes of its one
+attached cage, and `show lldp` read `Tx Enabled No` for them. On the DX010
+it wrote `rx-only` on the eight lanes of its two attached cages, and
+`lldpcli` read `RX only` there. The lanes' TX counters stopped. Every
+later cycle on both switches wrote nothing. The UniFi switches on the
+cabled lanes (three lanes on one switch, one on another) dropped the
+DX010 from their `lldp_table` within about two and five minutes of the
+write. That is the 120 s TTL plus each switch's next inform. Both
+parents, all three lane switches and the neighbours stayed connected, and
+the DX010 kept its uplink on its real port. The trap itself (a lane
+cabled into an upstream switch, then pulled) has not been replayed.

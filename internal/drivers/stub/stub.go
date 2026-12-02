@@ -62,6 +62,28 @@ type File struct {
 	// Read once, at start: the claims go out with the device's identity.
 	Capabilities Caps       `yaml:"capabilities"`
 	Ports        []FilePort `yaml:"ports"`
+	// Battery makes the stub a UPS: present, the payload carries the
+	// battery tables (vbms_table) as apc-ups's does. Re-read every cycle,
+	// so an alert experiment flips a flag or the load by editing the file.
+	Battery *FileBattery `yaml:"battery"`
+}
+
+// FileBattery is a UPS's state, the subset of devicemodel.Battery an alert
+// experiment changes. The output is reported measured (HasOutput), at
+// load_pct of rating_w; input_v 0 = no input reading, as a unit on battery
+// reports.
+type FileBattery struct {
+	OnBattery  bool    `yaml:"on_battery"`
+	Charging   bool    `yaml:"charging"`
+	LowBattery bool    `yaml:"low_battery"` // the device's shutdown-imminent signal
+	Overload   bool    `yaml:"overload"`    // the device's own overload flag
+	OutputOff  bool    `yaml:"output_off"`
+	ChargePct  int     `yaml:"charge_pct"`
+	RuntimeS   int     `yaml:"runtime_s"`
+	LoadPct    float64 `yaml:"load_pct"`
+	RatingW    float64 `yaml:"rating_w"` // default 1350
+	OutputV    float64 `yaml:"output_v"` // default 120
+	InputV     float64 `yaml:"input_v"`
 }
 
 // Caps is the subset of devicemodel.Capabilities a file can claim.
@@ -76,6 +98,7 @@ type Caps struct {
 	IGMPSnooping      bool `yaml:"igmp_snooping"`
 	MirrorSessions    int  `yaml:"mirror_sessions"`
 	AggregateSessions int  `yaml:"aggregate_sessions"`
+	Dot1X             bool `yaml:"dot1x"`
 }
 
 // FilePort is one port. Speeds are in Mb/s; media is one of the
@@ -258,6 +281,10 @@ func (d *Device) Collect(ctx context.Context) (*devicemodel.Snapshot, error) {
 		layout = append(layout, fmt.Sprintf("%d:%s/%v/%d", p.Index, p.Media, p.Up, fp.Speed))
 	}
 	sort.Slice(snap.Ports, func(i, j int) bool { return snap.Ports[i].Index < snap.Ports[j].Index })
+	if fb := f.Battery; fb != nil {
+		snap.System.Battery = fb.battery()
+		layout = append(layout, fmt.Sprintf("battery:%+v", *fb))
+	}
 	sig := strings.Join(layout, " ")
 	d.mu.Lock()
 	if d.sig != "" && d.sig != sig {
@@ -266,6 +293,27 @@ func (d *Device) Collect(ctx context.Context) (*devicemodel.Snapshot, error) {
 	d.sig = sig
 	d.mu.Unlock()
 	return snap, nil
+}
+
+// battery is the file's UPS state as the model has it.
+func (fb FileBattery) battery() *devicemodel.Battery {
+	rating, outV := fb.RatingW, fb.OutputV
+	if rating <= 0 {
+		rating = 1350
+	}
+	if outV <= 0 {
+		outV = 120
+	}
+	b := &devicemodel.Battery{
+		OnBattery: fb.OnBattery, Charging: fb.Charging, LowBattery: fb.LowBattery, Overload: fb.Overload, OutputOff: fb.OutputOff,
+		ChargePct: fb.ChargePct, Runtime: time.Duration(fb.RuntimeS) * time.Second,
+		LoadPct: fb.LoadPct, RealPowerRatingW: rating, RealPowerW: fb.LoadPct / 100 * rating,
+		OutputVoltageV: outV, HasOutput: true,
+		InputVoltageV: fb.InputV, HasInput: fb.InputV > 0,
+	}
+	b.OutputCurrentA = b.RealPowerW / outV
+	b.ApparentPowerVA = b.RealPowerW
+	return b
 }
 
 // Close has nothing to release.
@@ -278,6 +326,7 @@ func (d *Device) Capabilities() devicemodel.Capabilities {
 		STP: c.STP, BPDUGuard: c.BPDUGuard, LoopProtection: c.LoopProtection, Jumbo: c.Jumbo,
 		FEC: c.FEC, LACP: c.LACP, StormControl: c.StormControl, IGMPSnooping: c.IGMPSnooping,
 		MirrorSessions: c.MirrorSessions, AggregateSessions: c.AggregateSessions,
+		Dot1X: c.Dot1X,
 	}
 }
 

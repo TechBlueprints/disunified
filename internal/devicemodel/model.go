@@ -131,9 +131,13 @@ func (m Dot1XMode) Closed() bool {
 type Dot1X struct {
 	Enabled bool
 	Servers []RADIUSServer // in the order to try them
-	// FallbackVLAN is where a port's hosts go when none authenticates; 0 =
-	// none (they stay out).
+	// FallbackVLAN is where a port's hosts go when none authenticates (the
+	// UI's Unauthorized VLAN); 0 = none (they stay out).
 	FallbackVLAN int
+	// DynVLAN: a VLAN in a RADIUS Access-Accept places the host (the
+	// RADIUS profile's "RADIUS Assigned VLAN"); false = such attributes
+	// are ignored and a host gets its port's configured VLANs.
+	DynVLAN bool
 }
 
 // RADIUSServer is one authentication server. Secret is a credential: a
@@ -558,6 +562,20 @@ type PowerEventSettings struct {
 	// LoadAlarmW: output power at or above this is an overload even
 	// when the device does not signal one itself; 0 = the device's rating.
 	LoadAlarmW float64
+	// LoadClearW: an overload raised from the measured load clears only
+	// below this; 0 = 95 % of the alarm level.
+	LoadClearW float64
+	// LoadAlarmAfter: the measured load must stay at or above the alarm
+	// level this long before it is an overload; 0 = the first poll that
+	// shows it. The device's own overload signal is never delayed.
+	LoadAlarmAfter time.Duration
+	// LoadClearAfter: the load must stay below the clear level this long
+	// before the overload clears; 0 = the tracker's RecoverPolls polls.
+	LoadClearAfter time.Duration
+	// UnitOverloadOnly: the controller's overload alarm follows only the
+	// device's own overload signal; an overload from the measured load is
+	// logged but not reported (Battery.OverloadAlarm stays OverloadNone).
+	UnitOverloadOnly bool
 }
 
 // AddressController applies the controller's IP Settings to the device
@@ -1099,7 +1117,28 @@ type Battery struct {
 
 	ShutdownDelay time.Duration // configured delay before a commanded shutdown
 	TransferCause string        // the device's reason for the last status change, "" if unknown
+
+	// OverloadAlarm is the overload as the bridge reports it: set by the
+	// loop's power-event tracker (internal/powerevent) after each collect,
+	// debounced and with hysteresis, never by a driver. Drivers fill
+	// Overload and the load; the tracker decides what is alarmed.
+	OverloadAlarm OverloadAlarm
 }
+
+// OverloadAlarm is how severe a reported overload is.
+type OverloadAlarm int
+
+const (
+	// OverloadNone: no overload is reported.
+	OverloadNone OverloadAlarm = iota
+	// OverloadLoad: the measured load has held at or above the configured
+	// alarm level (power-event settings' LoadAlarmW, default the rating),
+	// but the device itself signals no overload.
+	OverloadLoad
+	// OverloadDevice: the device itself signals an overload (an APC unit's
+	// status bit 21): the more severe of the two.
+	OverloadDevice
+)
 
 // PortHealth carries the vendor-neutral fault and change signals the
 // presentation layer reports per port (link drops, STP state changes, optic

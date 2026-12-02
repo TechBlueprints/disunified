@@ -13,6 +13,12 @@
 # integrated RADIUS server are built in for one reason: they let the
 # switch run a RADIUS server of its own for a test (driver=none), so the
 # authenticator can be proven without a server on the LAN.
+#
+# VLAN parsing is in (no CONFIG_NO_VLAN, since 2026-12-01): with
+# dynamic_vlan=1 and a vlan_file naming existing interfaces, hostapd reads the
+# VLAN of a RADIUS Access-Accept, refuses one its file does not list, and
+# reports it as the station's vlan_id (docs/drivers/sonic.md 11.26.16, the
+# spike on the lab VS). /out/hostapd.vlan marks a build that can.
 set -eu
 VER=2.11
 # sha512 of hostapd-2.11.tar.gz from https://w1.fi/releases/, the value
@@ -39,7 +45,6 @@ CONFIG_RADIUS_SERVER=y
 CONFIG_CTRL_IFACE=y
 CONFIG_TLS=internal
 CONFIG_INTERNAL_LIBTOMMATH=y
-CONFIG_NO_VLAN=y
 CONFIG_NO_ACCOUNTING=y
 EOF
 make -j4 LDFLAGS=-static hostapd hostapd_cli >/dev/null
@@ -48,3 +53,4 @@ for b in hostapd hostapd_cli; do
   if readelf -l "$b" | grep -q INTERP; then echo "$b is not statically linked" >&2; exit 1; fi
 done
 cp hostapd hostapd_cli /out/
+echo dynamic_vlan > /out/hostapd.vlan

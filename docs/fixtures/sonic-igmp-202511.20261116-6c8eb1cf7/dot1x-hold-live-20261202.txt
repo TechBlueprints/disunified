@@ -1,0 +1,275 @@
+# 802.1X's hold VLAN and a RADIUS-assigned VLAN by hand on the DX010, 2026-12-02 05:54-06:12 UTC
+# (docs/drivers/sonic.md 11.26.15-16, radius-vlan spec 6 step 1). Image igmp-202511.20261116-6c8eb1cf7,
+# deployed bridge 0.0.0+20261129.7be33e9 stopped for the window, the installed disunified-l2d running
+# throughout (never paused or restarted), under the switch's test lock. Empty cage 30 (Ethernet116, chip
+# port ce27: no module, no link), in MAC loopback (bcmcmd port ce27 lb=mac) once held. Nothing saved.
+#
+# The guard under test: Dot1xGuard of branch claude/dot1x-radius-vlan-a7ef10 (l2d.py, run from /tmp by
+# runner.py: its own run directory, no authenticator, no EAPOL trap), l2.json's dot1x section as the driver
+# writes it (Ethernet116 mac_based, idle_timeout 30, hold 4093, anchor 4092, native 4094, dynvlan on,
+# vlans {Ethernet116: untagged 4094}). RADIUS: hostapd 2.11's integrated server on 127.0.0.1:18120 (the
+# switch's installed build, copied to /tmp), secret dui-test-secret; 020000000A01 accepted with
+# 64:d:13 65:d:6 81:s:3997, 020000000A02 accepted with no VLAN. VLANs 4092, 4093 and 3997 made with
+# `config vlan add` (unsaved); the installed l2d mapped each into an instance of its own within 2 s.
+#
+# Results, in order:
+# 1. Held: learn_mode drop, the cage's 7 IGMP static rows out, `config vlan member del 4094` and
+#    `add -u 4093` (the CLI's del-then-add: orchagent removed and remade the bridge port, as the VS run
+#    showed for that order; no entry on an empty cage). ASIC_DB pvid 4093, members 4093u; bcmcmd: "Port
+#    ce27 default VLAN is 4093", ce27 in Vlan4093's member list, not in Vlan4094's; looped: up, learn D,
+#    STP discarding.
+# 2. 20 s of counters on the held, looped cage: out broadcast +0, unicast +0, multicast +4 (its own BPDUs
+#    and LLDP), while the switch's busiest link sent +110 broadcast. A looped cage is STP-blocked in every
+#    VLAN, so this alone does not tell the hold from the old learn-mode close; the member lists above do.
+# 3. A's ARP from the loop reached no guard: in the hold VLAN the looped cage is blocked, and the chip
+#    drops a blocked port's frames before cpu_trap; ARP's trap fires only in a VLAN with the switch's
+#    address. A cabled port is edge and forwards there. The rig: VLAN 3998 made in APPL_DB alone (the
+#    installed l2d maps CONFIG_DB VLANs only: it stays in the default instance, forwarding), Ethernet116
+#    tagged in it, the host's frames tagged 3998. The guard removed that member at once (a controlled
+#    port keeps no VLAN but its target: anchor in, 3998 out, anchor out, 0.1 s); runner.py then hides
+#    VLAN 3998 from the guard's view of the port (APPL_DB and ASIC_DB), nothing else.
+# 4. A admitted by MAC with the accept's VLAN 3997, 5 ms after the request; the move through the anchor
+#    (3997u,3998t,4092t seen between) done in 0.5 s; bcmcmd "default VLAN is 3997", ce27 in Vlan3997 only
+#    (beside the rig's 3998); APPL_DB and ASIC_DB static FDB entry in Vlan3997; kernel 3997 PVID untagged;
+#    the chain's RETURN; CONFIG_DB still Vlan4093.
+# 5. A kept past its timeout: the port's receive counters grew with the switch's own LLDP coming back
+#    round the loop. Fixed in the guard: a frame from a source not admitted, the switch's own included,
+#    withholds the counter credit, and one heard up to RX_LAG (3 s) before the interval too, since the
+#    counter lags the frame (the TRACE lines: the guard's view of each credit). After that, A went 30.5 s
+#    after its last frame, and the port went back through the anchor to 4093.
+# 6. A restart of the guard (SIGTERM, then a new one) with A admitted: "kept over a restart (VLAN 3997)",
+#    no ASIC_DB change. B (accept: no VLAN) while A held 3997: refused, one failure counted.
+# 7. A rig error, recorded as it happened (23:02:10-23:02:53 local): ctl.sh kept sudo's pid, so its kill -9
+#    killed sudo, and two guards ran on the port and fought; for 0.8 s (1796191319.56-320.40) the port was
+#    back in 3997 after A's revocation. Not a fault of the guard (the installed unit runs one); ctl.sh fixed
+#    to record the python pid, and steps 6-8 run again after it.
+# 8. kill -9 of the guard with A admitted, started 3 s later: kept, no ASIC_DB change. A guard made to exit
+#    between two writes of its next move (the revocation): it stopped with the port in 4093u and the anchor
+#    4092t (closed); the next guard logged "was between VLANs", dropped A and took the anchor out.
+# 9. The guard's teardown (a fresh process) removed the chain and left the port's learning cpu_trap in
+#    APPL_DB (it adopted none): fixed since (teardown takes the earlier l2d's learn modes back).
+# 10. Restored: loop off, APPL_DB's 3998 gone, the cage back in Vlan4094 untagged with its 7 IGMP rows,
+#    learn mode hardware then the field removed, VLANs 3997/4092/4093 deleted (the installed l2d dropped
+#    their instances; 15 STGs = the default pair and 13 VLANs, none orphaned); the PORT row and every
+#    VLAN/VLAN_MEMBER key as before; the bridge started: "0 of 32 ports changed", inform HTTP 200.
+# Not run: Credentials on the switch, a cabled host, the installed l2d's kill -9 (the reaper check of
+# 11.26.14: not done, the installed l2d holds the LAN's spanning tree), a swss restart.
+#
+# @@@ marks (epoch seconds)
+1796190898.068 HOLD start
+1796190900.762 HOLD done
+1796190903.777 LOOP on
+1796190967.724 RUNNER start
+1796190981.609 A sends (20 s)
+1796191049.265 Vlan3998 (APPL_DB only) + Ethernet116 tagged
+1796191083.405 RUNNER start
+1796191095.225 A sends tagged 3998 (16 s)
+1796191196.840 RUNNER stop
+1796191198.868 RUNNER start
+1796191265.177 A sends (10 s)
+1796191275.331 B sends (accept: no VLAN) while A holds 3997
+1796191279.537 kill -9 the guard with A admitted, start it again 3 s later
+1796191279.598 RUNNER kill -9
+1796191282.624 RUNNER start
+1796191288.657 the guard restarted to die at step 2 of its next move (A goes idle: the move back)
+1796191288.713 RUNNER stop
+1796191330.731 after the kill between two writes
+1796191330.778 a normal guard started on that
+1796191330.794 RUNNER start
+1796191373.915 stray runners stopped (two ran from 23:02:10: ctl.sh had sudo pids)
+1796191375.830 RUNNER start 898663
+1796191483.531 redo: A sends (10 s)
+1796191493.693 kill -9 the guard (python pid 898663) with A admitted
+1796191493.744 RUNNER kill -9
+1796191497.834 RUNNER start 903492
+1796191503.935 stop it; a guard set to die at step 2 of its next move
+1796191503.986 RUNNER stop
+1796191507.079 RUNNER start 903686 to die at step 2
+1796191552.155 after the kill between two writes
+1796191553.076 a normal guard on that
+1796191554.102 RUNNER start 905655
+1796191607.860 RUNNER start 907812
+1796191662.128 RUNNER stop
+1796191691.657 RUNNER start 910555
+1796191758.025 A sends (6 s)
+1796191765.194 kill -9 the guard (pid 910555) with A admitted; started again 3 s later
+1796191765.249 RUNNER kill -9
+1796191769.335 RUNNER start 914225
+1796191774.461 stopped; a guard set to die at step 2 of its next move (A going idle)
+1796191774.536 RUNNER stop
+1796191776.631 RUNNER start 914664 to die at step 2
+1796191808.713 after the kill between two writes
+1796191809.813 a normal guard on that
+1796191810.847 RUNNER start 915428
+1796191833.529 RUNNER stop
+1796191835.605 TEARDOWN
+1796191860.225 RESTORE start
+1796191869.509 RESTORE done
+
+# @@@ watch: Ethernet116 in ASIC_DB, one line per change (sampled every 10 ms)
+1796190897.231 pvid=4094 bp=000764 members=4094u stp_ports=16
+1796190899.691 pvid=4094 bp=000764 members=4094u stp_ports=5
+1796190899.765 pvid=1 bp=none members= stp_ports=0
+1796190900.963 pvid=4093 bp=0015e1 members=4093u stp_ports=1
+1796190901.148 pvid=4093 bp=0015e1 members=4093u stp_ports=16
+1796191049.555 pvid=4093 bp=0015e1 members=3998t,4093u stp_ports=16
+1796191050.796 pvid=4093 bp=0015e1 members=4092t,4093u stp_ports=16
+1796191050.902 pvid=4093 bp=0015e1 members=4093u stp_ports=16
+1796191081.530 pvid=4093 bp=0015e1 members=3998t,4093u stp_ports=16
+1796191096.000 pvid=3997 bp=0015e1 members=3997u,3998t,4092t stp_ports=16
+1796191096.342 pvid=3997 bp=0015e1 members=3997u,3998t stp_ports=16
+1796191230.068 pvid=1 bp=0015e1 members=3998t,4092t stp_ports=16
+1796191230.406 pvid=4093 bp=0015e1 members=3998t,4093u stp_ports=16
+1796191265.686 pvid=1 bp=0015e1 members=3997u,3998t,4092t stp_ports=16
+1796191265.965 pvid=3997 bp=0015e1 members=3997u,3998t stp_ports=16
+1796191318.460 pvid=1 bp=0015e1 members=3998t,4092t stp_ports=16
+1796191318.823 pvid=4093 bp=0015e1 members=3998t,4092t,4093u stp_ports=16
+1796191318.999 pvid=4093 bp=0015e1 members=3998t,4093u stp_ports=16
+1796191319.560 pvid=3997 bp=0015e1 members=3997u,3998t,4092t stp_ports=16
+1796191320.404 pvid=4093 bp=0015e1 members=3998t,4093u stp_ports=16
+1796191484.000 pvid=4093 bp=0015e1 members=3998t,4092t stp_ports=16
+1796191484.197 pvid=3997 bp=0015e1 members=3997u,3998t stp_ports=16
+1796191729.636 pvid=3997 bp=0015e1 members=3997u,3998t,4092t stp_ports=16
+1796191729.891 pvid=4093 bp=0015e1 members=3998t,4092t,4093u stp_ports=16
+1796191730.034 pvid=4093 bp=0015e1 members=3998t,4093u stp_ports=16
+1796191758.660 pvid=3997 bp=0015e1 members=3997u,3998t stp_ports=16
+1796191794.432 pvid=4093 bp=0015e1 members=3998t,4092t,4093u stp_ports=16
+1796191810.894 pvid=4093 bp=0015e1 members=3998t,4093u stp_ports=16
+
+# @@@ runner: the guard's log (TRACE: the idle credit, rig logging)
+1796190968.251 LOG 802.1X: Ethernet116 authenticates by MAC address (unknown sources trapped to the CPU)
+1796191050.751 LOG 802.1X: Ethernet116 in 4093u
+1796191095.357 LOG 802.1X: 02:00:00:00:0a:01 on Ethernet116 sent no EAPOL; asking the RADIUS server about its MAC address
+1796191095.362 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address (VLAN 3997)
+1796191095.890 LOG 802.1X: Ethernet116 in 3997u
+1796191199.287 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address, kept over a restart (VLAN 3997)
+1796191229.481 LOG 802.1X: 02:00:00:00:0a:01 no longer authorised on Ethernet116 (idle for 30s)
+1796191229.968 LOG 802.1X: Ethernet116 in 4093u
+1796191265.279 LOG 802.1X: 02:00:00:00:0a:01 on Ethernet116 sent no EAPOL; asking the RADIUS server about its MAC address
+1796191265.281 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address (VLAN 3997)
+1796191265.594 LOG 802.1X: Ethernet116 in 3997u
+1796191275.478 LOG 802.1X: 02:00:00:00:0a:02 on Ethernet116 sent no EAPOL; asking the RADIUS server about its MAC address
+1796191275.478 LOG 802.1X: 02:00:00:00:0a:02 refused on Ethernet116: its accept places it in the port's own VLANs, and the port's hosts are in VLAN 3997 (one VLAN per port) (1 failures on this port since boot)
+1796191282.860 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address, kept over a restart (VLAN 3997)
+1796191291.021 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address, kept over a restart (VLAN 3997)
+1796191317.976 LOG 802.1X: 02:00:00:00:0a:01 no longer authorised on Ethernet116 (idle for 30s)
+1796191318.687 LOG 802.1X: Ethernet116 in 4093u
+1796191319.158 LOG 802.1X: kernel bridge rules were removed or changed under this daemon; written again
+1796191319.371 DIE at step 3
+1796191319.937 LOG 802.1X: kernel bridge rules were removed or changed under this daemon; written again
+1796191320.127 LOG 802.1X: Ethernet116 in 4093u
+1796191483.624 LOG 802.1X: 02:00:00:00:0a:01 on Ethernet116 sent no EAPOL; asking the RADIUS server about its MAC address
+1796191483.626 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address (VLAN 3997)
+1796191483.912 LOG 802.1X: Ethernet116 in 3997u
+1796191497.051 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address, kept over a restart (VLAN 3997)
+1796191506.359 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address, kept over a restart (VLAN 3997)
+1796191553.380 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address, kept over a restart (VLAN 3997)
+1796191607.098 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address, kept over a restart (VLAN 3997)
+1796191607.199 TRACE rx None -> 226 stranger=0.000
+1796191609.090 TRACE seen 02:00:00:00:0a:01
+1796191609.090 TRACE rx 226 -> 227 stranger=0.000
+1796191611.037 TRACE seen 02:00:00:00:0a:01
+1796191611.112 TRACE rx 227 -> 227 stranger=0.000
+1796191613.038 TRACE seen 02:00:00:00:0a:01
+1796191613.112 TRACE rx 227 -> 228 stranger=1796191612.377
+1796191615.038 TRACE seen 02:00:00:00:0a:01
+1796191615.112 TRACE rx 228 -> 231 stranger=1796191614.044
+1796191617.121 TRACE seen 02:00:00:00:0a:01
+1796191617.121 TRACE rx 231 -> 232 stranger=1796191614.044
+1796191619.165 TRACE rx 232 -> 232 stranger=1796191618.376
+1796191621.157 TRACE seen 02:00:00:00:0a:01
+1796191621.157 TRACE rx 232 -> 233 stranger=1796191618.376
+1796191623.168 TRACE rx 233 -> 233 stranger=1796191618.376
+1796191625.176 TRACE rx 233 -> 233 stranger=1796191624.377
+1796191627.183 TRACE seen 02:00:00:00:0a:01
+1796191627.183 TRACE rx 233 -> 234 stranger=1796191624.377
+1796191629.232 TRACE rx 234 -> 234 stranger=1796191624.377
+1796191631.216 TRACE rx 234 -> 234 stranger=1796191630.376
+1796191633.224 TRACE seen 02:00:00:00:0a:01
+1796191633.224 TRACE rx 234 -> 235 stranger=1796191630.376
+1796191635.249 TRACE rx 235 -> 235 stranger=1796191630.376
+1796191637.266 TRACE rx 235 -> 235 stranger=1796191636.377
+1796191639.286 TRACE seen 02:00:00:00:0a:01
+1796191639.286 TRACE rx 235 -> 236 stranger=1796191636.377
+1796191641.257 TRACE rx 236 -> 236 stranger=1796191636.377
+1796191643.277 TRACE rx 236 -> 236 stranger=1796191642.377
+1796191645.290 TRACE rx 236 -> 238 stranger=1796191644.047
+1796191647.300 TRACE rx 238 -> 238 stranger=1796191644.047
+1796191649.354 TRACE rx 238 -> 238 stranger=1796191648.377
+1796191651.309 TRACE seen 02:00:00:00:0a:01
+1796191651.309 TRACE rx 238 -> 239 stranger=1796191648.377
+1796191653.312 TRACE rx 239 -> 239 stranger=1796191648.377
+1796191655.327 TRACE rx 239 -> 239 stranger=1796191654.377
+1796191657.326 TRACE seen 02:00:00:00:0a:01
+1796191657.326 TRACE rx 239 -> 240 stranger=1796191654.377
+1796191659.375 TRACE rx 240 -> 240 stranger=1796191654.377
+1796191661.343 TRACE rx 240 -> 241 stranger=1796191660.377
+1796191691.048 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address, kept over a restart (VLAN 3997)
+1796191691.159 TRACE rx None -> 246 stranger=0.000
+1796191693.047 TRACE seen 02:00:00:00:0a:01
+1796191693.047 TRACE rx 246 -> 247 stranger=0.000
+1796191694.878 TRACE seen 02:00:00:00:0a:01
+1796191695.073 TRACE rx 247 -> 247 stranger=0.000
+1796191696.878 TRACE seen 02:00:00:00:0a:01
+1796191697.073 TRACE rx 247 -> 249 stranger=1796191696.376
+1796191698.878 TRACE seen 02:00:00:00:0a:01
+1796191699.076 TRACE rx 249 -> 250 stranger=1796191696.376
+1796191701.095 TRACE rx 250 -> 251 stranger=1796191696.376
+1796191703.129 TRACE rx 251 -> 252 stranger=1796191702.377
+1796191705.118 TRACE rx 252 -> 253 stranger=1796191704.056
+1796191707.135 TRACE rx 253 -> 253 stranger=1796191704.056
+1796191709.143 TRACE rx 253 -> 254 stranger=1796191708.376
+1796191711.159 TRACE rx 254 -> 254 stranger=1796191708.376
+1796191713.215 TRACE rx 254 -> 254 stranger=1796191708.376
+1796191715.197 TRACE rx 254 -> 255 stranger=1796191714.377
+1796191717.212 TRACE rx 255 -> 255 stranger=1796191714.377
+1796191719.222 TRACE rx 255 -> 255 stranger=1796191714.377
+1796191721.236 TRACE rx 255 -> 256 stranger=1796191720.377
+1796191723.276 TRACE rx 256 -> 256 stranger=1796191720.377
+1796191725.266 TRACE rx 256 -> 256 stranger=1796191720.377
+1796191727.278 TRACE rx 256 -> 257 stranger=1796191726.377
+1796191729.288 TRACE rx 257 -> 257 stranger=1796191726.377
+1796191729.336 LOG 802.1X: 02:00:00:00:0a:01 no longer authorised on Ethernet116 (idle for 30s)
+1796191729.738 LOG 802.1X: Ethernet116 in 4093u
+1796191731.297 TRACE rx 257 -> None stranger=1796191730.740
+1796191733.345 TRACE rx None -> None stranger=1796191732.377
+1796191735.332 TRACE rx None -> None stranger=1796191732.377
+1796191737.341 TRACE rx None -> None stranger=1796191732.377
+1796191739.359 TRACE rx None -> None stranger=1796191738.377
+1796191741.372 TRACE rx None -> None stranger=1796191740.733
+1796191743.413 TRACE rx None -> None stranger=1796191740.733
+1796191745.399 TRACE rx None -> None stranger=1796191744.376
+1796191747.406 TRACE rx None -> None stranger=1796191745.736
+1796191749.419 TRACE rx None -> None stranger=1796191745.736
+1796191751.419 TRACE rx None -> None stranger=1796191750.376
+1796191753.490 TRACE rx None -> None stranger=1796191750.376
+1796191755.499 TRACE rx None -> None stranger=1796191750.376
+1796191757.478 TRACE rx None -> None stranger=1796191756.801
+1796191758.128 LOG 802.1X: 02:00:00:00:0a:01 on Ethernet116 sent no EAPOL; asking the RADIUS server about its MAC address
+1796191758.130 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address (VLAN 3997)
+1796191758.129 TRACE seen 02:00:00:00:0a:01
+1796191758.383 LOG 802.1X: Ethernet116 in 3997u
+1796191759.502 TRACE rx None -> 268 stranger=1796191759.385
+1796191760.128 TRACE seen 02:00:00:00:0a:01
+1796191761.493 TRACE rx 268 -> 269 stranger=1796191759.385
+1796191762.129 TRACE seen 02:00:00:00:0a:01
+1796191763.528 TRACE rx 269 -> 271 stranger=1796191762.377
+1796191768.657 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address, kept over a restart (VLAN 3997)
+1796191768.767 TRACE rx None -> 273 stranger=0.000
+1796191770.641 TRACE rx 273 -> 273 stranger=0.000
+1796191772.659 TRACE rx 273 -> 273 stranger=0.000
+1796191775.883 LOG 802.1X: 02:00:00:00:0a:01 authorised on Ethernet116 by its MAC address, kept over a restart (VLAN 3997)
+1796191776.007 TRACE rx None -> 274 stranger=0.000
+1796191777.875 TRACE rx 274 -> 275 stranger=1796191777.157
+1796191779.885 TRACE rx 275 -> 275 stranger=1796191777.157
+1796191781.902 TRACE rx 275 -> 276 stranger=1796191780.376
+1796191783.917 TRACE rx 276 -> 276 stranger=1796191780.376
+1796191785.921 TRACE rx 276 -> 277 stranger=1796191784.157
+1796191787.976 TRACE rx 277 -> 278 stranger=1796191786.377
+1796191789.948 TRACE rx 278 -> 278 stranger=1796191786.377
+1796191791.959 TRACE rx 278 -> 278 stranger=1796191786.377
+1796191793.962 TRACE rx 278 -> 279 stranger=1796191792.376
+1796191794.016 LOG 802.1X: 02:00:00:00:0a:01 no longer authorised on Ethernet116 (idle for 30s)
+1796191794.197 DIE at step 3
+1796191810.128 LOG 802.1X: Ethernet116 was between VLANs when the last l2d stopped; its hosts must authenticate again
+1796191810.328 LOG 802.1X: Ethernet116 in 4093u

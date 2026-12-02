@@ -561,7 +561,20 @@ func (pl *plan) portSecurity(ds []devicemodel.PortDesired, dot1x bool) {
 			if d.PortSecurity || closed {
 				mode = learnDrop
 			}
-			if closed {
+			if closed && pl.hold > 0 {
+				// Held in the hold VLAN (§11.26.15): l2d writes an admitted
+				// host's entries in the VLANs it moved the port into, which
+				// CONFIG_DB does not show; every entry of an admitted host
+				// on the port is l2d's.
+				for k, port := range pl.sim.pf.fdb {
+					if port != t {
+						continue
+					}
+					if _, mac, ok := strings.Cut(k, ":"); ok && slices.Contains(pl.sim.pf.dot1xAuth[t], mac) {
+						wantFDB[k] = t
+					}
+				}
+			} else if closed {
 				for _, mac := range pl.sim.pf.dot1xAuth[t] {
 					for v := range pl.sim.members[t] {
 						wantFDB[fmt.Sprintf("vlan%d:%s", v, mac)] = t

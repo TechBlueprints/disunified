@@ -1636,6 +1636,58 @@ was restarted.
     pushed secret by key (`internal/unificfg/secrets.go`, `docs/install.md`
     §8). An older file still holds them: grep it, not just the journal,
     when checking where a secret went.
+  - **A closed port is in the hold VLAN alone (`dot1x_hold.go`, l2d's "VLAN
+    placement", `docs/drivers/sonic.md` §11.26.15, 2026-12-01; proven on the
+    lab VS, not yet on the DX010).** Options `dot1x_hold_vlan` /
+    `dot1x_anchor_vlan` (4093 / 4092, `off`), reserved while 802.1X is on:
+    made before the batch, kept by the prune, hidden, refused in a push. The
+    controller's VLANs for a held port are l2.json's `dot1x.vlans` and its
+    read-back (`dot1xHeldView`). Facts that cost time:
+    - **Never move a port's untagged VLAN in APPL_DB new-first or
+      old-first.** portsorch resets the PVID to 1 when an untagged member
+      goes, and removes the bridge port of a port left in no VLAN (STP
+      ports, FDB flush; a static entry or an isolation group strands it
+      admin down). l2d moves through a transient tagged member of the
+      anchor VLAN, each step seen in ASIC_DB, stepped from the main loop.
+    - **vlanmgrd never undoes an APPL_DB-only member**; a swss restart
+      rebuilds APPL_DB from CONFIG_DB, so the port is back in the hold VLAN
+      (closed) and l2d re-places what an authenticator vouches for.
+    - **A port with the anchor in APPL_DB at l2d's start is a killed move**:
+      its hosts are dropped, the move finished to the hold VLAN.
+    - **A netdev made again has a new ifindex**: a packet socket bound to the
+      old one hears nothing (MAB after a swss restart, seen on the VS).
+    - **Test it on the VS** (`contrib/sonic-image/vs-dot1x-move/`): its data
+      plane is the kernel, so read the chip half in ASIC_DB (the port's
+      `SAI_PORT_ATTR_PORT_VLAN_ID`), and it refuses a fourth swss restart in
+      a row (`systemctl reset-failed swss`).
+    - **On the DX010 a looped cage in the hold VLAN hears nothing**
+      (2026-12-02): it is STP-blocked there, the chip drops a blocked port's
+      frames before `cpu_trap`, and ARP's trap fires only in a VLAN with the
+      switch's address. Carry the looped host frames in a VLAN made in
+      APPL_DB alone (the default instance, forwarding), hidden from the
+      guard (`contrib/sonic-image/vs-dot1x-move/dx010/`). `bcmcmd "pvlan show
+      <ceN>"` and `"vlan show <id>"` are the chip's read; Ethernet116 is
+      `ce27` (`show pmap`'s physical column). A script that starts a guard
+      under `sudo` must record the python pid, not `sudo`'s: a `kill -9` of
+      `sudo` leaves the guard running, and two guards fight over the port.
+  - **A RADIUS-assigned VLAN (`switch.dot1x.dynvlan`, 11.0.104; §11.26.16,
+    proven on the VS).** MAC Address: l2d reads the accept's tunnel
+    attributes (`radius_vlan`, RFC 2868/3580, tag optional; a name is
+    refused). Credentials: **hostapd 2.11 reads a VLAN only without
+    `CONFIG_NO_VLAN`, with `dynamic_vlan=1` and a `vlan_file` naming
+    interfaces that exist**; without the file it authorises nobody, a VLAN
+    the file lacks fails the host with no control-socket event, and the
+    station reply carries `vlan_id=`. The build of before authorised the
+    VLAN-200 user with no VLAN (it would land in Default): the marker
+    `/usr/local/lib/disunified/hostapd.vlan` tells them apart, and the
+    driver rebuilds one without it while dynvlan is on. One VLAN per port;
+    VLAN 1 is the native stand-in. The gateway's accept is not captured.
+  - **The idle timer counts the port's received frames for its one
+    MAC-authenticated host, but not in an interval in which a source that
+    is not admitted was heard** (§11.26.16): on a dock swapped without a
+    link drop, the refused host's frames kept the absent one admitted for
+    good. An `idle_timeout` of 0 or none means no timeout (the controller
+    pushes 300).
 - **UniFi's client Block (`block.go`, `docs/drivers/sonic.md` §11.33,
   built 2026-11-15, fixture- and replay-tested).** `MB_<mac>` rules in
   `DUI_MAC_ACL` exactly as the ECS holds them (DROP, PRIORITY 1023, a bare

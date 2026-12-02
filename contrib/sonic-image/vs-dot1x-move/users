@@ -1,0 +1,28 @@
+# MAB users: user name and password the MAC upper case without separators (sonic.md 11.26.8)
+"020000000A01" MACACL "020000000A01"
+radius_accept_attr=64:d:13
+radius_accept_attr=65:d:6
+radius_accept_attr=81:s:200
+"020000000A02" MACACL "020000000A02"
+"020000000A03" MACACL "020000000A03"
+radius_accept_attr=64:d:13
+radius_accept_attr=65:d:6
+radius_accept_attr=81:s:work
+"020000000A04" MACACL "020000000A04"
+radius_accept_attr=64:x:0100000d
+radius_accept_attr=65:x:01000006
+radius_accept_attr=81:x:01323030
+"020000000A06" MACACL "020000000A06"
+radius_accept_attr=64:d:13
+radius_accept_attr=65:d:6
+radius_accept_attr=81:s:1
+# 802.1X users (EAP-MD5)
+"work" MD5 "work-password"
+radius_accept_attr=64:d:13
+radius_accept_attr=65:d:6
+radius_accept_attr=81:s:200
+"home" MD5 "home-password"
+"unlisted" MD5 "unlisted-password"
+radius_accept_attr=64:d:13
+radius_accept_attr=65:d:6
+radius_accept_attr=81:s:300

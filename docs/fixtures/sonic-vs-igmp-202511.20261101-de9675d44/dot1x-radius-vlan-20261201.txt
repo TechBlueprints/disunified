@@ -1,0 +1,155 @@
+# MAC authentication with a RADIUS-assigned VLAN on the lab VS, 2026-12-01 (docs/drivers/sonic.md
+# 11.26.16). Image igmp-202511.20261101-de9675d44 under KVM on the build VM; this branch's
+# disunified-l2d (RSTP on) with l2.json's dot1x section as the driver writes it with 802.1X on:
+# Ethernet8 mac_based, idle_timeout 40, hold_vlan 4093, anchor_vlan 4092, native_vlan 4094, dynvlan
+# true, vlans {Ethernet8: untagged 4094}; CONFIG_DB keeps Ethernet8 an untagged member of Vlan4093 and
+# learn_mode drop. The RADIUS server is hostapd 2.11's integrated one (built here, statically, from
+# the tarball build-hostapd.sh pins, without CONFIG_NO_VLAN) on 127.0.0.1:18120, secret
+# dui-test-secret, one MACACL user per test MAC (user name and password the MAC upper case without
+# separators) with radius_accept_attr lines:
+#   02:00:00:00:0a:01  64:d:13 65:d:6 81:s:200          (VLAN 200, RFC 3580 untagged form)
+#   02:00:00:00:0a:02  none                              (no VLAN)
+#   02:00:00:00:0a:03  64:d:13 65:d:6 81:s:work         (a name)
+#   02:00:00:00:0a:04  64:x:0100000d 65:x:01000006 81:x:01323030   (VLAN 200, tag 1)
+#   02:00:00:00:0a:05  not a user                        (Access-Reject)
+#   02:00:00:00:0a:06  64:d:13 65:d:6 81:s:1            (VLAN 1: the native stand-in)
+# The host is a namespace behind Ethernet8 (eth3) taking each MAC and pinging the LAN namespace
+# behind Ethernet16 (Vlan4094 untagged = Default 192.0.2.0/24, Vlan200 tagged 198.51.100.0/24).
+# 02:00:00:00:0b:0N are the veth ends' own random MACs (scrubbed), which also sent frames.
+#
+# @@@ radius: each exchange the server answered, in order (several l2d processes, so the
+# identifiers restart): the request's identifier and authenticator (dashed every 8 digits, as
+# mab-live.txt writes it), the answer whole.
+EXCH 1 02:00:00:00:0b:01 id=0 auth=8e194c0e-508a7c1e-56096fb6-12fc678d reject 0300002cce43124d9d8497630b2a24ee9de2bf41501206d4c538017f6374a97d253b2c36beec4f0604000004
+EXCH 2 02:00:00:00:0a:01 id=0 auth=a220197c-c3a8abf1-baee17c6-5d96a800 accept 020000370cc6c4e86addcdcd4e3917ca9af0848050125474fe7bce7729055b4e205fa7c32acc40060000000d4106000000065105323030
+EXCH 3 02:00:00:00:0a:02 id=1 auth=4e501d00-e7fd4891-c1b29b80-53569a88 accept 02010026f266e1687abf42ea03630e498dd1b344501264d49eac49b195f32077b8df1ec60a60
+EXCH 4 02:00:00:00:0a:03 id=2 auth=26cb1c1d-a1061236-a76bb474-55c024ec accept 02020038191b331806643aa13c2230a36c9bb015501243b62ef3f0c98abcc5d40fdf0a754d0a40060000000d4106000000065106776f726b
+EXCH 5 02:00:00:00:0a:04 id=3 auth=0e35af3c-40f5ca90-86ca4718-a95e2cde accept 020300389122c2aa4c58c6c7a7d8d8ddb739cc815012cd0e974610fead10197a62533d89b09b40060100000d410601000006510601323030
+EXCH 6 02:00:00:00:0a:05 id=4 auth=732cfa9f-fe5c374f-22ae3bea-840d99ba reject 0304002c4497e3aa8ead20d14320bef53fc66a385012487dd4f00ab066e532ec21a9f126c2144f0604000004
+EXCH 7 02:00:00:00:0a:06 id=5 auth=c0553eb7-1ac41e42-0ebbc8df-62d3dccf accept 02050035c12030721ea0fffb3c66426449c9ade3501251741c5ecc7b410b220795cd963d850340060000000d410600000006510331
+EXCH 8 02:00:00:00:0a:06 id=0 auth=d5faf928-8a835fc1-d1a2325f-b26e609f accept 020000353274a0bbc51c798a94cfa6094858d8ef50123e4e36ef390a592990d2510368393af540060000000d410600000006510331
+EXCH 9 02:00:00:00:0a:02 id=1 auth=3d4817cc-11dc55ea-c1e733f1-3f064f4a accept 02010026142a52538e3894131e80c9c8a9cebc5f5012bd5ded4d397c47af75005dd77dfb884c
+EXCH 10 02:00:00:00:0a:01 id=2 auth=58d905d9-39462124-b2f0b0c1-1ca00fc8 accept 020200371bcd346114646ba6483d5e44e8f20ab4501236a7886b3ddd3ff8e53207d1b3a3a79140060000000d4106000000065105323030
+EXCH 11 02:00:00:00:0a:01 id=0 auth=35a0e960-fe87f3ef-da7da729-e48eb8f9 accept 0200003767906ba33bbf9b5c1c8cafae849ba54c5012dde3a29ce8062331b6cf632ff79b1a7340060000000d4106000000065105323030
+EXCH 12 02:00:00:00:0b:02 id=1 auth=e6d1282c-cc170d6f-46e074b2-fb794dd2 reject 0301002c3e2f2eaff51d45c7cd0ef84ab643aaa1501223838bf54b79fc49e9d12a4864d722ee4f0604000004
+EXCH 13 02:00:00:00:0a:02 id=2 auth=735cb690-6f1e337f-2bbe2b25-087bba06 accept 020200261f1d3b0f6a97c3bbd7c6e6f77e2579e15012369fc88cd8586852bc32cd48397dc124
+EXCH 14 02:00:00:00:0a:02 id=3 auth=b7d5fd2f-02b48f6c-ab056d65-cc3663da accept 0203002678e7e9104394943370f9619fc7da84545012c902232281b526925be161de36f14563
+EXCH 15 02:00:00:00:0b:02 id=4 auth=05c9229a-2f7ed7f9-3cf373a0-b2f566ff reject 0304002cdf0ee1233fb2cc179232647fbe4982525012394842ddd8ab923e2ac90414580920cb4f0604000004
+EXCH 16 02:00:00:00:0a:02 id=0 auth=23b61933-1109b352-c3e1a49c-b4c15dc5 accept 02000026520fb641f0805995acedfcbee8124c6f501200f4e40380681537b5538bebe4c6eb72
+EXCH 17 02:00:00:00:0a:02 id=1 auth=0d092ce2-5524cfd0-9bca9207-1a1527e2 accept 020100262e5074ceaa7819f7858f3fb15c1d22905012c02c330cd6e3908494a34c3a1ba42ca7
+
+# @@@ cases: host.sh's results (CONFIG_DB/APPL_DB/ASIC_DB/kernel of Ethernet8) and l2d's 802.1X log
+## cases-out
+== H: a second host whose accept differs (no VLAN) while 0a:01 holds VLAN 200
+host 02:00:00:00:0a:02: VLAN200 replies 0, Default replies 0
+    cfg=Vlan4093u appl=Vlan200u asic_members=200u pvid=200 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=200pu
+    row: {'mode': 'mac_based', 'authorized': '02:00:00:00:0a:01', 'failures': '2', 'last_failed_mac': '02:00:00:00:0a:02', 'mab': '02:00:00:00:0a:01', 'vlan': '200', 'vlans': '200u', 'mab_heard': '02:00:00:00:0a:01=1796185088.5'}
+== B: silence past the idle timeout (40 s)
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+== C: an accept with no VLAN: the port's own (Default)
+host 02:00:00:00:0a:02: VLAN200 replies 0, Default replies 0
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+    row: {'mode': 'mac_based', 'authorized': '', 'failures': '2', 'last_failed_mac': '02:00:00:00:0a:02', 'mab': '', 'vlan': '', 'vlans': '4093u'}
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+== D: an accept naming VLAN 'work'
+host 02:00:00:00:0a:03: VLAN200 replies 0, Default replies 0
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+    row: {'mode': 'mac_based', 'authorized': '', 'failures': '3', 'last_failed_mac': '02:00:00:00:0a:03', 'mab': '', 'vlan': '', 'vlans': '4093u'}
+== E: the tagged form (tag 1) of VLAN 200
+host 02:00:00:00:0a:04: VLAN200 replies 4, Default replies 0
+    cfg=Vlan4093u appl=Vlan200u asic_members=200u pvid=200 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=200pu
+    row: {'mode': 'mac_based', 'authorized': '02:00:00:00:0a:04', 'failures': '3', 'last_failed_mac': '02:00:00:00:0a:03', 'mab': '02:00:00:00:0a:04', 'vlan': '200', 'vlans': '200u', 'mab_heard': '02:00:00:00:0a:04=1796185202.2'}
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+== F: not a user
+host 02:00:00:00:0a:05: VLAN200 replies 0, Default replies 0
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+    row: {'mode': 'mac_based', 'authorized': '', 'failures': '4', 'last_failed_mac': '02:00:00:00:0a:05', 'mab': '', 'vlan': '', 'vlans': '4093u'}
+== G: VLAN 1 (the native stand-in)
+host 02:00:00:00:0a:06: VLAN200 replies 0, Default replies 6
+    cfg=Vlan4093u appl=Vlan4094u asic_members=4094u pvid=4094 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4094pu
+    row: {'mode': 'mac_based', 'authorized': '02:00:00:00:0a:06', 'failures': '4', 'last_failed_mac': '02:00:00:00:0a:05', 'mab': '02:00:00:00:0a:06', 'vlan': '4094', 'vlans': '4094u', 'mab_heard': '02:00:00:00:0a:06=1796185260.9'}
+
+802.1X: 02:00:00:00:0a:02 on Ethernet8 sent no EAPOL; asking the RADIUS server about its MAC address
+802.1X: 02:00:00:00:0a:02 refused on Ethernet8: its accept names VLAN 0, which this port cannot carry now (2 failures on this port since boot)
+802.1X: 02:00:00:00:0a:01 no longer authorised on Ethernet8 (idle for 40s)
+802.1X: Ethernet8 in 4093u
+802.1X: 02:00:00:00:0a:03 on Ethernet8 sent no EAPOL; asking the RADIUS server about its MAC address
+802.1X: 02:00:00:00:0a:03 refused on Ethernet8: its accept names VLAN (unreadable), which this port cannot carry now (3 failures on this port since boot)
+802.1X: 02:00:00:00:0a:04 on Ethernet8 sent no EAPOL; asking the RADIUS server about its MAC address
+802.1X: 02:00:00:00:0a:04 authorised on Ethernet8 by its MAC address (VLAN 200)
+802.1X: Ethernet8 in 200u
+802.1X: 02:00:00:00:0a:04 no longer authorised on Ethernet8 (idle for 40s)
+802.1X: Ethernet8 in 4093u
+802.1X: 02:00:00:00:0a:05 on Ethernet8 sent no EAPOL; asking the RADIUS server about its MAC address
+802.1X: 02:00:00:00:0a:05 refused by its MAC address on Ethernet8 (4 failures on this port since boot)
+802.1X: 02:00:00:00:0a:06 on Ethernet8 sent no EAPOL; asking the RADIUS server about its MAC address
+802.1X: 02:00:00:00:0a:06 authorised on Ethernet8 by its MAC address (VLAN 4094)
+802.1X: Ethernet8 in 4094u
+
+## cases2-out
+== l2d restart while 0a:06 is admitted (a copy of this branch's l2d)
+    cfg=Vlan4093u appl=Vlan4094u asic_members=4094u pvid=4094 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4094pu
+== silence past the idle timeout
+    cfg=Vlan4093u appl=Vlan4094u asic_members=4094u pvid=4094 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4094pu
+== C: an accept with no VLAN: the port's own (Default)
+host 02:00:00:00:0a:02: VLAN200 replies 0, Default replies 0
+    cfg=Vlan4093u appl=Vlan4094u asic_members=4094u pvid=4094 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4094pu
+    row: {'mode': 'mac_based', 'authorized': '02:00:00:00:0a:06', 'failures': '5', 'last_failed_mac': '02:00:00:00:0a:02', 'mab': '02:00:00:00:0a:06', 'vlan': '4094', 'vlans': '4094u', 'mab_heard': '02:00:00:00:0a:06=1796185340.6'}
+== H: then a host whose accept names VLAN 200
+host 02:00:00:00:0a:01: VLAN200 replies 0, Default replies 0
+    cfg=Vlan4093u appl=Vlan4094u asic_members=4094u pvid=4094 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4094pu
+    row: {'mode': 'mac_based', 'authorized': '02:00:00:00:0a:06', 'failures': '6', 'last_failed_mac': '02:00:00:00:0a:01', 'mab': '02:00:00:00:0a:06', 'vlan': '4094', 'vlans': '4094u', 'mab_heard': '02:00:00:00:0a:06=1796185346.6'}
+
+802.1X: 02:00:00:00:0a:06 authorised on Ethernet8 by its MAC address, kept over a restart (the port's own VLANs)
+802.1X: 02:00:00:00:0a:06 no longer authorised on Ethernet8 (idle for 40s)
+802.1X: Ethernet8 in 4093u
+802.1X: 02:00:00:00:0a:06 on Ethernet8 sent no EAPOL; asking the RADIUS server about its MAC address
+802.1X: 02:00:00:00:0a:06 authorised on Ethernet8 by its MAC address (VLAN 1 (Vlan4094))
+802.1X: Ethernet8 in 4094u
+802.1X: 02:00:00:00:0a:02 on Ethernet8 sent no EAPOL; asking the RADIUS server about its MAC address
+802.1X: 02:00:00:00:0a:02 refused on Ethernet8: its accept places it in the port's own VLANs, and the port's hosts are in VLAN 1 (Vlan4094) (one VLAN per port) (5 failures on this port since boot)
+802.1X: 02:00:00:00:0a:01 on Ethernet8 sent no EAPOL; asking the RADIUS server about its MAC address
+802.1X: 02:00:00:00:0a:01 refused on Ethernet8: its accept places it in VLAN 200, and the port's hosts are in VLAN 1 (Vlan4094) (one VLAN per port) (6 failures on this port since boot)
+
+## cases4-out
+== the host's link down past the idle timeout and 0a:02's quiet period, its MAC changed while down
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+== C: an accept with no VLAN: the port's own (Default)
+host 02:00:00:00:0a:02: VLAN200 replies 0, Default replies 6
+    cfg=Vlan4093u appl=Vlan4094u asic_members=4094u pvid=4094 bp=000603 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4094pu
+    row: {'mode': 'mac_based', 'authorized': '02:00:00:00:0a:02', 'failures': '9', 'last_failed_mac': '02:00:00:00:0b:02', 'mab': '02:00:00:00:0a:02', 'vlan': '0', 'vlans': '4094u', 'mab_heard': '02:00:00:00:0a:02=1796185740.5'}
+
+802.1X: 02:00:00:00:0a:02 on Ethernet8 sent no EAPOL; asking the RADIUS server about its MAC address
+802.1X: 02:00:00:00:0a:02 authorised on Ethernet8 by its MAC address (the port's own VLANs)
+802.1X: 02:00:00:00:0b:02 on Ethernet8 sent no EAPOL; asking the RADIUS server about its MAC address
+802.1X: Ethernet8 in 4094u
+802.1X: 02:00:00:00:0b:02 refused by its MAC address on Ethernet8 (9 failures on this port since boot)
+
+## swss2-out
+host 02:00:00:00:0a:02: VLAN200 replies 0, Default replies 4
+    cfg=Vlan4093u appl=Vlan4094u asic_members=4094u pvid=4094 bp=00060e learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4094pu
+    row: {'mode': 'mac_based', 'authorized': '02:00:00:00:0a:02', 'failures': '9', 'last_failed_mac': '02:00:00:00:0b:02', 'mab': '02:00:00:00:0a:02', 'vlan': '0', 'vlans': '4094u', 'mab_heard': '02:00:00:00:0a:02=1796185869.9'}
+== before (0a:02 admitted, pinging Default every second)
+    cfg=Vlan4093u appl=Vlan4094u asic_members=4094u pvid=4094 bp=00060e learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4094pu
+== PortInitDone
+    cfg=Vlan4093u appl= asic_members= pvid=- bp=none learn=- stp= kernel=
+== 45 s later
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000610 learn=CPU_TRAP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+    row: {'mode': 'mac_based', 'authorized': '', 'failures': '9', 'last_failed_mac': '02:00:00:00:0b:02', 'mab': '', 'vlan': '', 'vlans': '4093u'}
+    ping replies: 28
+icmp_seq=1 icmp_seq=2 icmp_seq=3 icmp_seq=4 icmp_seq=5 icmp_seq=6 icmp_seq=7 icmp_seq=8 icmp_seq=9 icmp_seq=10 icmp_seq=11 icmp_seq=12 icmp_seq=13 icmp_seq=14 icmp_seq=15 icmp_seq=16 icmp_seq=17 icmp_seq=18 icmp_seq=19 icmp_seq=20 icmp_seq=21 icmp_seq=22 icmp_seq=23 icmp_seq=24 icmp_seq=25 icmp_seq=26 icmp_seq=27 icmp_seq=28 
+
+
+802.1X: 02:00:00:00:0a:02 no longer authorised on Ethernet8 (link down)
+802.1X: authenticator on Ethernet8 stopped
+802.1X: kernel bridge rules removed
+802.1X: EAPOL trap removed
+802.1X: Ethernet8's move to 4093u stalled at step 1 (ASIC_DB did not follow in 5s); tried again
+802.1X: EAPOL trapped to the CPU
+802.1X: authenticator started on Ethernet8 (mac_based, 1 RADIUS servers)
+802.1X: Ethernet8 authenticates by MAC address (unknown sources trapped to the CPU)
+Bridge was recreated (swss restart?): re-enabling spanning tree
+802.1X: swss restarted; the controlled ports are placed again
+802.1X: Ethernet8 authenticates by MAC address (unknown sources trapped to the CPU)
+802.1X: Ethernet8 in 4093u
+

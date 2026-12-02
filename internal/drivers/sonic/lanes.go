@@ -293,6 +293,7 @@ func (c *Collector) ApplyLanes(ctx context.Context, cage int, desired []devicemo
 	if err != nil {
 		return 0, err
 	}
+	c.commitDot1XVLANs(pl)
 	n, err := c.runPlan(ctx, pl, fmt.Sprintf("cage %d lanes", cage))
 	if pl.resplit && len(pl.ops) > 0 {
 		// Counted whether or not the batch got past the breakout: the

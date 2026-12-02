@@ -508,6 +508,8 @@ try:
     if os.access("/usr/local/sbin/hostapd", os.X_OK):
         _l2["hostapd"] = subprocess.run(["/usr/local/sbin/hostapd", "-v"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                         timeout=5).stdout.decode().strip().split("\n")[0]
+    # a build that reads a RADIUS-assigned VLAN (11.26.16): the marker the build installs beside it
+    _l2["hostapd_vlan"] = bool(_l2["hostapd"]) and os.path.exists("/usr/local/lib/disunified/hostapd.vlan")
     # whether the RADIUS secrets file exists (its content is root's and never read here)
     _l2["dot1x_secret"] = os.path.exists("/etc/sonic/disunified/dot1x-radius")
     _l2["hostapd_build"] = "running" if _unit("is-active", "disunified-hostapd-build") == "active" else ""

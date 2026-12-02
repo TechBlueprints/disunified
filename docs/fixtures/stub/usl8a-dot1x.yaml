@@ -1,0 +1,105 @@
+# The stub of the 802.1X capture (Network 11.0.104, 2026-12-01; docs/drivers/sonic.md 11.26.16):
+# a USL8A claiming STP and 802.1X, so the controller offers 802.1X Control and the methods.
+# The push it got is controller-11.0.104/replies-stub-dot1x-dynvlan.ndjson.
+hostname: dot1x-stub
+serial: 020000000051
+version: 7.5.15
+capabilities:
+  stp: true
+  bpdu_guard: true
+  loop_protection: true
+  dot1x: true
+ports:
+- index: 1
+  ifname: Port 1
+  up: true
+  enabled: true
+  speed: 10000
+  full_duplex: true
+  media: SFP+
+  speed_caps:
+  - 1000
+  - 10000
+  optic_present: true
+  is_uplink: true
+  stp_state: forwarding
+  stp_role: root
+- index: 2
+  ifname: Port 2
+  up: false
+  enabled: true
+  media: SFP+
+  speed_caps:
+  - 1000
+  - 10000
+  optic_present: false
+  stp_state: disabled
+  stp_role: disabled
+- index: 3
+  ifname: Port 3
+  up: true
+  enabled: true
+  media: SFP+
+  speed_caps:
+  - 1000
+  - 10000
+  optic_present: true
+  stp_state: forwarding
+  stp_role: designated
+  speed: 10000
+  full_duplex: true
+- index: 4
+  ifname: Port 4
+  up: false
+  enabled: true
+  media: SFP+
+  speed_caps:
+  - 1000
+  - 10000
+  optic_present: false
+  stp_state: disabled
+  stp_role: disabled
+- index: 5
+  ifname: Port 5
+  up: false
+  enabled: true
+  media: SFP+
+  speed_caps:
+  - 1000
+  - 10000
+  optic_present: false
+  stp_state: disabled
+  stp_role: disabled
+- index: 6
+  ifname: Port 6
+  up: false
+  enabled: true
+  media: SFP+
+  speed_caps:
+  - 1000
+  - 10000
+  optic_present: true
+  stp_state: disabled
+  stp_role: disabled
+- index: 7
+  ifname: Port 7
+  up: false
+  enabled: true
+  media: SFP+
+  speed_caps:
+  - 1000
+  - 10000
+  optic_present: false
+  stp_state: disabled
+  stp_role: disabled
+- index: 8
+  ifname: Port 8
+  up: false
+  enabled: true
+  media: SFP+
+  speed_caps:
+  - 1000
+  - 10000
+  optic_present: false
+  stp_state: disabled
+  stp_role: disabled

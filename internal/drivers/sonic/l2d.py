@@ -273,6 +273,7 @@ class DB(object):
         self.vlan_pst = sw.ProducerStateTable(self.appl, "STP_VLAN_INSTANCE_TABLE")
         self.flush_pst = sw.ProducerStateTable(self.appl, "STP_FASTAGEING_FLUSH_TABLE")
         self.vlan_tbl_pst = sw.ProducerStateTable(self.appl, "VLAN_TABLE")  # repair_orphans only
+        self.vlan_member_pst = sw.ProducerStateTable(self.appl, "VLAN_MEMBER_TABLE")  # 802.1X's moves only
         self.ifport_pst = sw.ProducerStateTable(self.appl, "PORT_TABLE")
         self.port_raw = sw.Table(self.appl, "STP_PORT_STATE_TABLE")
         self.vlan_raw = sw.Table(self.appl, "STP_VLAN_INSTANCE_TABLE")
@@ -1618,6 +1619,7 @@ class L2d(object):
             self.asic_floor = 0
             self.ports.clear()
             self.stp_on = self.stp_up()
+            self.dot1x.swss_restarted()
         elif self.stp_on and not self.mstp.running():
             log("mstpd died: restarting it", syslog.LOG_ERR)
             self.stp_on = self.stp_up()
@@ -1697,6 +1699,8 @@ class L2d(object):
                 self.on_fdb(key, op, fvs)
             self.run_flushes()
             self.storm.tick()
+            if self.dot1x.moves:
+                self.dot1x.tick()  # 802.1X's VLAN moves, a step as ASIC_DB follows (11.26.15)
 
 
 class StormWatch(object):
@@ -2445,6 +2449,9 @@ DOT1X_TABLE = "DUI_DOT1X_TABLE"
 DOT1X_SECRET = "/etc/sonic/disunified/dot1x-radius"  # one RADIUS secret per line, the servers' order; root 0600
 DOT1X_RUN = "/run/disunified-dot1x"
 HOSTAPD = "/usr/local/sbin/hostapd"
+# installed beside a hostapd built with VLAN parsing (build-hostapd.sh since
+# 2026-12-01, 11.26.16): only then can it read a RADIUS-assigned VLAN
+HOSTAPD_VLAN = "/usr/local/lib/disunified/hostapd.vlan"
 # EAPOL to the CPU while a port authenticates: copporch maps trap id "eapol"
 # to SAI_HOSTIF_TRAP_TYPE_EAPOL. The image's copp_cfg.json lists it under the
 # macsec feature only, which is off, so the trap is installed with
@@ -2470,6 +2477,13 @@ MAB_PENDING = 32  # requests in flight at most (a burst of new sources is police
 # than the host's last frame and less than this before it: that l2d gives
 # each host this long on top of its idle timeout (sonic.md 11.26.13).
 MAB_HEARD_STEP = 5.0
+# seconds a step of a port's VLAN move may wait for ASIC_DB (11.26.15)
+MOVE_WAIT = 5.0
+# seconds a port's receive counter in COUNTERS_DB may lag the frame it counts
+# (the port flex counters are read about once a second): a source not admitted
+# heard this long before an interval may be what that interval counted
+# (seen on the DX010's looped cage, 2026-12-02, 11.26.16)
+RX_LAG = 3.0
 ETH_P_PAE = 0x888E
 ETH_P_8021Q = 0x8100
 RADIUS_ACCESS_REQUEST, RADIUS_ACCESS_ACCEPT, RADIUS_ACCESS_REJECT = 1, 2, 3
@@ -2557,6 +2571,165 @@ def radius_answer(data, ident, auth, secret):
     return "accept" if code == RADIUS_ACCESS_ACCEPT else "reject"
 
 
+# RFC 2868 tunnel attributes as RFC 3580 3.31 uses them for a VLAN.
+RADIUS_TUNNEL_TYPE, RADIUS_TUNNEL_MEDIUM, RADIUS_TUNNEL_GROUP = 64, 65, 81
+TUNNEL_TYPE_VLAN, TUNNEL_MEDIUM_802 = 13, 6
+
+
+def radius_vlan(data):
+    """The VLAN an Access-Accept (already verified) assigns, RFC 3580 3.31:
+    Tunnel-Type VLAN (13), Tunnel-Medium-Type 802 (6) and
+    Tunnel-Private-Group-ID the VLAN id in decimal, one group of the three
+    sharing a tag (RFC 2868: a leading octet 0x00-0x1F is the tag; Type and
+    Medium always carry one). Returns 0 when the accept names no VLAN (no
+    Tunnel-Private-Group-ID), the id (1..4094) for one VLAN, and None for
+    anything this switch cannot apply: a group id that is a name or out of
+    range, a group id whose tag has no Type VLAN and Medium 802 beside it,
+    or two groups naming different VLANs. hostapd ignores a group id
+    without Type and Medium; here it refuses the host instead (fail
+    closed). Written against the RFCs and hostapd's own server's accept;
+    the gateway's accept is not captured (docs/drivers/sonic.md 11.26.16)."""
+    if len(data) < 20:
+        return None
+    length = min(struct.unpack("!H", data[2:4])[0], len(data))
+    types, media, groups = {}, {}, {}
+    pos = 20
+    while pos + 2 <= length:
+        typ, alen = data[pos], data[pos + 1]
+        if alen < 2 or pos + alen > length:
+            return None
+        v = data[pos + 2:pos + alen]
+        if typ in (RADIUS_TUNNEL_TYPE, RADIUS_TUNNEL_MEDIUM):
+            if len(v) != 4:
+                return None
+            (types if typ == RADIUS_TUNNEL_TYPE else media)[v[0]] = int.from_bytes(v[1:4], "big")
+        elif typ == RADIUS_TUNNEL_GROUP and v:
+            tag = 0
+            if v[0] <= 0x1F:
+                tag, v = v[0], v[1:]
+            if tag in groups:
+                return None
+            groups[tag] = v
+        pos += alen
+    vids = set()
+    for tag, v in groups.items():
+        # A Type or Medium sent untagged (tag 0) applies to a tagged group too.
+        ty = types.get(tag, types.get(0))
+        me = media.get(tag, media.get(0))
+        if ty != TUNNEL_TYPE_VLAN or me != TUNNEL_MEDIUM_802:
+            return None
+        try:
+            text = v.decode("ascii")
+        except UnicodeDecodeError:
+            return None
+        if not text.isdigit() or not 1 <= int(text) <= 4094:
+            return None
+        vids.add(int(text))
+    if len(vids) > 1:
+        return None
+    return vids.pop() if vids else 0
+
+
+# The kernel bridge's VLAN table, as bridge(8) reads and writes it (the
+# SONiC host has none; the swss container's is not l2d's to run).
+RTM_GETLINK, RTM_SETLINK = 18, 19
+IFLA_AF_SPEC = 26
+IFLA_EXT_MASK = 29
+IFLA_BRIDGE_VLAN_INFO = 2
+RTEXT_FILTER_BRVLAN = 2
+BRIDGE_VLAN_INFO_PVID = 0x2
+BRIDGE_VLAN_INFO_UNTAGGED = 0x4
+NLM_F_REQUEST, NLM_F_ACK, NLM_F_DUMP = 0x1, 0x4, 0x300
+NLMSG_ERROR, NLMSG_DONE = 2, 3
+
+
+def kernel_vlans():
+    """Every bridge port's VLANs in the kernel: {ifindex: {vid: tagged}}
+    (PVID and untagged together are an untagged member; a VLAN untagged on
+    egress but not the PVID reads as untagged too). One RTM_GETLINK dump of
+    AF_BRIDGE with RTEXT_FILTER_BRVLAN; None when the dump fails."""
+    s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE)
+    try:
+        s.settimeout(2.0)
+        s.bind((0, 0))
+        attr = struct.pack("HHI", 8, IFLA_EXT_MASK, RTEXT_FILTER_BRVLAN)
+        body = struct.pack("BxHiII", AF_BRIDGE, 0, 0, 0, 0) + attr
+        s.send(struct.pack("IHHII", 16 + len(body), RTM_GETLINK, NLM_F_REQUEST | NLM_F_DUMP, 1, 0) + body)
+        out = {}
+        while True:
+            data = s.recv(1 << 16)
+            off = 0
+            while off + 16 <= len(data):
+                ln, ty = struct.unpack_from("IH", data, off)
+                if ln < 16:
+                    return out
+                if ty == NLMSG_DONE:
+                    return out
+                if ty == NLMSG_ERROR:
+                    return None
+                if ty == RTM_NEWLINK and ln >= 32 and data[off + 16] == AF_BRIDGE:
+                    idx = struct.unpack_from("i", data, off + 20)[0]
+                    vl = out.setdefault(idx, {})
+                    for at, val in nl_attrs(data, off + 32, off + ln):
+                        if at != IFLA_AF_SPEC:
+                            continue
+                        for bt, bv in nl_attrs(val, 0, len(val)):
+                            if bt == IFLA_BRIDGE_VLAN_INFO and len(bv) >= 4:
+                                flags, vid = struct.unpack("HH", bv[:4])
+                                vl[vid] = not (flags & BRIDGE_VLAN_INFO_UNTAGGED)
+                off += (ln + 3) & ~3
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
+def kernel_vlan(port, vid, untagged, add):
+    """One VLAN of a bridge port in the kernel, as `bridge vlan add|del dev
+    <port> vid <vid> [pvid untagged]`: RTM_SETLINK or RTM_DELLINK, AF_BRIDGE,
+    IFLA_AF_SPEC { IFLA_BRIDGE_VLAN_INFO }. True on the kernel's ack."""
+    try:
+        idx = int(rd("%s/%s/ifindex" % (SYS, port), "0"))
+    except ValueError:
+        idx = 0
+    if not idx:
+        return False
+    flags = BRIDGE_VLAN_INFO_PVID | BRIDGE_VLAN_INFO_UNTAGGED if untagged else 0
+    info = struct.pack("HH", 8, IFLA_BRIDGE_VLAN_INFO) + struct.pack("HH", flags, vid)
+    spec = struct.pack("HH", 4 + len(info), IFLA_AF_SPEC | 0x8000) + info
+    body = struct.pack("BxHiII", AF_BRIDGE, 0, idx, 0, 0) + spec
+    msg = struct.pack("IHHII", 16 + len(body), RTM_SETLINK if add else RTM_DELLINK, NLM_F_REQUEST | NLM_F_ACK, 1, 0) + body
+    s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE)
+    try:
+        s.settimeout(2.0)
+        s.bind((0, 0))
+        s.send(msg)
+        ans = s.recv(4096)
+        return len(ans) >= 20 and struct.unpack_from("i", ans, 16)[0] == 0
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def sta_vlan(reply):
+    """The vlan_id line of hostapd's station reply (STA, STA-FIRST,
+    STA-NEXT; ctrl_iface_ap.c): the VLAN a RADIUS accept assigned, 0 for
+    none. Seen on the lab VS's spike (dot1x-hostapd-vlan-20261201.txt)."""
+    for line in (reply or "").split("\n"):
+        if line.startswith("vlan_id="):
+            try:
+                return int(line[8:])
+            except ValueError:
+                return None
+    return 0
+
+
+def place_text(place):
+    """A placement as the logs and the STATE_DB row write it: 4094u,200t."""
+    return ",".join("%d%s" % (v, "t" if t else "u") for v, t in sorted(place)) or "no VLAN"
+
+
 def eapol_rules(port):
     """EAPOL is accepted before anything else: the bridge hands a link-local
     frame to the port's packet sockets (hostapd's) only once ebtables INPUT
@@ -2635,6 +2808,7 @@ class Dot1xGuard(object):
         self.idle = {}  # interface -> idle timeout (s) of a MAC-authenticated host; 0 = none
         self.mab = {}  # interface -> MACs admitted by their MAC address
         self.mab_socks = {}  # interface -> packet socket reading its trapped frames
+        self.mab_ifindex = {}  # interface -> the ifindex its socket was bound to
         self.learn = {}  # interface -> the learn mode this daemon set in APPL_DB (cpu_trap, or hardware for an open auto port)
         self.learn_adopted = False  # an earlier l2d's learn modes taken over (the first sync)
         self.auth_ports, self.mab_ports = set(), set()
@@ -2651,6 +2825,19 @@ class Dot1xGuard(object):
         self.next_id = 0
         self.rsocks = {}  # address family -> the RADIUS client's UDP socket
         self.noanswer = 0.0  # last time "no RADIUS server answered" was logged
+        # The hold VLAN (11.26.15): 0 = the driver names none (the build
+        # before 2026-12-01: a closed port keeps its VLANs; nothing moves).
+        self.hold = self.anchor = self.native = 0
+        self.dyn = False  # a VLAN in an Access-Accept places the host (11.26.16)
+        self.place = {}  # interface -> its configured VLANs (a placement) from dot1x.vlans
+        self.placed = {}  # interface -> the placement APPL_DB holds, as l2d last completed or found it
+        self.moves = {}  # interface -> the move under way (move_step)
+        self.port_vlan = {}  # interface -> the VLAN its first admitted host fixed (0 = its configured VLANs)
+        self.place_started = False  # an interrupted move looked for (the first sync)
+        self.rx = {}  # interface -> its receive counter at the last idle check (11.26.16)
+        self.rx_at = {}  # interface -> when that counter was read
+        self.stranger = {}  # interface -> when a source not admitted on it was last heard
+        self.kvl = None  # the kernel's bridge VLANs as last read ({ifindex: {vid: tagged}})
         for k in self.db.keys(self.db.state, DOT1X_TABLE + "|*"):
             row = self.db.hgetall(self.db.state, k)
             port = k.split("|", 1)[1]
@@ -2662,6 +2849,9 @@ class Dot1xGuard(object):
             macs = set(splitlist(row.get("authorized", "")))
             if macs:
                 self.stale[port] = macs
+                v = row.get("vlan", "")
+                if v.isdigit():  # the VLAN its hosts were admitted to ("0": the port's own)
+                    self.port_vlan[port] = int(v)
                 mab = set(splitlist(row.get("mab", ""))) & macs
                 if mab:
                     self.stale_mab[port] = mab
@@ -2683,6 +2873,13 @@ class Dot1xGuard(object):
         return ["%s:%s" % (v, mac) for v in self.vlans_of(port)]
 
     def vlans_of(self, port):
+        if self.hold:
+            # Held in the hold VLAN (11.26.15): a host's entries are in the
+            # VLANs l2d placed the port in, never in the hold VLAN.
+            p = self.placed.get(port)
+            if not p or p == self.hold_place():
+                return []
+            return sorted("Vlan%d" % v for v, _ in p if v not in (self.hold, self.anchor))
         out = []
         for k in self.db.keys(self.db.cfg, "VLAN_MEMBER|Vlan*|" + port):
             out.append(k.split("|")[1])
@@ -2712,10 +2909,26 @@ class Dot1xGuard(object):
         ]
         if self.nas_ip:
             lines.append("own_ip_addr=%s" % self.nas_ip)
+        if self.dyn and os.path.exists(HOSTAPD_VLAN):
+            # A RADIUS-assigned VLAN (11.26.16): hostapd takes one its file
+            # lists, against an interface that exists (the VLAN's own netdev;
+            # it only brings it up), and refuses any other; the station's
+            # vlan_id tells this daemon where to place the host.
+            lines += ["dynamic_vlan=1", "vlan_file=%s/%s.vlans" % (DOT1X_RUN, port),
+                      "# vlans: " + ",".join(str(v) for v, _ in self.vlan_file())]
         for ip, port_no, secret in self.servers:
             lines += ["auth_server_addr=%s" % ip, "auth_server_port=%d" % port_no,
                       "auth_server_shared_secret=%s" % secret]
         return "\n".join(lines) + "\n"
+
+    def vlan_file(self):
+        """hostapd's VLAN list: UniFi's VLAN 1 on the native stand-in's
+        netdev, and every other VLAN the switch has but the reserved ones."""
+        out = [(1, "Vlan%d" % self.native)] if self.native else []
+        for v in sorted(self.db.cfg_vlans()):
+            if v not in (self.native, self.hold, self.anchor):
+                out.append((v, "Vlan%d" % v))
+        return out
 
     def sync(self, conf):
         c = conf.get("dot1x") or {}
@@ -2732,6 +2945,7 @@ class Dot1xGuard(object):
             log("802.1X: no RADIUS secret on the switch (%s); no authenticator started" % DOT1X_SECRET,
                 syslog.LOG_WARNING)
         self.servers, self.nas_ip = servers, c.get("nas_ip") or ""
+        self.place_conf(c)
         self.idle = {}
         for p, t in (c.get("idle_timeout") or {}).items():
             try:
@@ -2761,6 +2975,9 @@ class Dot1xGuard(object):
         for port in sorted(set(self.admitted) - set(want)):
             self.revoke_all(port, "no longer controlled")
         self.want = want
+        if not self.place_started:  # an l2d killed in the middle of a move
+            self.place_started = True
+            self.place_start()
         # A restart: the learn modes an earlier l2d set on the ports it
         # controlled (CONFIG_DB holds them at drop) are this daemon's to keep
         # or undo -- judged once the ports' modes are known, so a port that
@@ -2792,6 +3009,9 @@ class Dot1xGuard(object):
             if not self.carrier(port) and self.admitted.get(port):
                 self.revoke_all(port, "link down")
             self.ensure(port)
+        # Each controlled port in the VLANs it should be in: the hold VLAN
+        # until a host is admitted, the host's after (11.26.15).
+        self.place_sync()
         # MAC authentication: an unknown source's frames go to the CPU
         # (cpu_trap, MAC locking's mode; the chain above drops them in the
         # kernel), where the first one starts a request. An open
@@ -2801,6 +3021,385 @@ class Dot1xGuard(object):
         self.sync_mab_socks(mab)
         self.mab_tick(time.time())
         self.publish()
+
+    # --- VLAN placement (11.26.15) ---------------------------------------------
+    #
+    # A placement is the set of (vid, tagged) a port is a member of. The
+    # driver keeps a closed port an untagged member of the hold VLAN alone in
+    # CONFIG_DB; this daemon moves it at run time, in APPL_DB (through
+    # ProducerStateTable, as vlanmgrd writes it) and in the kernel bridge, and
+    # never in CONFIG_DB, so a reboot, a swss restart or this daemon's stop
+    # leaves it closed. A move keeps the port's bridge port: an untagged
+    # member's removal resets the PVID (portsorch removeVlanMember), and a
+    # port in no VLAN loses its bridge port and its STP ports, so each move
+    # is: a tagged member of the anchor VLAN in, the old members out, the new
+    # ones in, the anchor out, each step seen in ASIC_DB before the next
+    # (the VS run of 2026-12-01). At every step the port is in no VLAN but
+    # the ones it leaves and the ones it is admitted to. The steps run from
+    # the main loop (tick), never in a blocking wait: spanning tree is this
+    # daemon's too.
+
+    def hold_place(self):
+        return frozenset({(self.hold, False)})
+
+    def place_conf(self, c):
+        self.hold = int(c.get("hold_vlan") or 0) if c.get("anchor_vlan") else 0
+        if self.hold or not (self.placed or self.moves):
+            # (a port still moved when the hold VLAN goes keeps the anchor
+            # it needs to go back)
+            self.anchor = int(c.get("anchor_vlan") or 0) if self.hold else 0
+        self.native = int(c.get("native_vlan") or 0)
+        self.dyn = bool(c.get("dynvlan")) and bool(self.hold)
+        self.place = {}
+        for p, v in (c.get("vlans") or {}).items():
+            out = set()
+            try:
+                if v.get("untagged"):
+                    out.add((int(v["untagged"]), False))
+                for t in v.get("tagged") or []:
+                    out.add((int(t), True))
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if out:
+                self.place[p] = frozenset(out)
+
+    def appl_place(self, port):
+        out = set()
+        for k in self.db.keys(self.db.appl, "VLAN_MEMBER_TABLE:Vlan*:" + port):
+            try:
+                vid = int(k.split(":")[1][4:])
+            except ValueError:
+                continue
+            tagged = self.db.hgetall(self.db.appl, k).get("tagging_mode", "untagged") != "untagged"
+            out.add((vid, tagged))
+        return frozenset(out)
+
+    def cfg_place(self, port):
+        out = set()
+        for k in self.db.keys(self.db.cfg, "VLAN_MEMBER|Vlan*|" + port):
+            try:
+                vid = int(k.split("|")[1][4:])
+            except ValueError:
+                continue
+            out.add((vid, self.db.hgetall(self.db.cfg, k).get("tagging_mode", "untagged") != "untagged"))
+        return frozenset(out)
+
+    def asic_place(self, port):
+        """The port's members and PVID in ASIC_DB: (placement, pvid)."""
+        poid = self.db.hgetall(self.db.counters, "COUNTERS_PORT_NAME_MAP").get(port)
+        if not poid:
+            return frozenset(), 0
+        pvid = int(self.db.hgetall(self.db.asic, "ASIC_STATE:SAI_OBJECT_TYPE_PORT:" + poid).get("SAI_PORT_ATTR_PORT_VLAN_ID", "1"))
+        bp = None
+        for k in self.db.keys(self.db.asic, "ASIC_STATE:SAI_OBJECT_TYPE_BRIDGE_PORT:*"):
+            if self.db.hgetall(self.db.asic, k).get("SAI_BRIDGE_PORT_ATTR_PORT_ID") == poid:
+                bp = k.split(":", 2)[2]
+                break
+        if bp is None:
+            return frozenset(), pvid
+        vids = {}
+        for k in self.db.keys(self.db.asic, "ASIC_STATE:SAI_OBJECT_TYPE_VLAN:*"):
+            vids[k.split(":", 2)[2]] = self.db.hgetall(self.db.asic, k).get("SAI_VLAN_ATTR_VLAN_ID")
+        out = set()
+        for k in self.db.keys(self.db.asic, "ASIC_STATE:SAI_OBJECT_TYPE_VLAN_MEMBER:*"):
+            h = self.db.hgetall(self.db.asic, k)
+            if h.get("SAI_VLAN_MEMBER_ATTR_BRIDGE_PORT_ID") != bp:
+                continue
+            vid = vids.get(h.get("SAI_VLAN_MEMBER_ATTR_VLAN_ID"))
+            if vid:
+                out.add((int(vid), "UNTAGGED" not in h.get("SAI_VLAN_MEMBER_ATTR_VLAN_TAGGING_MODE", "")))
+        return frozenset(out), pvid
+
+    def kernel_place(self, port):
+        """The port's VLANs in the kernel bridge, from the pass's dump."""
+        if self.kvl is None:
+            return None
+        try:
+            idx = int(rd("%s/%s/ifindex" % (SYS, port), "0"))
+        except ValueError:
+            return None
+        return frozenset(self.kvl.get(idx, {}).items())
+
+    def admitted_place(self, port):
+        """Where the port's admitted hosts go: the VLAN its first host was
+        admitted to, untagged and alone, or its configured VLANs; None while
+        the driver has not said what those are."""
+        v = self.port_vlan.get(port, 0)
+        if v:
+            return frozenset({(v, False)})
+        return self.place.get(port)
+
+    def target(self, port):
+        if port not in self.want:
+            return self.cfg_place(port)  # no longer controlled: back to CONFIG_DB's
+        if self.want[port] in DOT1X_AUTH_MODES and port in self.auth_ports and self.holders(port):
+            t = self.admitted_place(port)
+            if t:
+                return t
+        return self.hold_place()
+
+    def ready(self, port):
+        """The port is in its admitted hosts' VLANs and no move is under
+        way: only then do their FDB entries, their RETURN and an opened
+        Credentials port's learning go in (every one of them fails closed
+        until then)."""
+        if not self.hold:
+            return True
+        t = self.admitted_place(port)
+        return bool(t) and t != self.hold_place() and self.placed.get(port) == t and port not in self.moves
+
+    def place_start(self):
+        """At this daemon's first sync: a port with a member of the anchor
+        VLAN in APPL_DB is a move an earlier l2d did not finish (a kill). Its
+        hosts are taken as not admitted -- their FDB entries and the chain's
+        RETURNs go before this daemon writes the chain -- and the move is
+        finished towards the hold VLAN."""
+        if not self.hold:
+            return
+        for port in sorted(self.want):
+            if port.startswith("Ethernet") and self.db.known(port):
+                self.placed[port] = self.appl_place(port)
+            if any(v == self.anchor for v, _ in self.appl_place(port)):
+                self.placed[port] = self.appl_place(port)
+                for mac in sorted(self.stale.pop(port, set())):
+                    self.drop_stale_mac(port, mac, "a VLAN move was interrupted")
+                self.stale_mab.pop(port, None)
+                self.port_vlan.pop(port, None)
+                log("802.1X: %s was between VLANs when the last l2d stopped; its hosts must authenticate again" % port,
+                    syslog.LOG_WARNING)
+
+    def place_sync(self):
+        """Every controlled port towards its target (and every port l2d moved
+        that is no longer controlled back to CONFIG_DB's). With no hold VLAN
+        in the config, a port l2d moved goes back too."""
+        if not self.hold and not self.placed and not self.moves:
+            return
+        self.kvl = kernel_vlans()
+        ports = set(self.placed) | set(self.moves)
+        if self.hold:
+            ports |= {p for p in self.want if p.startswith("Ethernet")}
+        for port in sorted(ports):
+            if not self.db.known(port):
+                continue
+            target = self.target(port) if self.hold else self.cfg_place(port)
+            if target == self.hold_place() and self.hold and port not in self.want:
+                target = self.cfg_place(port)
+            mv = self.moves.get(port)
+            if mv is not None:
+                if mv["target"] != target:
+                    mv["target"], mv["step"] = target, 0  # every step is safe to repeat
+                continue
+            have = self.appl_place(port)
+            if have == target and (self.kernel_place(port) in (None, target)):
+                if port in self.want and self.hold:
+                    if self.placed.get(port) != target:
+                        self.placed[port] = target
+                        self.after_move(port)
+                else:
+                    self.placed.pop(port, None)
+                continue
+            if have == target:
+                self.kernel_move(port, target, narrow=True)
+                self.kernel_move(port, target, narrow=False)
+                continue
+            self.moves[port] = {"target": target, "step": 0, "until": time.time() + MOVE_WAIT, "from": have}
+        self.tick()
+
+    def kernel_move(self, port, target, narrow):
+        """The kernel half: narrow drops every VLAN the target lacks (before
+        the chip's move, so the switch's own frames stop first), widening adds
+        the target's (after it)."""
+        have = self.kernel_place(port)
+        if have is None:
+            have = frozenset()
+        if narrow:
+            for vid, tagged in sorted(have - target):
+                if (vid, not tagged) not in target:
+                    kernel_vlan(port, vid, False, False)
+        else:
+            for vid, tagged in sorted(target - have, key=lambda m: m[1]):
+                kernel_vlan(port, vid, not tagged, True)
+        self.kvl = kernel_vlans()
+
+    def tick(self):
+        """One step of each move under way, as far as ASIC_DB has followed."""
+        for port in sorted(self.moves):
+            self.move_step(port)
+
+    def move_step(self, port):
+        mv = self.moves[port]
+        now = time.time()
+        target, anchor = mv["target"], (self.anchor, True)
+        for _ in range(5):
+            members, pvid = self.asic_place(port)
+            step = mv["step"]
+            if step == 0:
+                # The VLANs the move uses must be in their own STP instance
+                # in the chip first (11.44): a VLAN still in the default
+                # instance forwards on every port.
+                need = {self.anchor} | {v for v, _ in target}
+                if getattr(self.l2d, "stp_on", False) and not need <= getattr(self.l2d, "mapped", need):
+                    break
+                if anchor not in self.appl_place(port):
+                    put(self.db.vlan_member_pst, "Vlan%d:%s" % (self.anchor, port), [("tagging_mode", "tagged")])
+                mv["step"], mv["until"] = 1, now + MOVE_WAIT
+                continue
+            if step == 1:
+                if anchor not in members:
+                    break
+                self.kernel_move(port, target, narrow=True)
+                have = self.appl_place(port) - {anchor}
+                gone = {m for m in have if m not in target}
+                if any(not t for _, t in gone):
+                    # An untagged member's removal resets the PVID: the new
+                    # untagged member is added after it, never kept from before.
+                    gone |= {m for m in have if not m[1]}
+                for vid, _ in sorted(gone):
+                    self.db.vlan_member_pst._del("Vlan%d:%s" % (vid, port))
+                mv["keep"] = frozenset(have - gone)
+                mv["step"], mv["until"] = 2, now + MOVE_WAIT
+                continue
+            if step == 2:
+                if members != mv["keep"] | {anchor}:
+                    break
+                for vid, tagged in sorted(target - mv["keep"], key=lambda m: not m[1]):
+                    put(self.db.vlan_member_pst, "Vlan%d:%s" % (vid, port),
+                        [("tagging_mode", "tagged" if tagged else "untagged")])
+                mv["step"], mv["until"] = 3, now + MOVE_WAIT
+                continue
+            if step == 3:
+                untagged = [v for v, t in target if not t]
+                if not target <= members or pvid != (untagged[0] if untagged else 1):
+                    break
+                if anchor not in target:
+                    self.db.vlan_member_pst._del("Vlan%d:%s" % (self.anchor, port))
+                mv["step"], mv["until"] = 4, now + MOVE_WAIT
+                continue
+            if step == 4:
+                if members != target:
+                    break
+                self.kernel_move(port, target, narrow=False)
+                del self.moves[port]
+                if port in self.want and self.hold:
+                    self.placed[port] = target
+                else:
+                    self.placed.pop(port, None)
+                log("802.1X: %s in %s" % (port, place_text(target)))
+                self.after_move(port)
+                return
+        if port in self.moves and now > mv["until"]:
+            # The chip did not follow: left where it is (each state on the
+            # way is closed for the VLANs the port is not admitted to), tried
+            # again from there at the next pass.
+            log("802.1X: %s's move to %s stalled at step %d (ASIC_DB did not follow in %ds); tried again" %
+                (port, place_text(target), mv["step"], MOVE_WAIT), syslog.LOG_WARNING)
+            del self.moves[port]
+            self.placed.pop(port, None)
+
+    def after_move(self, port):
+        """What waited for the port's VLANs: its hosts' FDB entries, their
+        RETURN in the chain, an opened Credentials port's learning."""
+        self.fdb_sync(port)
+        if self.written is not None:
+            self.write_chain(self.rules())
+            self.learn_sync()
+        self.dirty.add(port)
+        self.publish()
+
+    def fdb_sync(self, port):
+        """The admitted hosts' static entries in the VLANs the port is in,
+        once it is in its hosts' VLANs; none otherwise (hold mode only)."""
+        want = set()
+        if self.ready(port):
+            for mac in self.admitted.get(port, ()):
+                want |= set(self.fdb_keys(port, mac))
+        have = self.fdb.setdefault(port, set())
+        for key in sorted(have - want):
+            self.fdb_pst._del(key)
+            have.discard(key)
+        for key in sorted(want - have):
+            if self.db.hgetall(self.db.appl, "FDB_TABLE:" + key) != {"port": port, "type": "static"}:
+                put(self.fdb_pst, key, [("port", port), ("type", "static")])
+            have.add(key)
+
+    def vlan_result(self, port, vid):
+        """The VLAN a host's accept places it in, as this switch applies it,
+        and why not: (0, "") = the port's own VLANs, (a SONiC id, ""), or
+        (None, why) -- an attribute this switch cannot read, an id it
+        reserves or does not carry, or a different result from the host
+        that fixed the port's VLAN (one VLAN per port at a time)."""
+        if not self.dyn or vid == 0:
+            r = 0
+        elif vid is None:
+            return None, "its accept's VLAN attributes are not a VLAN id this switch can read"
+        else:
+            r = self.native if vid == 1 else vid
+            if r in (self.hold, self.anchor) or (vid != 1 and r == self.native):
+                return None, "its accept names VLAN %d, which this switch reserves" % vid
+            if not self.db.cfg_vlan(r):
+                return None, "its accept names VLAN %d, which this switch does not carry" % vid
+        if self.holders(port) and self.port_vlan.get(port, 0) != r:
+            return None, "its accept places it in %s, and the port's hosts are in %s (one VLAN per port)" % (
+                self.vlan_text(r), self.vlan_text(self.port_vlan.get(port, 0)))
+        return r, ""
+
+    def vlan_text(self, r):
+        if not r:
+            return "the port's own VLANs"
+        return "VLAN 1 (Vlan%d)" % r if r == self.native else "VLAN %d" % r
+
+    def refuse(self, port, mac, why):
+        self.failures[port] = self.failures.get(port, 0) + 1
+        self.last_fail[port] = mac
+        self.quiet[(port, mac)] = time.time() + MAB_QUIET
+        self.dirty.add(port)
+        log("802.1X: %s refused on %s: %s (%d failures on this port since boot)" %
+            (mac, port, why, self.failures[port]), syslog.LOG_WARNING)
+
+    def release_all(self, limit=30.0):
+        """Every port this daemon moved back to its CONFIG_DB VLANs (the
+        hold VLAN for a controlled one), waiting for each (a teardown, not
+        the main loop)."""
+        if not (self.placed or self.moves) or not self.anchor:
+            return
+        self.hold, self.place = 0, {}
+        end = time.time() + limit
+        for port in sorted(set(self.placed) | set(self.moves)):
+            self.moves.pop(port, None)
+            if self.appl_place(port) != self.cfg_place(port):
+                self.moves[port] = {"target": self.cfg_place(port), "step": 0, "until": time.time() + MOVE_WAIT, "from": self.appl_place(port)}
+        self.kvl = kernel_vlans()
+        while self.moves and time.time() < end:
+            self.tick()
+            time.sleep(0.02)
+        for port in sorted(self.moves):
+            log("802.1X: %s not moved back to its CONFIG_DB VLANs at teardown" % port, syslog.LOG_ERR)
+        self.placed, self.moves = {}, {}
+
+    def swss_restarted(self):
+        """swss rebuilt APPL_DB from CONFIG_DB: every controlled port is in
+        the hold VLAN again and its hosts' entries and learn modes are gone.
+        Only what an authenticator still vouches for is admitted again: the
+        hosts hostapd lists authorised, and the MAC-authenticated hosts this
+        daemon keeps (their idle timers run on); the rest go (11.26.15)."""
+        self.placed, self.moves, self.learn = {}, {}, {}
+        self.fdb = {}
+        for port in sorted(self.admitted):
+            keep = set(self.mab.get(port, ()))
+            if port in self.socks:
+                reply = self.ctrl(port, "STA-FIRST")
+                seen = set()
+                while reply and reply != "FAIL\n" and len(seen) < 4096:
+                    mac = reply.split("\n", 1)[0].strip().lower()
+                    if not mac or mac in seen:
+                        break
+                    seen.add(mac)
+                    if "[AUTHORIZED]" in reply:
+                        keep.add(mac)
+                    reply = self.ctrl(port, "STA-NEXT " + mac)
+            for mac in sorted(self.admitted[port] - keep):
+                self.revoke(port, mac, "swss restarted and its authenticator no longer lists it")
+        log("802.1X: swss restarted; the controlled ports are placed again")
 
     # --- MAC authentication ----------------------------------------------------
 
@@ -2818,7 +3417,7 @@ class Dot1xGuard(object):
                 continue
             if p in self.mab_ports:
                 out[p] = LEARN_TRAP
-            elif self.want.get(p) == "auto" and self.holders(p):
+            elif self.want.get(p) == "auto" and self.holders(p) and self.ready(p):
                 out[p] = LEARN_HARDWARE
         return out
 
@@ -2866,11 +3465,14 @@ class Dot1xGuard(object):
 
     def sync_mab_socks(self, ports):
         for port in list(self.mab_socks):
-            if port not in ports:
+            # A netdev made again (a swss restart) has a new ifindex: a socket
+            # bound to the old one hears nothing (seen on the VS, 2026-12-01).
+            if port not in ports or rd("%s/%s/ifindex" % (SYS, port), "") != self.mab_ifindex.get(port, ""):
                 self.mab_socks.pop(port).close()
         for port in sorted(ports):
             if port in self.mab_socks or not os.path.isdir("%s/%s" % (SYS, port)):
                 continue
+            self.mab_ifindex[port] = rd("%s/%s/ifindex" % (SYS, port), "")
             try:
                 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
                 s.bind((port, 0))
@@ -2905,6 +3507,12 @@ class Dot1xGuard(object):
             if addr[2] == PACKET_OUTGOING or len(data) < 14 or bytearray(data)[6] & 1:
                 continue
             src = mac_text(data[6:12])
+            if src not in self.admitted.get(port, ()):
+                # rx_activity credits no host while one is heard: another host,
+                # or the switch's own frames come back round a loop (its BPDUs
+                # and LLDP kept a silent host admitted on the DX010's looped
+                # cage, 2026-12-02)
+                self.stranger[port] = now
             if src == self.own:
                 continue
             etype = struct.unpack("!H", data[12:14])[0]
@@ -2986,8 +3594,14 @@ class Dot1xGuard(object):
             port, mac = req["port"], req["mac"]
             if self.want.get(port) != "mac_based":
                 continue
+            vlan = 0
+            if answer == "accept" and self.hold:
+                vlan, why = self.vlan_result(port, radius_vlan(data))
+                if vlan is None:
+                    self.refuse(port, mac, why)
+                    continue
             if answer == "accept":
-                self.admit(port, mac, "by its MAC address")
+                self.admit(port, mac, "by its MAC address", vlan)
                 self.mab.setdefault(port, set()).add(mac)
                 self.mark_seen(port, mac, now)
             else:
@@ -3007,12 +3621,43 @@ class Dot1xGuard(object):
             t = self.idle.get(port, 0)
             if t <= 0:
                 continue
+            self.rx_activity(port, now)
             for mac in sorted(self.mab[port]):
                 if now - self.seen.get((port, mac), now) > t + self.grace.get((port, mac), 0):
                     self.revoke(port, mac, "idle for %ds" % t)
         for key in [k for k, until in self.quiet.items() if until <= now]:
             del self.quiet[key]
         self.write_heard()
+
+    def rx_activity(self, port, now):
+        """A port with one host admitted, by its MAC address: what the port
+        received since the last look counts as that host's activity. The CPU
+        sees an admitted host's frames only where something copies them there
+        (11.26.8), so a host passing traffic in a VLAN where the switch has
+        no address was cut at every idle timeout (11.26.16)."""
+        hosts = self.admitted.get(port, set())
+        if len(hosts) != 1 or not hosts <= self.mab.get(port, set()) or not self.ready(port):
+            self.rx.pop(port, None)
+            return
+        oid = self.db.hgetall(self.db.counters, "COUNTERS_PORT_NAME_MAP").get(port)
+        c = self.db.hgetall(self.db.counters, "COUNTERS:" + oid) if oid else {}
+        try:
+            n = int(c["SAI_PORT_STAT_IF_IN_UCAST_PKTS"]) + int(c["SAI_PORT_STAT_IF_IN_NON_UCAST_PKTS"])
+        except (KeyError, ValueError):
+            return
+        last, since = self.rx.get(port), self.rx_at.get(port, now)
+        self.rx[port], self.rx_at[port] = n, now
+        # A source that is not admitted was heard in the interval, or up to
+        # RX_LAG before it (the counter lags the frame), a host refused or
+        # waiting in its quiet period, or the switch's own frames round a
+        # loop: the growth may be its frames, so the admitted host gets no
+        # credit for it. A host swapped
+        # on a dock whose link stays up then frees the port at the idle
+        # timeout instead of keeping the absent one admitted for good; where
+        # both are there, the admitted one goes at the timeout and comes back
+        # with its next frame (the closed side).
+        if last is not None and n > last and self.stranger.get(port, float("-inf")) < since - RX_LAG:
+            self.mark_seen(port, next(iter(hosts)), now)
 
     def mark_seen(self, port, mac, now):
         """A frame from a MAC-authenticated host: its idle timer starts again,
@@ -3086,6 +3731,9 @@ class Dot1xGuard(object):
         if not os.access(HOSTAPD, os.X_OK):
             return
         os.makedirs(DOT1X_RUN + "/ctrl", mode=0o700, exist_ok=True)
+        if "\ndynamic_vlan=1\n" in text:
+            with open("%s/%s.vlans" % (DOT1X_RUN, port), "w") as f:
+                f.write("".join("%d %s\n" % v for v in self.vlan_file()))
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(text)
@@ -3209,7 +3857,7 @@ class Dot1xGuard(object):
             have.add(mac)
             if "[AUTHORIZED]" in reply and mac != self.own:
                 if up:
-                    self.admit(port, mac)
+                    self.eap_admit(port, mac, reply)
                 else:  # the link went while no l2d watched: as a running one does
                     self.ctrl(port, "DEAUTHENTICATE " + mac)
             reply = self.ctrl(port, "STA-NEXT " + mac)
@@ -3284,11 +3932,27 @@ class Dot1xGuard(object):
 
     # --- admissions ------------------------------------------------------------
 
-    def admit(self, port, mac, how=""):
+    def admit(self, port, mac, how="", vlan=0):
         if mac == self.own:
             return  # the switch's own frames, looped back to it
         macs = self.admitted.setdefault(port, set())
         new = mac not in macs
+        if self.hold:
+            # The port goes to its hosts' VLANs first; their entries, their
+            # RETURN and an opened port's learning follow the move (11.26.15).
+            if not self.holders(port) or port not in self.port_vlan:
+                self.port_vlan[port] = vlan
+            macs.add(mac)
+            self.dirty.add(port)
+            if new:
+                log("802.1X: %s authorised on %s%s (%s)" % (mac, port, " " + how if how else "",
+                                                             self.vlan_text(self.port_vlan.get(port, 0))))
+            self.place_sync()
+            self.fdb_sync(port)
+            self.write_chain(self.rules())
+            if self.written is not None:
+                self.learn_sync()
+            return
         macs.add(mac)
         keys = self.fdb.setdefault(port, set())
         for key in self.fdb_keys(port, mac):
@@ -3304,6 +3968,32 @@ class Dot1xGuard(object):
         if self.written is not None:
             self.learn_sync()  # a Credentials port opens with its first host
 
+    def eap_admit(self, port, mac, reply=None):
+        """An 802.1X host hostapd authorised. With a hold VLAN it is placed by
+        the station's vlan_id when the RADIUS profile assigns VLANs (none:
+        the port's own VLANs), or refused and deauthenticated as an accept
+        this port cannot apply is (11.26.16)."""
+        if not self.hold or mac == self.own:
+            self.admit(port, mac)
+            return
+        vid = 0
+        if self.dyn:
+            if not os.path.exists(HOSTAPD_VLAN):
+                # hostapd built without VLAN parsing admitted it to nothing in
+                # particular: its accept's VLAN is unknown (fail closed)
+                self.refuse(port, mac, "the switch's hostapd cannot read a RADIUS-assigned VLAN yet (being rebuilt)")
+                self.ctrl(port, "DEAUTHENTICATE " + mac)
+                return
+            if reply is None:
+                reply = self.ctrl(port, "STA " + mac)
+            vid = sta_vlan(reply)
+        r, why = self.vlan_result(port, vid)
+        if r is None:
+            self.refuse(port, mac, why)
+            self.ctrl(port, "DEAUTHENTICATE " + mac)
+            return
+        self.admit(port, mac, "", r)
+
     def revoke(self, port, mac, why):
         macs = self.admitted.get(port, set())
         if mac not in macs:
@@ -3312,6 +4002,18 @@ class Dot1xGuard(object):
         self.mab.get(port, set()).discard(mac)
         self.seen.pop((port, mac), None)
         self.grace.pop((port, mac), None)
+        if self.hold:
+            # Its entries and its RETURN go at once; with the last host the
+            # port goes back to the hold VLAN (11.26.15).
+            self.fdb_sync(port)
+            if not self.holders(port):
+                self.port_vlan.pop(port, None)
+            self.learn_sync(close_only=True)
+            self.write_chain(self.rules())
+            self.dirty.add(port)
+            log("802.1X: %s no longer authorised on %s (%s)" % (mac, port, why))
+            self.place_sync()
+            return
         keys = self.fdb.get(port, set())
         for key in self.fdb_keys(port, mac):
             if key in keys:
@@ -3334,6 +4036,9 @@ class Dot1xGuard(object):
         out = []
         for port in sorted(self.want):
             out += eapol_rules(port)
+            if not self.ready(port):
+                out.append(["-i", port, "-j", "DROP"])  # not in its hosts' VLANs yet (11.26.15)
+                continue
             if self.want[port] == "auto" and port in self.auth_ports and self.holders(port):
                 out.append(["-i", port, "-j", "RETURN"])  # opened by a host: every host passes
                 continue
@@ -3373,6 +4078,11 @@ class Dot1xGuard(object):
                    ("failures", str(self.failures.get(port, 0))),
                    ("last_failed_mac", self.last_fail.get(port, "")),
                    ("mab", ",".join(sorted(self.mab.get(port, ()))))]
+            if self.hold:
+                # the VLAN its hosts were admitted to ("0": its own), and
+                # the VLANs it is in (11.26.15)
+                row.append(("vlan", str(self.port_vlan[port]) if self.holders(port) and port in self.port_vlan else ""))
+                row.append(("vlans", place_text(self.placed[port]) if port in self.placed else ""))
             have = self.db.hgetall(self.db.state, DOT1X_TABLE + "|" + port)
             if any(have.get(k) != v for k, v in row):  # mab_heard is write_heard's
                 put(self.st, port, row)
@@ -3418,7 +4128,7 @@ class Dot1xGuard(object):
             return
         ev, mac = fields[0], fields[1].lower()
         if ev == "AP-STA-CONNECTED":
-            self.admit(port, mac)
+            self.eap_admit(port, mac)
         elif ev == "AP-STA-DISCONNECTED":
             self.revoke(port, mac, "logged off or timed out")
         elif ev == "CTRL-EVENT-EAP-FAILURE2" and mac != self.own:
@@ -3443,7 +4153,28 @@ class Dot1xGuard(object):
         the trap gone; the ports stay closed (CONFIG_DB keeps learn_mode drop).
         The counts stay: they are since boot."""
         self.auth_ports, self.mab_ports = set(), set()
+        # The learn modes an earlier l2d set (a fresh --teardown process has
+        # none of its own): each port in a row back to its CONFIG_DB mode
+        # before the chain goes, or a cpu_trap port would hand unknown
+        # sources to a kernel that no longer drops them (found on the
+        # DX010, 2026-12-02).
+        maclock = getattr(self.l2d, "maclock", None)
+        for k in self.db.keys(self.db.state, DOT1X_TABLE + "|*"):
+            port = k.split("|", 1)[1]
+            have = self.db.hgetall(self.db.appl, "PORT_TABLE:" + port).get("learn_mode")
+            if port not in self.learn and have in (LEARN_TRAP, LEARN_HARDWARE) and \
+                    self.configured_mode(port) == "drop" and not (maclock and port in maclock.want):
+                self.learn[port] = have
         self.learn_sync(close_only=True)
+        # The ports moved at run time, as a fresh daemon finds them: its
+        # rows' placements and any port holding the anchor (11.26.15).
+        conf = getattr(self.l2d, "conf", None) or {}
+        if not self.anchor:
+            self.place_conf(conf.get("dot1x") or {})
+        for k in self.db.keys(self.db.state, DOT1X_TABLE + "|*"):
+            port = k.split("|", 1)[1]
+            if self.db.hgetall(self.db.state, k).get("vlans") and self.db.known(port):
+                self.placed.setdefault(port, self.appl_place(port))
         for s in list(self.mab_socks.values()) + list(self.rsocks.values()):
             s.close()
         self.mab_socks, self.rsocks, self.pending, self.inflight = {}, {}, {}, {}
@@ -3459,12 +4190,17 @@ class Dot1xGuard(object):
             self.stop(port)
         self.reap(set())
         self.admitted, self.want = {}, {}
+        self.release_all()
         self.written = None
         self.write_chain([])
         self.copp(False)
         for port in sorted(set(self.failures)):
             put(self.st, port, [("mode", ""), ("authorized", ""), ("failures", str(self.failures[port])),
                                 ("last_failed_mac", self.last_fail.get(port, "")), ("mab", "")])
+            row = self.db.hgetall(self.db.state, DOT1X_TABLE + "|" + port)
+            for f in ("vlan", "vlans"):
+                if f in row:
+                    self.st.hdel(port, f)
         self.mab = {}
         self.write_heard()
 

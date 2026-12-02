@@ -425,13 +425,20 @@ func (c *Config) Unsupported(features map[string]string) map[string][]string {
 	return out
 }
 
-// Dot1X is the device's 802.1X. The Unauthorized VLAN set in the UI
-// reached no push (stored on the device record as
-// dot1x_fallback_networkconf_id; not even a force-provision sent a key), so
-// nothing here carries it.
+// Dot1X is the device's 802.1X. On 11.0.99 the Unauthorized VLAN set in the
+// UI reached no push (stored on the device record as
+// dot1x_fallback_networkconf_id; not even a force-provision sent a key); on
+// 11.0.104 it is switch.dot1x.guest_vlan (controller-11.0.104/
+// replies-stub-dot1x-dynvlan.ndjson, 2026-12-01).
 type Dot1X struct {
 	Enabled bool // switch.dot1x.status == enabled
-	DynVLAN bool // switch.dot1x.dynvlan == enabled (disabled in every capture)
+	// DynVLAN is switch.dot1x.dynvlan == enabled: the RADIUS profile's
+	// vlan_enabled (the UI's wired "RADIUS Assigned VLAN"), so a VLAN in an
+	// Access-Accept places the host (captured on 11.0.104).
+	DynVLAN bool
+	// GuestVLAN is switch.dot1x.guest_vlan, the Unauthorized VLAN's id (0 =
+	// none), pushed with dynvlan on or off (11.0.104).
+	GuestVLAN int
 	// Servers is switch.radius.auth.N.{ip,port,secret} in N order: the
 	// device's RADIUS profile (UniFi Integrated = the gateway; External = the
 	// profile's servers). Secret is a credential.
@@ -1438,6 +1445,9 @@ func parseDot1X(raw map[string]string) *Dot1X {
 		return nil
 	}
 	d := &Dot1X{Enabled: st == "enabled", DynVLAN: raw["switch.dot1x.dynvlan"] == "enabled"}
+	if v, err := strconv.Atoi(raw["switch.dot1x.guest_vlan"]); err == nil && v > 0 && v < 4095 {
+		d.GuestVLAN = v
+	}
 	byN := map[int]*RADIUSServer{}
 	for k, v := range raw {
 		m := radiusRe.FindStringSubmatch(k)

@@ -588,3 +588,79 @@ func TestSplitCageReportsItsLanesForm(t *testing.T) {
 		}
 	}
 }
+
+// 802.1X on a split cage with a lane switch (radius-vlan spec 4.4,
+// docs/drivers/sonic.md §11.26.15): the method is the cage's, on the parent,
+// and holds every lane in the hold VLAN at the parent's push, before the
+// lane switch's next one; the lane switch's push then hands its lanes' VLANs
+// to l2d instead of CONFIG_DB, and the lanes read back with them. 802.1X
+// off puts the lanes back.
+func TestLanesHeldBy8021X(t *testing.T) {
+	r := rig20261106(t, fixture20261106Split, func(fr *FixtureRunner) {
+		in := fr.l2Inst()
+		v := ""
+		in.Hostapd, in.Docker = &v, true
+		fr.setL2Inst(in)
+	})
+	if err := r.c.AttachLaneSwitch(2, devicemodel.Attachment{MAC: laneMAC, Name: "lane-switch"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.c.Collect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.c.L2 = true
+	r.applyLanes("the lanes as they are", r.laneBase(), nil)
+	dev := rstp
+	dev.Dot1X = &devicemodel.Dot1X{Enabled: true, DynVLAN: true, Servers: []devicemodel.RADIUSServer{{Addr: "192.0.2.1", Port: 1812, Secret: "0123456789abcdef0123456789abcdef"}}}
+	r.deviceCmds(dev)
+	cage := edit(r.baseline(), 2, func(d *devicemodel.PortDesired) { d.Dot1X, d.Dot1XIdleTimeout = devicemodel.Dot1XMACBased, 300 })
+	got, _ := r.apply(cage)
+	all := strings.Join(got, "\n")
+	for _, lane := range []string{"Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7"} {
+		if !containsInOrder(got, "sudo config vlan member del 4094 "+lane, "sudo config vlan member add -u 4093 "+lane) {
+			t.Errorf("the parent's push did not hold %s:\n%s", lane, all)
+		}
+	}
+	if !strings.Contains(all, "sudo config vlan add -m 4092,4093") {
+		t.Errorf("the reserved VLANs were not made:\n%s", all)
+	}
+	// The lane switch's next push: its VLANs go to l2d, CONFIG_DB keeps the hold.
+	lanes := edit(r.laneBase(), 2, func(d *devicemodel.PortDesired) { d.TaggedVLANs = []int{2} })
+	n := len(r.fr.Commands)
+	if _, err := r.c.ApplyLanes(context.Background(), 2, lanes); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.fr.Commands[n:], "\n"); strings.Contains(got, "vlan member") {
+		t.Errorf("a held lane's VLANs reached CONFIG_DB:\n%s", got)
+	}
+	if _, err := r.c.ApplyPorts(context.Background(), cage); err != nil {
+		t.Fatal(err)
+	}
+	var c l2Conf
+	if err := json.Unmarshal([]byte(r.fr.L2Files[l2ConfPath]), &c); err != nil || c.Dot1X == nil {
+		t.Fatalf("l2.json: %v %+v", err, c)
+	}
+	if h := c.Dot1X.VLANs["Ethernet5"]; c.Dot1X.Ports["Ethernet5"] != "mac_based" || h.Untagged != 4094 || len(h.Tagged) != 1 || h.Tagged[0] != 2 ||
+		c.Dot1X.VLANs["Ethernet4"].Untagged != 4094 || len(c.Dot1X.VLANs) != 4 || !c.Dot1X.DynVLAN || c.Dot1X.HoldVLAN != 4093 {
+		t.Errorf("l2d's 802.1X section = %+v", c.Dot1X)
+	}
+	if _, err := r.c.Collect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	v, err := r.c.Lanes(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range v.Lanes {
+		if l.VLAN.NativeVLAN != 1 {
+			t.Errorf("lane %d reads back VLAN %+v, want the lane switch's", l.Index, l.VLAN)
+		}
+	}
+	// 802.1X off: the lanes back in their VLANs.
+	dev.Dot1X.Enabled = false
+	r.deviceCmds(dev)
+	got, _ = r.apply(r.baseline())
+	if !containsInOrder(got, "sudo config vlan member del 4093 Ethernet4") {
+		t.Errorf("802.1X off left the lanes held:\n%s", strings.Join(got, "\n"))
+	}
+}

@@ -99,17 +99,31 @@ func TestUPSOnBatteryAndLowBatteryAreSignalled(t *testing.T) {
 	}
 }
 
-// Overload bands come from the measured load, in the two bands the controller alerts on.
-func TestUPSOverloadBandsFollowTheMeasuredLoad(t *testing.T) {
+// The overload bits follow the tracker's held overload, not one reading:
+// a load over the rating with nothing held sends none, a held overload is
+// the "will shut down" bit while the output is on and the "has shut down"
+// bit only once it is off.
+func TestUPSOverloadBitsFollowTheHeldOverload(t *testing.T) {
 	for _, tc := range []struct {
-		load float64
-		want int
-	}{{80.97, 0}, {105, bmsAnomalyOverload100to120}, {130, bmsAnomalyOverloadOver120}} {
+		name   string
+		load   float64
+		alarm  devicemodel.OverloadAlarm
+		outOff bool
+		want   int
+	}{
+		{"normal", 80.97, devicemodel.OverloadNone, false, 0},
+		{"one reading over, not held", 130, devicemodel.OverloadNone, false, 0},
+		{"held from the load", 105, devicemodel.OverloadLoad, false, bmsAnomalyOverloadShuttingDown},
+		{"the unit's own flag", 105, devicemodel.OverloadDevice, false, bmsAnomalyOverloadShuttingDown},
+		{"held, output now off", 0, devicemodel.OverloadDevice, true, bmsAnomalyOverloadShutDown},
+		{"output off, no overload", 0, devicemodel.OverloadNone, true, 0},
+	} {
 		snap := upsSnapshot()
-		snap.System.Battery.LoadPct = tc.load
+		b := snap.System.Battery
+		b.LoadPct, b.OverloadAlarm, b.OutputOff = tc.load, tc.alarm, tc.outOff
 		tbl, _ := vbms(t, upsTables(upsDesc(), snap, SmartPowerCapsNone))
 		if got := tbl["bms_run_anomaly"].(int) &^ bmsAnomalyBatteryLow; got != tc.want {
-			t.Errorf("load %.0f%%: anomaly %d, want %d", tc.load, got, tc.want)
+			t.Errorf("%s: anomaly %d, want %d", tc.name, got, tc.want)
 		}
 	}
 }

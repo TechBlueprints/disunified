@@ -18,7 +18,16 @@
 // logged once as event=initial_state, never as transitions; an alarm is
 // logged on the first poll that shows it, its recovery only after
 // RecoverPolls polls in a row agree, so a flapping input is one outage, not
-// several.
+// several. An overload from the measured load can be held back further
+// (LoadAlarmAfter, LoadClearAfter, LoadClearW): a rack that sits on the
+// alarm level crosses it many times a day, and each crossing is not news.
+//
+// The tracker also decides what the controller is told: after each poll it
+// sets the snapshot's Battery.OverloadAlarm from the overload it holds, so
+// the payload's overload bits rise and clear exactly with the overload and
+// overload_cleared lines. A Tracker with no Logf tracks and logs nothing,
+// which is how a device whose card keeps its own log still gets the same
+// debounced alarm on the wire.
 package powerevent
 
 import (
@@ -70,11 +79,29 @@ type cond struct {
 	raised          func(*devicemodel.Battery) bool
 	cleared         func(*devicemodel.Battery) bool // stricter than !raised where there is hysteresis
 	reason          func(*devicemodel.Battery) string
+	// raiseAfter holds the alarm back until raised has held this long;
+	// immediate (when set) raises it at once regardless. clearAfter makes
+	// the recovery wait this long as well as RecoverPolls polls.
+	raiseAfter, clearAfter time.Duration
+	immediate              func(*devicemodel.Battery) bool
 
-	active  bool
-	since   time.Time // first poll that showed the alarm
-	okRun   int       // polls in a row that showed it gone
-	okSince time.Time // first of those
+	active      bool
+	since       time.Time // first poll that showed the alarm
+	pendingFrom time.Time // first poll of a run that shows it, while raiseAfter holds it back
+	okRun       int       // polls in a row that showed it gone
+	okSince     time.Time // first of those
+}
+
+// due reports whether a raised condition is to be alarmed now, starting
+// or continuing its pending run.
+func (c *cond) due(now time.Time, b *devicemodel.Battery) bool {
+	if c.pendingFrom.IsZero() {
+		c.pendingFrom = now
+	}
+	if c.raiseAfter <= 0 || (c.immediate != nil && c.immediate(b)) {
+		return true
+	}
+	return now.Sub(c.pendingFrom) >= c.raiseAfter
 }
 
 func (t *Tracker) init() {
@@ -92,8 +119,8 @@ func (t *Tracker) init() {
 		low = DefaultLowRuntime
 	}
 	// Hysteresis: a runtime estimate wobbles with the load, so a low battery
-	// clears only a fifth above the threshold, and an overload only 5 %
-	// below the alarm level.
+	// clears only a fifth above the threshold, and an overload only below
+	// LoadClearW (default 5 % below the alarm level).
 	lowClear := low + low/5
 	alarmW := func(b *devicemodel.Battery) float64 {
 		if t.Settings.LoadAlarmW > 0 {
@@ -101,9 +128,19 @@ func (t *Tracker) init() {
 		}
 		return b.RealPowerRatingW
 	}
-	overW := func(b *devicemodel.Battery, frac float64) bool {
+	clearW := func(b *devicemodel.Battery) float64 {
+		if w := t.Settings.LoadClearW; w > 0 && w <= alarmW(b) {
+			return w
+		}
+		return alarmW(b) * 0.95
+	}
+	overW := func(b *devicemodel.Battery) bool {
 		w := alarmW(b)
-		return b.HasOutput && w > 0 && b.RealPowerW >= w*frac
+		return b.HasOutput && w > 0 && b.RealPowerW >= w
+	}
+	underClear := func(b *devicemodel.Battery) bool {
+		w := clearW(b)
+		return !b.HasOutput || w <= 0 || b.RealPowerW < w
 	}
 	t.conds = []*cond{
 		{
@@ -131,8 +168,10 @@ func (t *Tracker) init() {
 		},
 		{
 			alarm: "overload", recovery: "overload_cleared", durationKey: "overload_s",
-			raised:  func(b *devicemodel.Battery) bool { return b.Overload || overW(b, 1) },
-			cleared: func(b *devicemodel.Battery) bool { return !b.Overload && !overW(b, 0.95) },
+			raised:     func(b *devicemodel.Battery) bool { return b.Overload || overW(b) },
+			cleared:    func(b *devicemodel.Battery) bool { return !b.Overload && underClear(b) },
+			immediate:  func(b *devicemodel.Battery) bool { return b.Overload },
+			raiseAfter: t.Settings.LoadAlarmAfter, clearAfter: t.Settings.LoadClearAfter,
 			reason: func(b *devicemodel.Battery) string {
 				if b.Overload {
 					return "ups_overload"
@@ -171,7 +210,7 @@ func (t *Tracker) Observe(now time.Time, snap *devicemodel.Snapshot) {
 		level := "info"
 		var active []string
 		for _, c := range t.conds {
-			if c.raised(b) {
+			if c.raised(b) && c.due(now, b) {
 				c.active, c.since = true, now
 				active = append(active, c.alarm)
 			}
@@ -187,31 +226,41 @@ func (t *Tracker) Observe(now time.Time, snap *devicemodel.Snapshot) {
 			extra += " test=" + b.TestResult
 		}
 		t.emit(level, "initial_state", b, extra)
+		t.annotate(b)
 		return
 	}
 
 	for _, c := range t.conds {
 		switch {
 		case !c.active && c.raised(b):
-			c.active, c.since, c.okRun = true, now, 0
+			if !c.due(now, b) {
+				continue
+			}
+			c.active, c.since, c.okRun = true, c.pendingFrom, 0
 			extra := ""
 			if c.reason != nil {
 				extra = "reason=" + c.reason(b)
 			}
-			t.emit("error", c.alarm, b, extra)
-		case c.active && c.cleared(b):
+			if held := now.Sub(c.pendingFrom); held > 0 {
+				extra += fmt.Sprintf(" held_s=%d", secs(held))
+			}
+			t.emit("error", c.alarm, b, strings.TrimSpace(extra))
+		case !c.active:
+			c.pendingFrom = time.Time{}
+		case c.cleared(b):
 			if c.okRun == 0 {
 				c.okSince = now
 			}
 			c.okRun++
-			if c.okRun >= t.RecoverPolls {
-				c.active, c.okRun = false, 0
+			if c.okRun >= t.RecoverPolls && now.Sub(c.okSince) >= c.clearAfter {
+				c.active, c.okRun, c.pendingFrom = false, 0, time.Time{}
 				t.emit("info", c.recovery, b, fmt.Sprintf("%s=%d", c.durationKey, secs(c.okSince.Sub(c.since))))
 			}
-		case c.active:
+		default:
 			c.okRun = 0
 		}
 	}
+	t.annotate(b)
 
 	// A self-test is logged when its outcome changes to a final one. The
 	// unit holds only the last outcome, so a test that ends the way the
@@ -228,6 +277,29 @@ func (t *Tracker) Observe(now time.Time, snap *devicemodel.Snapshot) {
 		}
 	}
 }
+
+// Overload is the overload the tracker reports: none, one from the
+// measured load (none under UnitOverloadOnly), or the device's own (the
+// more severe), which wins whenever the device signals it while the
+// overload is held.
+func (t *Tracker) Overload() devicemodel.OverloadAlarm {
+	for _, c := range t.conds {
+		if c.alarm != "overload" || !c.active {
+			continue
+		}
+		if t.last != nil && t.last.Overload {
+			return devicemodel.OverloadDevice
+		}
+		if t.Settings.UnitOverloadOnly {
+			return devicemodel.OverloadNone
+		}
+		return devicemodel.OverloadLoad
+	}
+	return devicemodel.OverloadNone
+}
+
+// annotate tells the snapshot what is alarmed, for the payload.
+func (t *Tracker) annotate(b *devicemodel.Battery) { b.OverloadAlarm = t.Overload() }
 
 // Failed takes one failed poll. Contact is declared lost after
 // CommLostAfter in a row; the readings on that line are the last good ones.
