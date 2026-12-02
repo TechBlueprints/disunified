@@ -69,6 +69,15 @@ and each authenticated host a static FDB entry, failed attempts as anomaly
 server, the controller's push captured on 11.0.99 and replayed (MAB and
 the Unauthorized VLAN not built), no image change
 (`docs/drivers/sonic.md` §11.26).
+Since 2026-12-01 a closed 802.1X port is an untagged member of a hold VLAN
+alone in CONFIG_DB (options `dot1x_hold_vlan` / `dot1x_anchor_vlan`, 4093 /
+4092), so nothing floods out of it, and l2d moves an admitted port into
+its hosts' VLANs at run time through an anchor VLAN; with the RADIUS
+profile's wired VLAN on (`switch.dot1x.dynvlan`, captured on Network
+11.0.104, which the console runs since 2026-12-01) a host goes to the VLAN
+its accept names (MAC Address by l2d, Credentials by a hostapd rebuilt
+with VLAN parsing), one VLAN per port; proven on the lab VS, not yet on
+the DX010 (`docs/drivers/sonic.md` §11.26.15-16).
 UniFi's MAC Address Filter violations (anomaly 256) are counted per port by
 disunified-l2d since 2026-11-14: a secured port's learning is `cpu_trap` in
 APPL_DB behind a kernel-bridge drop, the port stays up (§11.18.2, verified

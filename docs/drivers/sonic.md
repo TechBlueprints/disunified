@@ -9348,7 +9348,8 @@ collector (`collect-dot1x.txt`).
 
 - **The Unauthorized VLAN and a RADIUS-assigned VLAN**: the first reaches
   no push on 11.0.99 (above), the second is `dynvlan`, disabled in every
-  capture; neither is built.
+  capture; neither is built. (Since 2026-12-01 the RADIUS-assigned VLAN is,
+  §11.26.16, and the Unauthorized VLAN pushes on 11.0.104 and is a note.)
 - **Forwarding**: an admitted host's frames forwarded and an unadmitted
   one's dropped through the chip, with a second linked port (the MAC
   filter's open point too, §11.12).
@@ -9974,6 +9975,246 @@ outliving l2d, which only moving mstpd to a unit of its own would remove
 (not done). A real hostapd re-authenticating after the kill is §11.26.10's
 run, unchanged by this; it was not re-run here (no hostapd built).
 
+
+#### 11.26.15 Closed ports and the hold VLAN (2026-12-01)
+
+**The gap.** Until 2026-12-01 a closed port (`auto`, `multi_host`,
+`mac_based`, `force_unauthorized`) was closed by `learn_mode drop` and the
+kernel chain `DUI_DOT1X` (§11.26.3). Both act on what the host sends. The
+port stayed a member of its configured VLANs, so the chip flooded their
+broadcast, multicast and unknown unicast out of it, and the kernel bridge
+sent it the switch's own broadcasts. A host that was never admitted could
+listen to every VLAN of its port. That was read from the code, never
+measured: no closed port had had a link.
+
+**The design.** While the device's 802.1X is on, a port in a closing
+method is, in CONFIG_DB, an untagged member of the **hold VLAN** and of
+nothing else. The hold VLAN has no address and no uplink. The only other
+members are other closed ports, and `learn_mode drop` drops their hosts'
+unknown sources at ingress, so nothing is forwarded into it. Because that
+is CONFIG_DB, a closed port is closed from the first push, before l2d runs,
+across an l2d stop and across a reboot. `learn_mode drop` stays as it was.
+The VLANs the controller gives the port (untagged and tagged) are not
+written to CONFIG_DB. The driver hands them to l2d in l2.json
+(`dot1x.vlans`, with `hold_vlan`, `anchor_vlan`, `native_vlan`), and reports
+them as the port's VLANs (`dot1xHeldView`), so the controller sees no drift
+and the first-push comparison is unchanged. A force-authorised port is not
+held. With 802.1X off nothing changes.
+
+**The two reserved ids.** `options.dot1x_hold_vlan` (default 4093) and
+`options.dot1x_anchor_vlan` (default 4092); `dot1x_hold_vlan: off` turns
+both off (a closed port then keeps its VLANs, closed by its learn mode
+alone, as before). While 802.1X is on, the driver makes both VLANs before
+the first port batch that holds a port (`ensureDot1XVLANs`; l2d maps them
+into instances of their own, §11.44), keeps them from the prune, hides them
+from the switch's VLAN list, and refuses a push that names either, as it
+refuses `native_vlan` (EnsureVLANs refuses the whole list; a port naming one
+is not written, with a note). So a site with a network on VLAN 4092 or 4093
+sets the options to two ids no UniFi network uses.
+
+**The run-time move, proven on the lab VS** (2026-12-01,
+`sonic-vs-igmp-202511.20261101-de9675d44/dot1x-vlan-move-20261201.txt`,
+rig `contrib/sonic-image/vs-dot1x-move/`). A port moved by APPL_DB
+(`VLAN_MEMBER_TABLE` through ProducerStateTable) and the kernel bridge alone,
+CONFIG_DB unchanged:
+
+- **The new untagged member first** sets the PVID, then the old untagged
+  member's removal resets it to 1 (portsorch `removeVlanMember`): ASIC_DB
+  ended with the port in VLAN 200 and PVID 1. On a chip the host's untagged
+  frames would be dropped.
+- **The old member first** empties the port, and portsorch removes its
+  bridge port (`doVlanMemberTask`: no member left -> `removeBridgePort`:
+  STP ports, an FDB flush). The next add makes a new bridge port. l2d then
+  read "ASIC lost STP ports" and rewrote every state, which made StpOrch
+  create a member-less bridge port first. Anything that names the bridge
+  port (a static FDB entry, an isolation group) would have refused the
+  removal after portsorch set the bridge port admin down, and the next add
+  reuses it down (§11.18.2, §11.40).
+- **Through an anchor**: a tagged member of the anchor VLAN (no other
+  member) in first, then the old members out, the new ones in, the anchor
+  out. The bridge port and its STP ports stay, and the PVID is the new
+  untagged VLAN's. It took about 30 ms in ASIC_DB.
+- Nothing undid it: a VLAN's MTU written in CONFIG_DB, other ports joining
+  and leaving the same VLANs through the CLI, a write to the port's `PORT`
+  row, a VLAN made and deleted, `config save`, a link flap, an l2d restart
+  and an l2d stop of 10 s. **A swss restart** rebuilt APPL_DB from CONFIG_DB
+  and left the port in the hold VLAN alone (the closed side).
+- l2d already writes each bridge port's state in every VLAN's instance, so
+  the port forwards in the new VLAN at once (its STP ports in all four
+  instances, forwarding, before and after).
+
+No change to orchagent or vlanmgrd is needed, and no image patch.
+
+**As built (`l2d.py` `Dot1xGuard`, "VLAN placement").** A port's target is
+the hold VLAN until a host is admitted, then its hosts' VLANs (§11.26.16),
+and the hold VLAN again when the last one goes. A move is a state machine
+stepped from the main loop (`tick`), never a blocking wait (l2d holds the
+LAN's spanning tree): (0) the anchor and the target VLANs are in instances
+of their own (§11.44), the anchor in; (1) the kernel narrowed to the
+target, then the old members out (an untagged one's removal takes the
+target's untagged member with it, re-added in the next step); (2) the new
+members in; (3) the PVID is the target's, the anchor out; (4) the kernel
+widened to the target. Each step waits for ASIC_DB, up to `MOVE_WAIT` (5 s).
+A step that does not follow is logged and the move starts again from where
+the port is at the next pass. At each step the port is in no VLAN but the
+ones it leaves, the anchor and the ones it is admitted to. An admitted
+host's static FDB entries, its RETURN in `DUI_DOT1X` and an opened
+Credentials port's learning go in only once the port is in its hosts' VLANs
+(`ready`). A revoked host's entries and RETURN go at once, and the port
+leaves its hosts' VLANs within the move after (tens of milliseconds on the
+VS). The kernel half is netlink (`kernel_vlans`, `kernel_vlan`: what
+`bridge vlan` sends; the SONiC host has no bridge(8)).
+
+- **A restart** keeps everything: the STATE_DB row's `vlan` says which VLAN
+  the port's hosts were admitted to, and a port whose APPL_DB already holds
+  the target is not moved (VS: kept with no write).
+- **A move found half done at start** (the anchor in APPL_DB: l2d was
+  killed between two writes) is not admitted: its hosts' entries go before
+  the first chain write, and the move is finished towards the hold VLAN.
+- **A swss restart** puts every port in the hold VLAN with its entries
+  gone. l2d re-places only what an authenticator still vouches for: the
+  hosts hostapd lists authorised, and the MAC-authenticated hosts it keeps
+  itself; the rest are revoked. On the VS the restart took the port's link
+  down, so its host went with the link (§11.26.3's rule) and came back on
+  its next frames. A MAC-authentication socket is now rebound when its
+  netdev is made again (a new ifindex); before, it stayed on the dead one.
+  **Virtual switch only:** a swss restart is not run on the DX010, which
+  carries the LAN.
+- **`--teardown`** moves every port back to its CONFIG_DB VLANs.
+- **What an unadmitted host still hears**: the switch's own BPDUs, EAPOL,
+  and LLDP (not on a lane switch's lanes, breakout.md §16.19), and, while
+  another closed port's host is in the hold VLAN too, nothing of that host
+  (its unknown sources are dropped at ingress).
+
+**Lanes of a split cage with a lane switch** (spec §4.4). Port security,
+802.1X included, is the cage's setting on the parent and applies to every
+lane (breakout.md's "owned" table). The parent's own push holds every lane
+of an owned cage in the hold VLAN at once, before the lane switch's next
+push. The lane switch's push then hands its lanes' VLANs to l2d instead of
+CONFIG_DB (`commitDot1XVLANs`), and the lanes read back with them. When the
+cage's method opens, the parent puts the lanes back in the lane switch's
+VLANs at once (`inHoldOf`). Fixture-tested (`TestLanesHeldBy8021X`, the
+4x25G capture); never run with a host on a lane.
+
+**Not changed, and noted:** IGMP snooping's static members follow CONFIG_DB
+membership, so a held port admitted at run time is no static member of its
+VLANs' reserved groups. A port in an aggregate is still never controlled.
+
+Tests: `TestDot1XHoldVLAN`, `TestDot1XHoldVLANOff`, `TestDot1XVLANOptions`,
+`TestLanesHeldBy8021X`, `TestReplaySonicDX010Dot1XDynVLAN` (the 11.0.104
+pushes on the DX010's 802.1X capture), and `TestL2dDot1XHoldVLAN`
+(`testdata/l2d_dot1x_hold.py`): orchagent's VLAN-member rules modelled
+asynchronously (an untagged member's removal resets the PVID, an emptied
+port loses its bridge port), each RADIUS answer the VS run captured, and a
+check after every chip change that the port is in no real VLAN its admitted
+hosts are not placed in and never loses its bridge port. Mutations tried:
+the new members in before the old ones out, and the entries and RETURN
+before the move. Both fail it.
+
+#### 11.26.16 A RADIUS-assigned VLAN (2026-12-01)
+
+**The push** (Network 11.0.104, captured 2026-12-01 from a stub claiming
+802.1X, `controller-11.0.104/replies-stub-dot1x-dynvlan.ndjson`):
+`switch.dot1x.dynvlan` follows the RADIUS profile's `vlan_enabled` (the UI's
+wired "RADIUS Assigned VLAN"); for UniFi Integrated that is the Default
+profile's setting. The methods push as on 11.0.99, nothing extra with
+dynvlan on. The Unauthorized VLAN is `switch.dot1x.guest_vlan=<id>` on
+11.0.104 (11.0.99 pushed nothing). `unificfg` parses both
+(`Dot1X.DynVLAN`, `GuestVLAN`); the loop maps them to
+`devicemodel.Dot1X.DynVLAN` and `FallbackVLAN`.
+
+**What the switch applies** (only with dynvlan on; off, a VLAN in an accept
+is ignored and a host gets its port's configured VLANs):
+
+- the attributes are RFC 2868's tunnel attributes as RFC 3580 uses them:
+  Tunnel-Type VLAN (13), Tunnel-Medium-Type 802 (6), Tunnel-Private-Group-ID
+  the id in decimal, with or without a leading tag octet (`radius_vlan`);
+  a name, an id out of range, a group id without Type VLAN and Medium 802
+  beside it, or two groups naming different VLANs are refused;
+- VLAN 1 is the native stand-in. The stand-in's own id, the hold and anchor
+  VLANs and a VLAN the switch does not carry are refused;
+- with a VLAN, the port carries that VLAN only, untagged, and none of its
+  configured tagged VLANs; without one, its configured VLANs;
+- one VLAN per port at a time: the first admitted host fixes it, and a
+  later host whose result differs is refused. Per-host VLANs on one port
+  would need orchagent code this stack lacks (spec §3.4);
+- every refusal is counted like an Access-Reject (`failures`,
+  `last_failed_mac`, anomaly 128), and the source is left alone for the
+  quiet period.
+
+**MAC Address** (l2d's own RADIUS client, §11.26.8): the verified accept's
+attributes are read there. **Proven on the lab VS** (2026-12-01,
+`dot1x-radius-vlan-20261201.txt`): this branch's l2d with l2.json as the
+driver writes it, hostapd's integrated RADIUS server, a host namespace
+taking one test MAC per case. An accept naming VLAN 200 moved the port into
+VLAN 200 untagged (APPL_DB, ASIC_DB, kernel; CONFIG_DB kept the hold VLAN),
+and the host reached VLAN 200 and not Default. The tagged form of the same
+attributes did the same. VLAN 1 placed the host in the native stand-in. An
+accept with no VLAN placed it in the port's own VLANs. A name, a reject and
+a second host whose result differed were refused and counted. The silent
+host went at the idle timeout and the port went back to the hold VLAN. An
+l2d restart kept a host with no write.
+
+**Credentials and Multiple Credentials** (hostapd). **The spike** (spec
+§3.2, run on the VS: `dot1x-hostapd-vlan-20261201.txt`): hostapd 2.11 built
+without `CONFIG_NO_VLAN`, wired, `dynamic_vlan=1`, a `vlan_file` naming
+interfaces that exist, against hostapd's integrated server:
+
+| case | hostapd |
+|---|---|
+| accept with VLAN 200, listed | `RADIUS: VLAN ID 200`, `AP-STA-CONNECTED`, the station `[AUTHORIZED]` with `vlan_id=200` |
+| accept with no VLAN | authorised, no `vlan_id` line |
+| accept with VLAN 300, not listed | `Invalid VLAN 300 received from RADIUS server`, authentication failed, no event on the control socket (the supplicant still saw EAP-Success) |
+| no `vlan_file` | `could not add dynamic VLAN interface for vlan=200`, never authorised |
+| the build installed until 2026-12-01 (`CONFIG_NO_VLAN`) | authorised the VLAN-200 user with no VLAN at all; refuses a config naming `dynamic_vlan` |
+
+So the source reading of §3.2 held, and the relay fallback is not needed.
+**As built**: `build-hostapd.sh` keeps VLAN parsing and installs a marker
+(`/usr/local/lib/disunified/hostapd.vlan`, root file system like the
+binary); `collect.py` reports it (`hostapd_vlan`); the driver rebuilds a
+hostapd without it while dynvlan is on and a port takes 802.1X hosts. With
+dynvlan on and a marked hostapd, l2d gives hostapd `dynamic_vlan=1` and a
+per-port `vlan_file`: UniFi's VLAN 1 on the native stand-in's netdev, and
+every other VLAN the switch has but the reserved ones, each on its own
+netdev (a VLAN added restarts that port's hostapd: its config changes). An
+authorised host is placed by its station's `vlan_id` (`eap_admit`,
+`sta_vlan`), or refused and deauthenticated as above. While the hostapd
+cannot read a VLAN and dynvlan is on, every 802.1X host is refused (fail
+closed: the build of before would have put the work user in Default).
+**Run on the VS through this branch's l2d** (`auto`): the VLAN-200 user
+placed in VLAN 200 and the port opened only after the move; the logoff
+closed it and took it back to the hold VLAN; the user without a VLAN went
+to the port's own VLANs.
+
+**The idle timeout** (spec §4.3). An admitted host's frames reach the CPU
+only where something copies them there (§11.26.8), so a MAC-authenticated
+host passing traffic in a VLAN where the switch has no address was revoked
+at every idle timeout (VLAN 200 for the work Mac). While exactly one host
+is admitted on a port, by its MAC, growth of the port's receive counters
+(COUNTERS_DB `IF_IN_UCAST_PKTS` + `IF_IN_NON_UCAST_PKTS`, read each pass)
+now counts as that host's activity. A silent host still goes. Fixture-tested
+only: on the VS every frame reaches the CPU, so it cannot tell the
+difference. Another device behind the same port, refused, would keep the
+admitted host alive too.
+
+**The Unauthorized VLAN** (spec §4.5): not built, one note per value. A host
+not admitted would sit in that VLAN with its port open. MAC authentication
+then never sees the host's first frame, because an open port does not trap
+unknown sources. So it is not the small change the hold VLAN was hoped to
+make it.
+
+**Not captured, not run:**
+
+- the gateway's Access-Accept for a user with a VLAN: the parser follows
+  the RFCs and hostapd's server's bytes and is one function to correct
+  (`radius_vlan`);
+- anything on the DX010: the chip half (ASIC_DB's order, the PVID, a held
+  port's transmit counters while Default floods) is the hand test of spec
+  §6 step 1, waiting on Clint's yes;
+- a cabled host, and what a real UniFi switch does with these settings;
+- hostapd's refusal of an unlisted VLAN is not counted (it raises no event
+  on the control socket);
+- Multiple Credentials with two hosts on one port.
 
 ### 11.28 BPDU guard takes the chip's port down; the UI's Re-enable (2026-11-15)
 
