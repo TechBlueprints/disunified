@@ -10192,10 +10192,29 @@ host passing traffic in a VLAN where the switch has no address was revoked
 at every idle timeout (VLAN 200 for the work Mac). While exactly one host
 is admitted on a port, by its MAC, growth of the port's receive counters
 (COUNTERS_DB `IF_IN_UCAST_PKTS` + `IF_IN_NON_UCAST_PKTS`, read each pass)
-now counts as that host's activity. A silent host still goes. Fixture-tested
-only: on the VS every frame reaches the CPU, so it cannot tell the
-difference. Another device behind the same port, refused, would keep the
-admitted host alive too.
+now counts as that host's activity, **unless a source that is not admitted
+was heard on the port in that interval** (`drain_frames` sees every frame
+from one, quiet or not). Without that rule a host swapped on a dock whose
+link stays up kept the absent one admitted for good: the work Mac admitted
+to VLAN 200, then the home Mac on the same dock, refused (its accept
+differs from the port's VLAN) and counted every quiet period, while its own
+frames reset the work Mac's timer, so the port never freed. Now the absent
+host goes at the idle timeout, the port returns to the hold VLAN, and the
+other host is admitted at its first request after its quiet period, one
+failure counted (`TestL2dDot1XHoldVLAN`'s "swap"; with the counters credited
+regardless it fails). Where both hosts really are there, the admitted one
+goes at the timeout and comes back with its next frame the CPU sees, or
+its next request after the quiet period: a drop, the closed side. A silent
+host still goes. Fixture-tested only: on the VS every frame reaches the
+CPU, so the VS cannot tell the difference.
+
+**The idle timeout's value.** The controller pushes
+`switch.port.N.dot1x.idle_timeout=300` with every MAC Address port in every
+capture (11.0.99, 11.0.104; the UI shows "Idle Timeout 300 sec"). A port
+pushed without it, or with 0, has no idle timeout (`mab_tick` skips it): a
+MAC-authenticated host there goes only when the link drops, the port leaves
+the method, or l2d's teardown. Whether the UI lets an operator set 0 is not
+captured.
 
 **The Unauthorized VLAN** (spec §4.5): not built, one note per value. A host
 not admitted would sit in that VLAN with its port open. MAC authentication

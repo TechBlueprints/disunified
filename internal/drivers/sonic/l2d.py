@@ -2830,6 +2830,8 @@ class Dot1xGuard(object):
         self.port_vlan = {}  # interface -> the VLAN its first admitted host fixed (0 = its configured VLANs)
         self.place_started = False  # an interrupted move looked for (the first sync)
         self.rx = {}  # interface -> its receive counter at the last idle check (11.26.16)
+        self.rx_at = {}  # interface -> when that counter was read
+        self.stranger = {}  # interface -> when a source not admitted on it was last heard
         self.kvl = None  # the kernel's bridge VLANs as last read ({ifindex: {vid: tagged}})
         for k in self.db.keys(self.db.state, DOT1X_TABLE + "|*"):
             row = self.db.hgetall(self.db.state, k)
@@ -3502,6 +3504,8 @@ class Dot1xGuard(object):
             src = mac_text(data[6:12])
             if src == self.own:
                 continue
+            if src not in self.admitted.get(port, ()):
+                self.stranger[port] = now  # rx_activity credits no host while one is heard
             etype = struct.unpack("!H", data[12:14])[0]
             if etype == ETH_P_8021Q and len(data) >= 18:
                 etype = struct.unpack("!H", data[16:18])[0]
@@ -3632,9 +3636,16 @@ class Dot1xGuard(object):
             n = int(c["SAI_PORT_STAT_IF_IN_UCAST_PKTS"]) + int(c["SAI_PORT_STAT_IF_IN_NON_UCAST_PKTS"])
         except (KeyError, ValueError):
             return
-        last = self.rx.get(port)
-        self.rx[port] = n
-        if last is not None and n > last:
+        last, since = self.rx.get(port), self.rx_at.get(port, now)
+        self.rx[port], self.rx_at[port] = n, now
+        # A source that is not admitted was heard in the interval (a host
+        # refused, or waiting in its quiet period): the growth may be its own
+        # frames, so the admitted host gets no credit for it. A host swapped
+        # on a dock whose link stays up then frees the port at the idle
+        # timeout instead of keeping the absent one admitted for good; where
+        # both are there, the admitted one goes at the timeout and comes back
+        # with its next frame (the closed side).
+        if last is not None and n > last and self.stranger.get(port, float("-inf")) < since:
             self.mark_seen(port, next(iter(hosts)), now)
 
     def mark_seen(self, port, mac, now):

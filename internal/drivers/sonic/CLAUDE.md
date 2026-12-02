@@ -1672,6 +1672,12 @@ was restarted.
     `/usr/local/lib/disunified/hostapd.vlan` tells them apart, and the
     driver rebuilds one without it while dynvlan is on. One VLAN per port;
     VLAN 1 is the native stand-in. The gateway's accept is not captured.
+  - **The idle timer counts the port's received frames for its one
+    MAC-authenticated host, but not in an interval in which a source that
+    is not admitted was heard** (§11.26.16): on a dock swapped without a
+    link drop, the refused host's frames kept the absent one admitted for
+    good. An `idle_timeout` of 0 or none means no timeout (the controller
+    pushes 300).
 - **UniFi's client Block (`block.go`, `docs/drivers/sonic.md` §11.33,
   built 2026-11-15, fixture- and replay-tested).** `MB_<mac>` rules in
   `DUI_MAC_ACL` exactly as the ECS holds them (DROP, PRIORITY 1023, a bare

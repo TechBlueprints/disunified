@@ -85,7 +85,7 @@ func TestL2dDot1XHoldVLAN(t *testing.T) {
 		}
 		return ""
 	}
-	if len(order) != 20 {
+	if len(order) != 21 {
 		t.Fatalf("steps %v", order)
 	}
 
@@ -181,6 +181,20 @@ func TestL2dDot1XHoldVLAN(t *testing.T) {
 		!strings.Contains(stateOf(s, "ctrl"), `"DEAUTHENTICATE 02:00:00:00:0b:10"`) || count(s, "PST VLAN_MEMBER_TABLE") != 0 ||
 		stateOf(s, "hostapd conf") != "[]" {
 		t.Errorf("%s: refused and deauthenticated, no dynamic_vlan for it:\n%s", s, show(s))
+	}
+	// A host swapped on a port whose link stays up (the dock): A admitted to
+	// VLAN 200 and then gone, B (no VLAN) sending, refused while A holds the
+	// port, its frames in the port's receive counters. B's frames must not
+	// keep A admitted: A goes at the idle timeout (40 s), the port returns
+	// to the hold VLAN, and B is admitted at its first request after its
+	// quiet period, with one failure counted.
+	w := "swap"
+	revoked, admittedB := index(w, "LOG 802.1X: 02:00:00:00:0a:01 no longer authorised on Ethernet8 (idle for 40s)"),
+		index(w, "LOG 802.1X: 02:00:00:00:0a:02 authorised on Ethernet8 by its MAC address (the port's own VLANs)")
+	if revoked < 0 || admittedB < revoked || !has(w, `STATE at [40, "02:00:00:00:0a:01", "1"]`) ||
+		!has(w, `STATE at [50, "", "1"]`) || !has(w, `STATE at [70, "02:00:00:00:0a:02", "1"]`) ||
+		!has(w, `STATE at [100, "02:00:00:00:0a:02", "1"]`) || stateOf(w, "appl") != `["VLAN_MEMBER_TABLE:Vlan4094:Ethernet8"]` {
+		t.Errorf("%s: the absent host freed the port at its timeout, the other admitted after:\n%s", w, show(w))
 	}
 	if s := "no hold vlan"; count(s, "PST VLAN_MEMBER_TABLE") != 0 || count(s, "KERNEL") != 0 ||
 		!has(s, "PST FDB_TABLE Vlan4094:02:00:00:00:0a:01 port=Ethernet8 type=static") || strings.Contains(stateOf(s, "row"), `"vlan"`) {

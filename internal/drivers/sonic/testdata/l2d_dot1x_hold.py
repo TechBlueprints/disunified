@@ -588,4 +588,49 @@ os.unlink(l2d.HOSTAPD_VLAN)
 connected(g6, "work")
 show(g6)
 state("hostapd conf", [l for l in g6.hostapd_conf(PORT).split("\n") if "vlan" in l])
+
+# --- a host swapped on a port whose link stays up ------------------------------------
+# A (accept: VLAN 200) admitted, then gone; B (accept: no VLAN) sending on the
+# same port, refused while A holds VLAN 200, its frames counted by the port.
+
+step("swap")
+for k in [k for k in STORE["STATE_DB"] if k.startswith(l2d.DOT1X_TABLE)]:
+    del STORE["STATE_DB"][k]
+reset_switch()
+Clock.now += 1000
+g7 = l2d.Dot1xGuard(g.l2d)
+g7.sync(conf())
+settle(g7)
+ADMITTED_VLANS.clear()
+ADMITTED_VLANS.update({200})
+exchange(g7, 11)  # A: 02:00:00:00:0a:01, VLAN 200
+state("admitted at", Clock.now)
+answers = [3, 9]  # B's two accepts (no VLAN), as the VS's server sent them
+counters(1000)
+g7.sync(conf())
+for i in range(1, 11):  # 100 s: B sends every 10 s, A is silent, the port counts B's frames
+    Clock.now += 10
+    counters(1000 + 50 * i)
+    e = ex[answers[0]] if answers else None
+    if e:
+        g7.next_id = e["id"]
+        NEXT_AUTH[:] = [e["auth"]]
+    pkt = [x for x in SOCKS[fake.AF_PACKET] if x in g7.mab_socks.values()][0]
+    pkt.q.append((frame("02:00:00:00:0a:02"), (PORT, 0x0003, 0, 1, b"")))
+    g7.readable(pkt.fileno())
+    radius = SOCKS[realsocket.AF_INET][-1]
+    if radius.sent and e:
+        del radius.sent[:]
+        answers.pop(0)
+        radius.q.append((e["answer"], ("127.0.0.1", 18120)))
+        g7.readable(radius.fileno())
+    del NEXT_AUTH[:]
+    g7.sync(conf())
+    settle(g7)  # (A's way out of VLAN 200, if it went, is checked against A's VLAN)
+    if not STORE["STATE_DB"].get(l2d.DOT1X_TABLE + "|" + PORT, {}).get("authorized"):
+        ADMITTED_VLANS.clear()
+        ADMITTED_VLANS.update({NATIVE})
+    state("at", [i * 10, STORE["STATE_DB"].get(l2d.DOT1X_TABLE + "|" + PORT, {}).get("authorized", ""),
+                 STORE["STATE_DB"].get(l2d.DOT1X_TABLE + "|" + PORT, {}).get("failures", "")])
+show(g7)
 shutil.rmtree(TMP, ignore_errors=True)
