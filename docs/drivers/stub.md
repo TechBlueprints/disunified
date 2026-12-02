@@ -75,7 +75,9 @@ ports:
   switch reports its own (`port_table[].is_uplink`).
 - `capabilities`: `stp`, `bpdu_guard`, `loop_protection`, `jumbo`, `fec`,
   `lacp`, `storm_control`, `igmp_snooping`, `mirror_sessions`,
-  `aggregate_sessions`. A real driver's claims must be true; the stub's are
+  `aggregate_sessions`, `dot1x` (802.1X: the controller then offers 802.1X
+  Control and the port methods; [`usl8a-dot1x.yaml`](../fixtures/stub/usl8a-dot1x.yaml),
+  the stub of the 2026-12-01 capture, [`sonic.md`](sonic.md) §11.26.16). A real driver's claims must be true; the stub's are
   the experiment's -- the UI offers what is claimed, and the push it sends
   is logged and nothing is applied. Read once, at start.
 - **The file is re-read every cycle.** Edit it (or copy another file over

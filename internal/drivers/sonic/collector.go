@@ -35,6 +35,15 @@ const (
 	// DefaultNativeVLAN is the SONiC VLAN presented as UniFi's VLAN 1 when
 	// the native_vlan option is not set (docs/drivers/sonic.md §5.2a).
 	DefaultNativeVLAN = 4094
+
+	// DefaultDot1XHoldVLAN and DefaultDot1XAnchorVLAN are the two VLAN ids
+	// 802.1X reserves while it closes a port (docs/drivers/sonic.md
+	// §11.26.15): a closed port is an untagged member of the hold VLAN and
+	// of nothing else, and disunified-l2d moves an admitted port out of it
+	// through a transient tagged member of the anchor VLAN, which keeps the
+	// port's bridge port through the move.
+	DefaultDot1XHoldVLAN   = 4093
+	DefaultDot1XAnchorVLAN = 4092
 )
 
 // Collector reads a SONiC switch and builds the neutral snapshot.
@@ -45,6 +54,11 @@ type Collector struct {
 	// member of Vlan<NativeVLAN> is reported as native VLAN 1, and the VLAN
 	// list carries 1 in its place. 2..4094; DefaultNativeVLAN unless set.
 	NativeVLAN int
+	// Dot1XHoldVLAN and Dot1XAnchorVLAN are the VLANs 802.1X reserves
+	// (options dot1x_hold_vlan, dot1x_anchor_vlan; §11.26.15); 0 = off:
+	// a closed port is then closed by its learn mode alone and keeps its
+	// VLANs, as before 2026-12-01.
+	Dot1XHoldVLAN, Dot1XAnchorVLAN int
 	// Dial is the host the bridge reaches the switch on (the host part of
 	// the ssh target, as given: an address or a name, resolved each poll).
 	// System.DHCP describes that address; "" = unknown, DHCP false.
@@ -144,6 +158,10 @@ type Collector struct {
 	// on unless options.l2d is off (docs/drivers/sonic.md §11.5).
 	L2 bool
 	l2 l2Want
+	// dot1xVLANs: each interface 802.1X holds in the hold VLAN -> the
+	// VLANs the controller gives it, as the last plan of its scope recorded
+	// them (dot1x_hold.go); l2d's dot1x.vlans.
+	dot1xVLANs map[string]heldVLANs
 	// L2Wait is the pause before each check that a first STP enable left
 	// the switch reachable (default 5 s; tests set 0).
 	L2Wait *time.Duration
@@ -211,7 +229,7 @@ type Collector struct {
 
 // NewCollector wraps a runner.
 func NewCollector(r sshrun.Runner) *Collector {
-	return &Collector{r: r, NativeVLAN: DefaultNativeVLAN, L2: true, Log: log.Default(), aliases: map[int]string{}, ifnames: map[int][]string{}, warned: map[string]bool{},
+	return &Collector{r: r, NativeVLAN: DefaultNativeVLAN, Dot1XHoldVLAN: DefaultDot1XHoldVLAN, Dot1XAnchorVLAN: DefaultDot1XAnchorVLAN, L2: true, Log: log.Default(), aliases: map[int]string{}, ifnames: map[int][]string{}, warned: map[string]bool{},
 		managedNTP: map[string]bool{}, managedSyslog: map[string]bool{}, pinned: map[string]string{},
 		StartWait: defaultStartWait, StartPoll: defaultStartPoll}
 }
@@ -435,7 +453,9 @@ func (c *Collector) build(out string, now time.Time) (*devicemodel.Snapshot, err
 	c.sfpMerge(db["xcvr"])
 	c.mu.Unlock()
 	_, plat := parsePlatform(sec["platform_json"])
-	ports := buildPorts(db, c.NativeVLAN, plat)
+	l2conf := parseL2Inst(sec["l2d"]).Conf
+	view := dot1xHeldView(db, l2conf)
+	ports := buildPorts(view, c.NativeVLAN, plat)
 	unpolled := unpolledPorts(db)
 	c.mu.Lock()
 	c.unpolled = unpolled
@@ -444,7 +464,7 @@ func (c *Collector) build(out string, now time.Time) (*devicemodel.Snapshot, err
 	if len(ports) == 0 {
 		return nil, fmt.Errorf("sonic: CONFIG_DB PORT is empty")
 	}
-	dot1xRead(ports, db, parseL2Inst(sec["l2d"]).Conf)
+	dot1xRead(ports, db, l2conf)
 	byIfname := map[string]int{}
 	for _, p := range ports {
 		for _, n := range p.Interfaces {
@@ -531,7 +551,7 @@ func (c *Collector) build(out string, now time.Time) (*devicemodel.Snapshot, err
 	}
 	macs = reportChildren(ports, macs, children, now)
 
-	snap := &devicemodel.Snapshot{TakenAt: now, System: sys, MACTable: macs, VLANs: vlanIDs(db["cfg_vlan"], c.NativeVLAN)}
+	snap := &devicemodel.Snapshot{TakenAt: now, System: sys, MACTable: macs, VLANs: vlanIDs(view["cfg_vlan"], c.NativeVLAN)}
 	for _, p := range ports {
 		p.Port.Name = c.PortName(p.Port)
 		snap.Ports = append(snap.Ports, p.Port)

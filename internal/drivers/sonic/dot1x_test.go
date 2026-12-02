@@ -236,3 +236,145 @@ func TestDot1XKeepsAdmittedHosts(t *testing.T) {
 		t.Errorf("an uncontrolled port's admission stays:\n%s", all)
 	}
 }
+
+// The hold VLAN (§11.26.15): with 802.1X on, a port in a closing method is
+// an untagged member of the hold VLAN alone in CONFIG_DB, from the first
+// push (the reserved pair made first, in a batch of its own), and the VLANs
+// the controller gives it go to l2d instead; it reads back with those, the
+// switch's VLAN list without the pair, and a force-authorised port keeps
+// its VLANs. A second push writes nothing; a push naming a reserved id is
+// refused; 802.1X off puts the ports back in their VLANs and the pair goes.
+func TestDot1XHoldVLAN(t *testing.T) {
+	r := dot1xRig(t, nil)
+	if _, err := r.push(rstp, r.ports(nil)); err != nil {
+		t.Fatal(err)
+	}
+	ds := r.ports(dot1xPortsOf)
+	cmds, err := r.push(dot1xDevice(true), ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(cmds, "\n")
+	if !containsInOrder(cmds, "sudo config vlan add -m 4092,4093", "sudo config save -y",
+		"sudo config vlan member del 4094 Ethernet116", "sudo config vlan member add -u 4093 Ethernet116",
+		"sudo config vlan member del 4094 Ethernet120", "sudo config vlan member add -u 4093 Ethernet120") {
+		t.Errorf("the closed ports were not moved to the hold VLAN after it was made:\n%s", all)
+	}
+	if strings.Contains(all, "Ethernet112") && strings.Contains(all, "vlan member") {
+		t.Errorf("the force-authorised port's VLANs were touched:\n%s", all)
+	}
+	d := r.conf().Dot1X
+	if d == nil || d.HoldVLAN != 4093 || d.AnchorVLAN != 4092 || d.NativeVLAN != 4094 || d.DynVLAN ||
+		len(d.VLANs) != 2 || d.VLANs["Ethernet120"].Untagged != 4094 || len(d.VLANs["Ethernet120"].Tagged) != 0 ||
+		d.VLANs["Ethernet116"].Untagged != 4094 {
+		t.Errorf("l2d's 802.1X section = %+v", d)
+	}
+	if again, _ := r.push(dot1xDevice(true), ds); len(again) != 0 {
+		t.Errorf("a second push wrote %q", again)
+	}
+	snap, err := r.c.Collect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range []int{29, 30, 31} {
+		if v := port(snap, i).VLAN; v.NativeVLAN != 1 || v.Mode != "access" {
+			t.Errorf("port %d reads back VLAN %+v, want the controller's (native 1)", i, v)
+		}
+	}
+	for _, id := range snap.VLANs {
+		if id == 4092 || id == 4093 {
+			t.Errorf("the switch's VLAN list shows the reserved %d: %v", id, snap.VLANs)
+		}
+	}
+
+	// A tagged VLAN on a closed port goes to l2d, not to CONFIG_DB.
+	tagged := r.ports(func(p *devicemodel.PortDesired) {
+		dot1xPortsOf(p)
+		if p.Index == 31 {
+			p.TaggedVLANs = []int{4000}
+		}
+	})
+	if _, err := r.c.EnsureVLANs(context.Background(), []int{1, 4000}); err != nil {
+		t.Fatal(err)
+	}
+	cmds, err = r.push(dot1xDevice(true), tagged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all := strings.Join(cmds, "\n"); strings.Contains(all, "vlan member") {
+		t.Errorf("a closed port's tagged VLAN reached CONFIG_DB:\n%s", all)
+	}
+	if h := r.conf().Dot1X.VLANs["Ethernet120"]; h.Untagged != 4094 || len(h.Tagged) != 1 || h.Tagged[0] != 4000 {
+		t.Errorf("l2d's VLANs for Ethernet120 = %+v", h)
+	}
+
+	// The reserved ids are refused in a push, as native_vlan is.
+	bad := r.ports(func(p *devicemodel.PortDesired) {
+		dot1xPortsOf(p)
+		if p.Index == 20 {
+			p.TaggedVLANs = []int{4093}
+		}
+	})
+	if _, err := r.push(dot1xDevice(true), bad); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.log.String(), "port 20: VLAN 4093 is one of the two VLANs 802.1X reserves") {
+		t.Errorf("a port naming the hold VLAN was not refused:\n%s", r.log.String())
+	}
+	if _, err := r.c.EnsureVLANs(context.Background(), []int{1, 4092}); err == nil || !strings.Contains(err.Error(), "802.1X reserves") {
+		t.Errorf("EnsureVLANs took the anchor: %v", err)
+	}
+
+	// 802.1X off: the ports leave the hold VLAN for their own.
+	cmds, err = r.push(dot1xDevice(false), r.ports(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsInOrder(cmds, "sudo config vlan member del 4093 Ethernet116", "sudo config vlan member add -u 4094 Ethernet116") ||
+		!containsInOrder(cmds, "sudo config vlan member del 4093 Ethernet120", "sudo config vlan member add -u 4094 Ethernet120") {
+		t.Errorf("802.1X off did not put the ports back:\n%s", strings.Join(cmds, "\n"))
+	}
+}
+
+// options.dot1x_hold_vlan off: a closed port keeps its VLANs, closed by its
+// learn mode alone, and l2d's section names no hold VLAN -- the build
+// before 2026-12-01.
+func TestDot1XHoldVLANOff(t *testing.T) {
+	r := dot1xRig(t, nil)
+	r.c.Dot1XHoldVLAN, r.c.Dot1XAnchorVLAN = 0, 0
+	if _, err := r.push(rstp, r.ports(nil)); err != nil {
+		t.Fatal(err)
+	}
+	cmds, err := r.push(dot1xDevice(true), r.ports(dot1xPortsOf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all := strings.Join(cmds, "\n"); strings.Contains(all, "vlan") || !strings.Contains(all, "'PORT|Ethernet120' learn_mode drop") {
+		t.Errorf("with the hold VLAN off:\n%s", all)
+	}
+	if d := r.conf().Dot1X; d == nil || d.HoldVLAN != 0 || d.VLANs != nil {
+		t.Errorf("l2d's section = %+v", d)
+	}
+}
+
+func TestDot1XVLANOptions(t *testing.T) {
+	for _, tc := range []struct {
+		hold, anchor string
+		native       int
+		h, a         int
+		bad          bool
+	}{
+		{"", "", 4094, 4093, 4092, false},
+		{"off", "", 4094, 0, 0, false},
+		{"3001", "3000", 4094, 3001, 3000, false},
+		{"4094", "", 4094, 0, 0, true},
+		{"4092", "", 4094, 0, 0, true},
+		{"1", "", 4094, 0, 0, true},
+		{"x", "", 4094, 0, 0, true},
+	} {
+		h, a, err := dot1xVLANOptions(tc.hold, tc.anchor, tc.native)
+		if (err != nil) != tc.bad || h != tc.h || a != tc.a {
+			t.Errorf("%q/%q: %d %d %v", tc.hold, tc.anchor, h, a, err)
+		}
+	}
+}

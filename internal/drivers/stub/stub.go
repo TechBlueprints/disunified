@@ -98,6 +98,7 @@ type Caps struct {
 	IGMPSnooping      bool `yaml:"igmp_snooping"`
 	MirrorSessions    int  `yaml:"mirror_sessions"`
 	AggregateSessions int  `yaml:"aggregate_sessions"`
+	Dot1X             bool `yaml:"dot1x"`
 }
 
 // FilePort is one port. Speeds are in Mb/s; media is one of the
@@ -325,6 +326,7 @@ func (d *Device) Capabilities() devicemodel.Capabilities {
 		STP: c.STP, BPDUGuard: c.BPDUGuard, LoopProtection: c.LoopProtection, Jumbo: c.Jumbo,
 		FEC: c.FEC, LACP: c.LACP, StormControl: c.StormControl, IGMPSnooping: c.IGMPSnooping,
 		MirrorSessions: c.MirrorSessions, AggregateSessions: c.AggregateSessions,
+		Dot1X: c.Dot1X,
 	}
 }
 

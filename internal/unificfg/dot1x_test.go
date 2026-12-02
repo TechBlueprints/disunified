@@ -1,7 +1,9 @@
 package unificfg
 
 import (
+	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -57,5 +59,68 @@ func TestDot1XPushes(t *testing.T) {
 	}
 	if c := Parse(string(b)); c.Dot1X != nil {
 		t.Errorf("a push to a device that does not claim DOT1X: %+v", c.Dot1X)
+	}
+}
+
+// The stub's pushes on Network 11.0.104 (2026-12-01,
+// controller-11.0.104/replies-stub-dot1x-dynvlan.ndjson): 802.1X Control on
+// with a RADIUS profile whose wired VLAN is on (dynvlan enabled), the four
+// methods, the Unauthorized VLAN (guest_vlan), the UniFi Integrated server
+// (dynvlan disabled, guest_vlan gone), and the Unauthorized VLAN again.
+func TestDot1XDynVLANPushes(t *testing.T) {
+	b, err := os.ReadFile("../../docs/fixtures/controller-11.0.104/replies-stub-dot1x-dynvlan.ndjson")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pushes []*Config
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var r struct {
+			Payload struct {
+				Type      string `json:"_type"`
+				SystemCfg string `json:"system_cfg"`
+			} `json:"payload"`
+		}
+		if err := json.Unmarshal([]byte(l), &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.Payload.Type == "setparam" && r.Payload.SystemCfg != "" {
+			pushes = append(pushes, Parse(r.Payload.SystemCfg))
+		}
+	}
+	if len(pushes) != 6 {
+		t.Fatalf("%d pushes, want 6", len(pushes))
+	}
+	type want struct {
+		on, dyn bool
+		guest   int
+		server  string
+	}
+	for i, w := range []want{
+		{false, false, 0, ""},
+		{true, true, 0, "192.0.2.5"},
+		{true, true, 0, "192.0.2.5"},
+		{true, true, 69, "192.0.2.5"},
+		{true, false, 0, "192.0.2.1"},
+		{true, false, 69, "192.0.2.1"},
+	} {
+		d := pushes[i].Dot1X
+		if d == nil {
+			t.Fatalf("push %d: no 802.1X", i+1)
+		}
+		server := ""
+		if len(d.Servers) > 0 {
+			server = d.Servers[0].IP
+		}
+		if d.Enabled != w.on || d.DynVLAN != w.dyn || d.GuestVLAN != w.guest || server != w.server {
+			t.Errorf("push %d: %+v, want %+v", i+1, d, w)
+		}
+	}
+	for port, mode := range map[int]string{1: "force_authorized", 4: "mac_based", 5: "auto", 7: "multi_host", 8: "force_unauthorized"} {
+		if p := pushes[2].Ports[port]; p.Dot1XMode != mode {
+			t.Errorf("push 3: port %d %q, want %q", port, p.Dot1XMode, mode)
+		}
+	}
+	if p := pushes[2].Ports[4]; p.Dot1XIdleTimeout != 300 {
+		t.Errorf("push 3: port 4 idle %d, want 300", p.Dot1XIdleTimeout)
 	}
 }

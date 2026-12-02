@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"reflect"
 	"slices"
@@ -148,6 +149,19 @@ type l2Dot1X struct {
 	// (the push's dot1x.idle_timeout): a host admitted by its MAC address
 	// and silent that long must authenticate again (§11.26.8).
 	IdleTimeout map[string]int `json:"idle_timeout,omitempty"`
+	// HoldVLAN, AnchorVLAN and VLANs: 802.1X's reserved VLANs and, for
+	// each interface CONFIG_DB holds in the hold VLAN, the VLANs the
+	// controller gives it (§11.26.15); l2d moves an admitted port into them
+	// at run time. Absent (0, nil) with options.dot1x_hold_vlan off: l2d
+	// then moves nothing, as before 2026-12-01. NativeVLAN is the stand-in
+	// for UniFi's VLAN 1 (a RADIUS-assigned VLAN 1 is it), DynVLAN the
+	// push's switch.dot1x.dynvlan (a VLAN in an Access-Accept places the
+	// host, §11.26.16).
+	HoldVLAN   int                  `json:"hold_vlan,omitempty"`
+	AnchorVLAN int                  `json:"anchor_vlan,omitempty"`
+	NativeVLAN int                  `json:"native_vlan,omitempty"`
+	DynVLAN    bool                 `json:"dynvlan,omitempty"`
+	VLANs      map[string]heldVLANs `json:"vlans,omitempty"`
 }
 
 // authenticates: a port runs an authenticator (a force-authorised or
@@ -238,7 +252,12 @@ type l2Want struct {
 	dot1xSet     bool
 	dot1xOn      bool
 	dot1xServers []devicemodel.RADIUSServer
-	nasIP        string
+	dot1xDyn     bool
+	// dot1xHold, dot1xAnchor, dot1xNative and dot1xVLANs: l2Dot1X's, as
+	// l2SetPorts last took them from the Collector (0 = no hold VLAN).
+	dot1xHold, dot1xAnchor, dot1xNative int
+	dot1xVLANs                          map[string]heldVLANs
+	nasIP                               string
 	// secretWritten is the sha256 of the secrets file this bridge last
 	// wrote (kept in memory only: nothing readable on the switch derives
 	// from a secret); "" = not written since the bridge started.
@@ -292,6 +311,17 @@ func (w *l2Want) conf() l2Conf {
 		}
 		for _, s := range w.dot1xServers {
 			d.Servers = append(d.Servers, l2RADIUS{IP: s.Addr, Port: s.Port})
+		}
+		if w.dot1xHold > 0 {
+			d.HoldVLAN, d.AnchorVLAN, d.NativeVLAN, d.DynVLAN = w.dot1xHold, w.dot1xAnchor, w.dot1xNative, w.dot1xDyn
+			for n, m := range ports {
+				if h, ok := w.dot1xVLANs[n]; ok && devicemodel.Dot1XMode(m).Closed() {
+					if d.VLANs == nil {
+						d.VLANs = map[string]heldVLANs{}
+					}
+					d.VLANs[n] = h
+				}
+			}
 		}
 		c.Dot1X = d
 	}
@@ -353,6 +383,7 @@ func (c *Collector) l2SetDot1X(d devicemodel.DeviceDesired, nasIP string) {
 	c.l2.dot1xSet = true
 	c.l2.dot1xOn = d.Dot1X.Enabled && len(d.Dot1X.Servers) > 0
 	c.l2.dot1xServers = append([]devicemodel.RADIUSServer(nil), d.Dot1X.Servers...)
+	c.l2.dot1xDyn = d.Dot1X.DynVLAN
 	c.l2.nasIP = nasIP
 }
 
@@ -450,6 +481,8 @@ func (c *Collector) l2SetPorts(desired []devicemodel.PortDesired, st *swState) {
 	}
 	c.l2.portsSet, c.l2.ports, c.l2.guard, c.l2.macLock = true, ports, guard, lock
 	c.l2.dot1x, c.l2.dot1xIdle = dot1xPorts(desired, c.ifnames, st)
+	c.l2.dot1xHold, c.l2.dot1xAnchor = c.dot1xHold()
+	c.l2.dot1xNative, c.l2.dot1xVLANs = c.NativeVLAN, maps.Clone(c.dot1xVLANs)
 	c.l2.storm = stormWatched(desired, st.psample)
 }
 

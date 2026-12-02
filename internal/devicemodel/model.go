@@ -131,9 +131,13 @@ func (m Dot1XMode) Closed() bool {
 type Dot1X struct {
 	Enabled bool
 	Servers []RADIUSServer // in the order to try them
-	// FallbackVLAN is where a port's hosts go when none authenticates; 0 =
-	// none (they stay out).
+	// FallbackVLAN is where a port's hosts go when none authenticates (the
+	// UI's Unauthorized VLAN); 0 = none (they stay out).
 	FallbackVLAN int
+	// DynVLAN: a VLAN in a RADIUS Access-Accept places the host (the
+	// RADIUS profile's "RADIUS Assigned VLAN"); false = such attributes
+	// are ignored and a host gets its port's configured VLANs.
+	DynVLAN bool
 }
 
 // RADIUSServer is one authentication server. Secret is a credential: a
