@@ -10130,9 +10130,36 @@ loopback, the deployed bridge stopped, the installed l2d running throughout,
   host's VLAN after the host was revoked. That is recorded in the fixture,
   and the steps were run again with the python pid.
 
+**Through the deployed driver from the UI** (2026-12-02 17:51-18:04 UTC,
+Clint's yes; test deb `0.0.0+20261202.af127a7` installed at 14:23 UTC with
+0 of 32 ports changed and no hostapd rebuilt; Network 11.0.104; the switch
+lock held; empty cage 30 with no module, in Default only; the Default
+RADIUS profile with its wired VLAN off, so no `dynvlan`):
+
+| UI | What the switch did |
+|---|---|
+| Global Switch Settings unticked, 802.1X Control on (UniFi Integrated) | `0 of 32 ports changed`; l2.json gained `dot1x` with every port `force_authorized`, `hold_vlan` 4093, `anchor_vlan` 4092, `native_vlan` 4094; no VLAN created |
+| Port 30: Client Authentication, MAC Address (Idle Timeout 300) | `config vlan add -m 4092,4093` and `config save`, l2d reloaded and mapped both into their own STP instances, then IGMP's 7 static members of 4094 off Ethernet116, `vlan member del 4094`, `add -u 4093`, `learn_mode drop`: `1 of 32 ports changed`. ASIC_DB: PVID 4093, 4093 untagged its only member; the kernel bridge the same. l2d trapped EAPOL and started the authenticator. The controller read `mac_based`/`unauthorized`, native Default, no MAC filter |
+| Credentials | `0 of 32`; still held; l2d's row `mode auto`; no hostapd rebuild |
+| Multiple Credentials | `0 of 32`; `multi_host`; still held |
+| Always Unauthorized | `0 of 32`; `force_unauthorized`; still held; the authenticator stopped and the EAPOL trap removed |
+| Client Authentication off | `del 4093`, `add -u 4094`, `learn_mode` removed, the 7 static members back: `1 of 32` |
+| 802.1X Control off | the secrets file removed, l2.json back to `dhcp_rate`/`loop_guard`/`stp`, `config vlan del -m 4092,4093` (l2d dropped their STP instances): `0 of 32` |
+| Global Switch Settings on; port 30's override put back by REST | no new push (the config version stayed the 802.1X-off one), as on 2026-11-15 |
+
+Left behind and noted: l2d's per-port row in STATE_DB
+(`DUI_DOT1X_TABLE|Ethernet116`, counts only) outlives 802.1X going off, as
+on 2026-11-15 (removed by hand). At 802.1X off the driver removes the
+secrets file before it writes l2.json without the section, so l2d logs
+"no RADIUS secret" once (the order predates this work). mstpd logs
+"Couldn't set kernel bridge state blocking" when the down cage changes
+VLANs (also in the hand test).
+
 **Not run on the DX010**: the installed l2d's `kill -9` (§11.26.14's reaper
 check; never on the unit that holds the LAN's spanning tree), a swss
-restart, a test deb, a cabled host.
+restart, Credentials with a supplicant, the hostapd rebuild by the VLAN
+marker (the profile's wired VLAN is off), a host on a split cage's lane, a
+cabled host.
 
 **Not changed, and noted:** IGMP snooping's static members follow CONFIG_DB
 membership, so a held port admitted at run time is no static member of its

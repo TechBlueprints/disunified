@@ -77,8 +77,9 @@ profile's wired VLAN on (`switch.dot1x.dynvlan`, captured on Network
 11.0.104, which the console runs since 2026-12-01) a host goes to the VLAN
 its accept names (MAC Address by l2d, Credentials by a hostapd rebuilt
 with VLAN parsing), one VLAN per port; proven on the lab VS, and by hand on
-a looped empty cage of the DX010 on 2026-12-02 (MAC Address; no deb yet;
-`docs/drivers/sonic.md` §11.26.15-16).
+a looped empty cage of the DX010 on 2026-12-02 (MAC Address), and the same
+day through a test deb on the DX010 from the UI (every method on an empty
+cage held and released, no host; `docs/drivers/sonic.md` §11.26.15-16).
 UniFi's MAC Address Filter violations (anomaly 256) are counted per port by
 disunified-l2d since 2026-11-14: a secured port's learning is `cpu_trap` in
 APPL_DB behind a kernel-bridge drop, the port stays up (§11.18.2, verified
