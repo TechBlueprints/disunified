@@ -12,6 +12,11 @@ import (
 // integrated RADIUS server's answers, each with the request it answered.
 const dot1xVLANFixture = "../../../docs/fixtures/sonic-vs-igmp-202511.20261101-de9675d44/dot1x-radius-vlan-20261201.txt"
 
+// dot1xHostapdVLANFixture is the hostapd spike on the lab VS (§11.26.16):
+// hostapd's station replies for a host with a RADIUS-assigned VLAN and one
+// without.
+const dot1xHostapdVLANFixture = "../../../docs/fixtures/sonic-vs-igmp-202511.20261101-de9675d44/dot1x-hostapd-vlan-20261201.txt"
+
 // l2d's hold VLAN and RADIUS-assigned VLANs (§11.26.15-17) against fakes,
 // with orchagent's VLAN-member rules modelled as portsorch applies them (an
 // untagged member's removal resets the PVID, an emptied port loses its
@@ -34,7 +39,7 @@ func TestL2dDot1XHoldVLAN(t *testing.T) {
 	if err != nil {
 		t.Skip("python3 not found")
 	}
-	out, err := exec.Command(py, "-I", filepath.Join("testdata", "l2d_dot1x_hold.py"), "l2d.py", dot1xVLANFixture).CombinedOutput()
+	out, err := exec.Command(py, "-I", filepath.Join("testdata", "l2d_dot1x_hold.py"), "l2d.py", dot1xVLANFixture, dot1xHostapdVLANFixture).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -80,7 +85,7 @@ func TestL2dDot1XHoldVLAN(t *testing.T) {
 		}
 		return ""
 	}
-	if len(order) != 15 {
+	if len(order) != 20 {
 		t.Fatalf("steps %v", order)
 	}
 
@@ -110,7 +115,7 @@ func TestL2dDot1XHoldVLAN(t *testing.T) {
 	}
 
 	if s := "idle, passing traffic"; !strings.Contains(stateOf(s, "row"), `"authorized": "02:00:00:00:0a:01"`) || strings.Contains(show(s), "no longer authorised") {
-		t.Errorf("%s: a host passing traffic the CPU never sees stayed past its timeout (11.26.17):\n%s", s, show(s))
+		t.Errorf("%s: a host passing traffic the CPU never sees stayed past its timeout (11.26.16):\n%s", s, show(s))
 	}
 	if s := "idle, silent"; !strings.Contains(show(s), "no longer authorised on Ethernet8 (idle for 40s)") ||
 		stateOf(s, "appl") != `["VLAN_MEMBER_TABLE:Vlan4093:Ethernet8"]` || stateOf(s, "fdb") != "[]" ||
@@ -150,6 +155,32 @@ func TestL2dDot1XHoldVLAN(t *testing.T) {
 	}
 	if s := "dynvlan off"; !has(s, "ASIC Ethernet8 pvid=4094 members=4094u bp=1") || !strings.Contains(show(s), "(the port's own VLANs)") {
 		t.Errorf("%s: an accept's VLAN is ignored, the port's own VLANs:\n%s", s, show(s))
+	}
+	// Credentials (auto): hostapd's vlan_id places the host; the port opens
+	// to every host only once it is in that VLAN; a logoff closes it and
+	// takes it back to the hold VLAN; no vlan_id is the port's own VLANs; a
+	// hostapd that cannot read a VLAN gets no dynamic_vlan, and its hosts
+	// are refused and deauthenticated while the profile assigns VLANs.
+	if s := "credentials conf"; !strings.Contains(stateOf(s, "hostapd conf"), `"dynamic_vlan=1"`) || !strings.Contains(stateOf(s, "hostapd conf"), `Ethernet8.vlans"`) ||
+		stateOf(s, "vlan file") != `[[1, "Vlan4094"], [200, "Vlan200"]]` {
+		t.Errorf("%s: hostapd's VLAN settings:\n%s", s, show(s))
+	}
+	c := "credentials vlan 200"
+	if m, l := index(c, "PSTDEL VLAN_MEMBER_TABLE Vlan4092:Ethernet8"), index(c, "PST PORT_TABLE Ethernet8 learn_mode=hardware"); m < 0 || l < m ||
+		!has(c, "ASIC Ethernet8 pvid=200 members=200u bp=1") || stateOf(c, "learn") != `"hardware"` ||
+		!strings.Contains(stateOf(c, "row"), `"vlan": "200"`) || !strings.Contains(stateOf(c, "ctrl"), `"STA 02:00:00:00:0b:10"`) {
+		t.Errorf("%s: placed by vlan_id, opened only after the move:\n%s", c, show(c))
+	}
+	if s := "credentials logoff"; stateOf(s, "appl") != `["VLAN_MEMBER_TABLE:Vlan4093:Ethernet8"]` || stateOf(s, "learn") != `"drop"` {
+		t.Errorf("%s: closed and back in the hold VLAN:\n%s", s, show(s))
+	}
+	if s := "credentials no vlan"; !has(s, "ASIC Ethernet8 pvid=4094 members=4094u bp=1") || !strings.Contains(stateOf(s, "row"), `"vlan": "0"`) {
+		t.Errorf("%s: no vlan_id, the port's own VLANs:\n%s", s, show(s))
+	}
+	if s := "credentials, hostapd without vlan parsing"; !strings.Contains(show(s), "cannot read a RADIUS-assigned VLAN") ||
+		!strings.Contains(stateOf(s, "ctrl"), `"DEAUTHENTICATE 02:00:00:00:0b:10"`) || count(s, "PST VLAN_MEMBER_TABLE") != 0 ||
+		stateOf(s, "hostapd conf") != "[]" {
+		t.Errorf("%s: refused and deauthenticated, no dynamic_vlan for it:\n%s", s, show(s))
 	}
 	if s := "no hold vlan"; count(s, "PST VLAN_MEMBER_TABLE") != 0 || count(s, "KERNEL") != 0 ||
 		!has(s, "PST FDB_TABLE Vlan4094:02:00:00:00:0a:01 port=Ethernet8 type=static") || strings.Contains(stateOf(s, "row"), `"vlan"`) {

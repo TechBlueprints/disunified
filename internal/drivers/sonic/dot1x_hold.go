@@ -80,6 +80,27 @@ func (pl *plan) inHold(iface string) bool {
 	return len(have) == 1 && ok && !tagged
 }
 
+// inHoldOf: the interface is an untagged member of the configured hold
+// VLAN alone (options.dot1x_hold_vlan, which stays set while 802.1X is
+// off) and h names where it goes back to.
+func (pl *plan) inHoldOf(iface string, h heldVLANs) bool {
+	have := pl.sim.members[iface]
+	tagged, ok := have[pl.optHold]
+	return pl.optHold > 0 && len(have) == 1 && ok && !tagged && (h.Untagged > 0 || len(h.Tagged) > 0)
+}
+
+// want is the membership h names, as syncWant takes it.
+func (h heldVLANs) want() map[int]bool {
+	out := map[int]bool{}
+	if h.Untagged > 0 {
+		out[h.Untagged] = false
+	}
+	for _, id := range h.Tagged {
+		out[id] = true
+	}
+	return out
+}
+
 func heldOf(m map[int]bool) heldVLANs {
 	var h heldVLANs
 	for id, tagged := range m {

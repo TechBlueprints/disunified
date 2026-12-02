@@ -2449,6 +2449,9 @@ DOT1X_TABLE = "DUI_DOT1X_TABLE"
 DOT1X_SECRET = "/etc/sonic/disunified/dot1x-radius"  # one RADIUS secret per line, the servers' order; root 0600
 DOT1X_RUN = "/run/disunified-dot1x"
 HOSTAPD = "/usr/local/sbin/hostapd"
+# installed beside a hostapd built with VLAN parsing (build-hostapd.sh since
+# 2026-12-01, 11.26.16): only then can it read a RADIUS-assigned VLAN
+HOSTAPD_VLAN = "/usr/local/lib/disunified/hostapd.vlan"
 # EAPOL to the CPU while a port authenticates: copporch maps trap id "eapol"
 # to SAI_HOSTIF_TRAP_TYPE_EAPOL. The image's copp_cfg.json lists it under the
 # macsec feature only, which is off, so the trap is installed with
@@ -2704,6 +2707,19 @@ def kernel_vlan(port, vid, untagged, add):
         s.close()
 
 
+def sta_vlan(reply):
+    """The vlan_id line of hostapd's station reply (STA, STA-FIRST,
+    STA-NEXT; ctrl_iface_ap.c): the VLAN a RADIUS accept assigned, 0 for
+    none. Seen on the lab VS's spike (dot1x-hostapd-vlan-20261201.txt)."""
+    for line in (reply or "").split("\n"):
+        if line.startswith("vlan_id="):
+            try:
+                return int(line[8:])
+            except ValueError:
+                return None
+    return 0
+
+
 def place_text(place):
     """A placement as the logs and the STATE_DB row write it: 4094u,200t."""
     return ",".join("%d%s" % (v, "t" if t else "u") for v, t in sorted(place)) or "no VLAN"
@@ -2813,7 +2829,7 @@ class Dot1xGuard(object):
         self.moves = {}  # interface -> the move under way (move_step)
         self.port_vlan = {}  # interface -> the VLAN its first admitted host fixed (0 = its configured VLANs)
         self.place_started = False  # an interrupted move looked for (the first sync)
-        self.rx = {}  # interface -> its receive counter at the last idle check (11.26.17)
+        self.rx = {}  # interface -> its receive counter at the last idle check (11.26.16)
         self.kvl = None  # the kernel's bridge VLANs as last read ({ifindex: {vid: tagged}})
         for k in self.db.keys(self.db.state, DOT1X_TABLE + "|*"):
             row = self.db.hgetall(self.db.state, k)
@@ -2886,10 +2902,26 @@ class Dot1xGuard(object):
         ]
         if self.nas_ip:
             lines.append("own_ip_addr=%s" % self.nas_ip)
+        if self.dyn and os.path.exists(HOSTAPD_VLAN):
+            # A RADIUS-assigned VLAN (11.26.16): hostapd takes one its file
+            # lists, against an interface that exists (the VLAN's own netdev;
+            # it only brings it up), and refuses any other; the station's
+            # vlan_id tells this daemon where to place the host.
+            lines += ["dynamic_vlan=1", "vlan_file=%s/%s.vlans" % (DOT1X_RUN, port),
+                      "# vlans: " + ",".join(str(v) for v, _ in self.vlan_file())]
         for ip, port_no, secret in self.servers:
             lines += ["auth_server_addr=%s" % ip, "auth_server_port=%d" % port_no,
                       "auth_server_shared_secret=%s" % secret]
         return "\n".join(lines) + "\n"
+
+    def vlan_file(self):
+        """hostapd's VLAN list: UniFi's VLAN 1 on the native stand-in's
+        netdev, and every other VLAN the switch has but the reserved ones."""
+        out = [(1, "Vlan%d" % self.native)] if self.native else []
+        for v in sorted(self.db.cfg_vlans()):
+            if v not in (self.native, self.hold, self.anchor):
+                out.append((v, "Vlan%d" % v))
+        return out
 
     def sync(self, conf):
         c = conf.get("dot1x") or {}
@@ -3589,7 +3621,7 @@ class Dot1xGuard(object):
         received since the last look counts as that host's activity. The CPU
         sees an admitted host's frames only where something copies them there
         (11.26.8), so a host passing traffic in a VLAN where the switch has
-        no address was cut at every idle timeout (11.26.17)."""
+        no address was cut at every idle timeout (11.26.16)."""
         hosts = self.admitted.get(port, set())
         if len(hosts) != 1 or not hosts <= self.mab.get(port, set()) or not self.ready(port):
             self.rx.pop(port, None)
@@ -3677,6 +3709,9 @@ class Dot1xGuard(object):
         if not os.access(HOSTAPD, os.X_OK):
             return
         os.makedirs(DOT1X_RUN + "/ctrl", mode=0o700, exist_ok=True)
+        if "\ndynamic_vlan=1\n" in text:
+            with open("%s/%s.vlans" % (DOT1X_RUN, port), "w") as f:
+                f.write("".join("%d %s\n" % v for v in self.vlan_file()))
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(text)
@@ -3800,7 +3835,7 @@ class Dot1xGuard(object):
             have.add(mac)
             if "[AUTHORIZED]" in reply and mac != self.own:
                 if up:
-                    self.admit(port, mac)
+                    self.eap_admit(port, mac, reply)
                 else:  # the link went while no l2d watched: as a running one does
                     self.ctrl(port, "DEAUTHENTICATE " + mac)
             reply = self.ctrl(port, "STA-NEXT " + mac)
@@ -3910,6 +3945,32 @@ class Dot1xGuard(object):
             log("802.1X: %s authorised on %s%s" % (mac, port, " " + how if how else ""))
         if self.written is not None:
             self.learn_sync()  # a Credentials port opens with its first host
+
+    def eap_admit(self, port, mac, reply=None):
+        """An 802.1X host hostapd authorised. With a hold VLAN it is placed by
+        the station's vlan_id when the RADIUS profile assigns VLANs (none:
+        the port's own VLANs), or refused and deauthenticated as an accept
+        this port cannot apply is (11.26.16)."""
+        if not self.hold or mac == self.own:
+            self.admit(port, mac)
+            return
+        vid = 0
+        if self.dyn:
+            if not os.path.exists(HOSTAPD_VLAN):
+                # hostapd built without VLAN parsing admitted it to nothing in
+                # particular: its accept's VLAN is unknown (fail closed)
+                self.refuse(port, mac, "the switch's hostapd cannot read a RADIUS-assigned VLAN yet (being rebuilt)")
+                self.ctrl(port, "DEAUTHENTICATE " + mac)
+                return
+            if reply is None:
+                reply = self.ctrl(port, "STA " + mac)
+            vid = sta_vlan(reply)
+        r, why = self.vlan_result(port, vid)
+        if r is None:
+            self.refuse(port, mac, why)
+            self.ctrl(port, "DEAUTHENTICATE " + mac)
+            return
+        self.admit(port, mac, "", r)
 
     def revoke(self, port, mac, why):
         macs = self.admitted.get(port, set())
@@ -4045,7 +4106,7 @@ class Dot1xGuard(object):
             return
         ev, mac = fields[0], fields[1].lower()
         if ev == "AP-STA-CONNECTED":
-            self.admit(port, mac)
+            self.eap_admit(port, mac)
         elif ev == "AP-STA-DISCONNECTED":
             self.revoke(port, mac, "logged off or timed out")
         elif ev == "CTRL-EVENT-EAP-FAILURE2" and mac != self.own:

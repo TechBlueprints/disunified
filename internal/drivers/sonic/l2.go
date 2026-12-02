@@ -164,6 +164,10 @@ type l2Dot1X struct {
 	VLANs      map[string]heldVLANs `json:"vlans,omitempty"`
 }
 
+// eapPorts: a port takes 802.1X hosts (every authenticating mode does; a
+// MAC Address port too, beside its MAC-authenticated ones).
+func (d *l2Dot1X) eapPorts() bool { return d.authenticates() }
+
 // authenticates: a port runs an authenticator (a force-authorised or
 // force-unauthorised one needs none, so hostapd is built only for these).
 func (d *l2Dot1X) authenticates() bool {
@@ -192,6 +196,10 @@ type l2Inst struct {
 	// capture from before 802.1X (§11.26), which claims nothing for it.
 	Hostapd      *string `json:"hostapd"`
 	HostapdBuild string  `json:"hostapd_build"` // as Build, for hostapd
+	// HostapdVLAN: the installed hostapd reads a RADIUS-assigned VLAN (the
+	// build's marker, hostapdVLANMarker; §11.26.16); nil in a capture from
+	// before 2026-12-01.
+	HostapdVLAN *bool `json:"hostapd_vlan"`
 	// Dot1XSecret: the RADIUS secrets file exists (dot1xSecretPath; never
 	// read); nil in a capture from before 2026-11-15.
 	Dot1XSecret *bool   `json:"dot1x_secret"`
@@ -573,7 +581,16 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 			return started, nil // installed once mstpd is there
 		}
 	}
-	if want.Dot1X.authenticates() && in.hostapd() == "" {
+	// A RADIUS-assigned VLAN needs a hostapd that reads it (§11.26.16): one
+	// built before 2026-12-01 (CONFIG_NO_VLAN) admits an 802.1X host to the
+	// port's own VLANs whatever its accept names, so l2d refuses 802.1X hosts
+	// there until it is rebuilt (MAC Address hosts are l2d's own).
+	stale := want.Dot1X != nil && want.Dot1X.DynVLAN && want.Dot1X.eapPorts() && in.hostapd() != "" &&
+		in.HostapdVLAN != nil && !*in.HostapdVLAN
+	if stale {
+		c.warnOnce("dot1x hostapd vlan", "sonic: the switch's hostapd was built without VLAN parsing and the RADIUS profile assigns VLANs; rebuilding it (802.1X hosts are refused until then; MAC Address hosts are not affected)")
+	}
+	if want.Dot1X.authenticates() && (in.hostapd() == "" || stale) {
 		// The ports stay closed (CONFIG_DB learn_mode drop, the plan's);
 		// nobody is admitted until hostapd is there.
 		switch {
@@ -816,6 +833,11 @@ func mstpdBuildHostScript() string {
 // hostapdVersion is the upstream release build-hostapd.sh fetches.
 const hostapdVersion = "2.11"
 
+// hostapdVLANMarker is installed beside a hostapd built with VLAN parsing
+// (build-hostapd.sh since 2026-12-01; l2d reads it too). The root file
+// system, like the binary: an image install takes both.
+const hostapdVLANMarker = "/usr/local/lib/disunified/hostapd.vlan"
+
 // hostapdBuildHostScript starts hostapd's build as mstpdBuildHostScript
 // starts mstpd's (collect.py: l2d.hostapd, l2d.hostapd_build).
 func hostapdBuildHostScript() string {
@@ -823,13 +845,22 @@ func hostapdBuildHostScript() string {
 	b.WriteString("set -e\n")
 	fmt.Fprintf(&b, "sudo mkdir -p %s\n", hostapdBuildIn)
 	b.WriteString(installFile(hostapdBuildIn+"/build.sh", "0755", buildHostapdScript) + "\n")
-	host := strings.Join([]string{
+	b.WriteString(installFile(hostapdBuildIn+"/host.sh", "0755", hostapdHostSh()) + "\n")
+	b.WriteString("sudo systemd-run --quiet --collect --unit=disunified-hostapd-build /bin/sh " + hostapdBuildIn + "/host.sh\n")
+	return b.String()
+}
+
+// hostapdHostSh is the build's host side: the container, the install of the
+// binaries and the VLAN marker, the status the collector reads.
+func hostapdHostSh() string {
+	return strings.Join([]string{
 		"#!/bin/sh",
 		"# disunified: builds hostapd for this switch (docs/drivers/sonic.md 11.26)",
 		"d=" + hostapdBuildIn,
 		"echo running > $d/status",
 		"if docker run --rm --network host -v $d:/out " + alpineImage + " sh /out/build.sh > $d/build.log 2>&1 &&",
-		"   install -m 0755 $d/hostapd $d/hostapd_cli /usr/local/sbin/; then",
+		"   install -m 0755 $d/hostapd $d/hostapd_cli /usr/local/sbin/ &&",
+		"   install -D -m 0644 $d/hostapd.vlan " + hostapdVLANMarker + "; then",
 		"  echo ok > $d/status",
 		"else",
 		"  echo \"failed: $(tail -n 1 $d/build.log)\" > $d/status",
@@ -837,9 +868,6 @@ func hostapdBuildHostScript() string {
 		"docker rmi " + alpineDigestRef + " >/dev/null 2>&1 || true",
 		"",
 	}, "\n")
-	b.WriteString(installFile(hostapdBuildIn+"/host.sh", "0755", host) + "\n")
-	b.WriteString("sudo systemd-run --quiet --collect --unit=disunified-hostapd-build /bin/sh " + hostapdBuildIn + "/host.sh\n")
-	return b.String()
 }
 
 // alpineImage is the build container, pinned by digest; alpineDigestRef is

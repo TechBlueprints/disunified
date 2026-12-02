@@ -378,3 +378,49 @@ func TestDot1XVLANOptions(t *testing.T) {
 		}
 	}
 }
+
+// A RADIUS profile that assigns VLANs needs a hostapd that reads them
+// (§11.26.16): one installed without the build's VLAN marker is rebuilt
+// while a port takes 802.1X hosts and dynvlan is on, and only then; a
+// capture from before the marker (nil) asks for nothing.
+func TestDot1XRebuildsHostapdForVLANs(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		vlan    *bool
+		dyn     bool
+		rebuild bool
+	}{
+		{"without VLAN parsing, dynvlan on", ptrBool(false), true, true},
+		{"without VLAN parsing, dynvlan off", ptrBool(false), false, false},
+		{"with VLAN parsing", ptrBool(true), true, false},
+		{"a collect from before the marker", nil, true, false},
+	} {
+		r := dot1xRig(t, func(fr *FixtureRunner) {
+			in := fr.l2Inst()
+			v := "hostapd v2.11"
+			in.Hostapd, in.HostapdVLAN = &v, tc.vlan
+			fr.setL2Inst(in)
+		})
+		if _, err := r.push(rstp, r.ports(nil)); err != nil {
+			t.Fatal(err)
+		}
+		dev := dot1xDevice(true)
+		dev.Dot1X.DynVLAN = tc.dyn
+		cmds, err := r.push(dev, r.ports(dot1xPortsOf))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(strings.Join(cmds, "\n"), hostapdBuildCommand); got != tc.rebuild {
+			t.Errorf("%s: hostapd build %v, want %v", tc.name, got, tc.rebuild)
+		}
+		if d := r.conf().Dot1X; d == nil || d.DynVLAN != tc.dyn {
+			t.Errorf("%s: l2d's dynvlan = %+v", tc.name, d)
+		}
+	}
+	if !strings.Contains(hostapdHostSh(), "install -D -m 0644 $d/hostapd.vlan "+hostapdVLANMarker) || strings.Contains(buildHostapdScript, "CONFIG_NO_VLAN=y") ||
+		!strings.Contains(buildHostapdScript, "/out/hostapd.vlan") {
+		t.Error("the build installs hostapd with VLAN parsing and its marker")
+	}
+}
+
+func ptrBool(b bool) *bool { return &b }

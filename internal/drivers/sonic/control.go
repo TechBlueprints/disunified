@@ -52,10 +52,14 @@ type plan struct {
 	// push set it (a lane plan's own push carries none: the cage's).
 	laneModes  map[string]string
 	dot1xVLANs map[string]heldVLANs
-	sim        *swState
-	ports      map[int]devicemodel.Port
-	native     int
-	site       []int // SONiC VLAN ids "Allow All" tags, from EnsureVLANs
+	// heldRec: Collector.dot1xVLANs as this plan started (an owned cage's
+	// lanes go back to them when its 802.1X opens, §11.26.15).
+	heldRec map[string]heldVLANs
+	optHold int // options.dot1x_hold_vlan, on or off
+	sim     *swState
+	ports   map[int]devicemodel.Port
+	native  int
+	site    []int // SONiC VLAN ids "Allow All" tags, from EnsureVLANs
 	// routed are the VLANs of the networks the switch routes (the last
 	// push's switch.routing_interface), which switch.vlan.* -- site --
 	// does not list while no port carries them (§11.29.1): their MTU
@@ -214,6 +218,7 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 	native := c.NativeVLAN
 	hold, anchor := c.dot1xHold()
 	laneModes := maps.Clone(c.l2.dot1x)
+	heldRec := maps.Clone(c.dot1xVLANs)
 	lanes := c.lanes[cage]
 	down := c.cageDown[cage]
 	unread := cage > 0 && c.laneLayouts[cage] != c.laneLayoutsLast[cage]
@@ -240,7 +245,7 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 		autoJoin[k] = v
 	}
 	c.mu.Unlock()
-	pl := &plan{hold: hold, anchor: anchor, laneModes: laneModes, dot1xVLANs: map[string]heldVLANs{}, sim: st.clone(), ports: map[int]devicemodel.Port{}, native: c.NativeVLAN, site: site, routed: routed, mtuScopes: scopes, changed: map[int]bool{}, own: map[int]bool{}, controllerOnly: controllerOnly, owned: map[int]bool{}, layout: map[int]bool{}, autoSplit: autoSplit, autoJoin: autoJoin}
+	pl := &plan{hold: hold, anchor: anchor, laneModes: laneModes, heldRec: heldRec, optHold: c.Dot1XHoldVLAN, dot1xVLANs: map[string]heldVLANs{}, sim: st.clone(), ports: map[int]devicemodel.Port{}, native: c.NativeVLAN, site: site, routed: routed, mtuScopes: scopes, changed: map[int]bool{}, own: map[int]bool{}, controllerOnly: controllerOnly, owned: map[int]bool{}, layout: map[int]bool{}, autoSplit: autoSplit, autoJoin: autoJoin}
 	if pushed != nil {
 		// As EnsureVLANs would leave it: the list (the native stand-in
 		// out) and every VLAN in it on the switch -- in the plan's copy.
@@ -380,11 +385,16 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 			// The lane switch's VLANs, but the cage's 802.1X: a closing
 			// method holds every lane at once, before the lane switch's
 			// next push (which records the lanes' own VLANs for l2d).
-			if pl.hold > 0 && d.Dot1X.Closed() && !d.Routed {
-				for _, lane := range lanesOf(pl.ports[d.Index]) {
-					if !pl.foreignLAG(lane, "") && pl.sim.lagOf(lane) == "" {
-						pl.syncWant(d.Index, lane, false, map[int]bool{pl.hold: false})
-					}
+			for _, lane := range lanesOf(pl.ports[d.Index]) {
+				if pl.foreignLAG(lane, "") || pl.sim.lagOf(lane) != "" {
+					continue
+				}
+				if pl.hold > 0 && d.Dot1X.Closed() && !d.Routed {
+					pl.syncWant(d.Index, lane, false, map[int]bool{pl.hold: false})
+				} else if h, ok := pl.heldRec[lane]; ok && pl.inHoldOf(lane, h) {
+					// opened: back to the lane switch's VLANs at once, not
+					// at its next push
+					pl.syncWant(d.Index, lane, false, h.want())
 				}
 			}
 			continue

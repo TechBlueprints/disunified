@@ -15,7 +15,10 @@
 #   KERNEL <port> add|del <vid> [untagged]
 #   SET/DEL/HDEL STATE_DB rows, EB ebtables-restore lines, LOG, STEP, STATE
 #
-# usage: python3 l2d_dot1x_hold.py <l2d.py> <dot1x-radius-vlan-20261201.txt>
+# The Credentials steps take hostapd's station replies captured on the VS's
+# spike (dot1x-hostapd-vlan-20261201.txt's "@@@ sta" sections).
+#
+# usage: python3 l2d_dot1x_hold.py <l2d.py> <dot1x-radius-vlan-20261201.txt> <dot1x-hostapd-vlan-20261201.txt>
 import fnmatch
 import importlib.util
 import json
@@ -188,6 +191,18 @@ for line in open(sys.argv[2]):
         ex[int(m.group(1))] = {"mac": m.group(2), "id": int(m.group(3)), "auth": bytes.fromhex(m.group(4).replace("-", "")),
                                "result": m.group(5), "answer": bytes.fromhex(m.group(6))}
 
+STA = {}
+cur = None
+for line in open(sys.argv[3]):
+    line = line.rstrip("\n")
+    if line.startswith("@@@ sta "):
+        cur = line[8:]
+        STA[cur] = ""
+    elif line == "@@@ end":
+        cur = None
+    elif cur is not None:
+        STA[cur] += line + "\n"
+
 # --- fakes ------------------------------------------------------------------------
 
 TMP = tempfile.mkdtemp(prefix="duihold", dir="/tmp")
@@ -304,6 +319,7 @@ l2d.PROC = TMP + "/proc"
 l2d.DOT1X_RUN = TMP + "/run"
 l2d.DOT1X_SECRET = TMP + "/secret"
 l2d.HOSTAPD = TMP + "/no-hostapd"
+l2d.HOSTAPD_VLAN = TMP + "/hostapd.vlan"
 os.makedirs(TMP + "/sys/" + PORT, exist_ok=True)
 os.makedirs(TMP + "/proc", exist_ok=True)
 for f, v in (("carrier", "1"), ("ifindex", "8")):
@@ -513,4 +529,63 @@ settle(g5)
 Clock.now += 100
 exchange(g5, 2)
 show(g5)
+
+# --- Credentials (auto) with hostapd's vlan_id --------------------------------------
+
+
+def creds_conf(dyn=True):
+    c = conf(dyn=dyn)
+    c["dot1x"]["ports"] = {PORT: "auto"}
+    c["dot1x"].pop("idle_timeout")
+    return c
+
+
+def connected(g, user):
+    """hostapd authorised the supplicant: its event, then its STA reply as captured."""
+    sent = []
+    g.ctrl = lambda port, cmd: (sent.append(cmd), STA[user] if cmd.startswith("STA ") else "OK\n")[1]
+    g.event(PORT, "<3>AP-STA-CONNECTED 02:00:00:00:0b:10")
+    settle(g)
+    state("ctrl", sent)
+
+
+step("credentials conf")
+for k in [k for k in STORE["STATE_DB"] if k.startswith(l2d.DOT1X_TABLE)]:
+    del STORE["STATE_DB"][k]
+reset_switch()
+with open(l2d.HOSTAPD_VLAN, "w") as f:
+    f.write("dynamic_vlan\n")
+g6 = l2d.Dot1xGuard(g.l2d)
+g6.sync(creds_conf())
+settle(g6)
+state("hostapd conf", [l for l in g6.hostapd_conf(PORT).split("\n") if "vlan" in l])
+state("vlan file", g6.vlan_file())
+
+step("credentials vlan 200")
+ADMITTED_VLANS.clear()
+ADMITTED_VLANS.update({200})
+connected(g6, "work")
+show(g6)
+state("learn", STORE["APPL_DB"]["PORT_TABLE:" + PORT].get("learn_mode"))
+
+step("credentials logoff")
+g6.event(PORT, "<3>AP-STA-DISCONNECTED 02:00:00:00:0b:10")
+settle(g6)
+ADMITTED_VLANS.clear()
+show(g6)
+state("learn", STORE["APPL_DB"]["PORT_TABLE:" + PORT].get("learn_mode"))
+
+step("credentials no vlan")
+ADMITTED_VLANS.update({NATIVE})
+connected(g6, "home")
+show(g6)
+g6.event(PORT, "<3>AP-STA-DISCONNECTED 02:00:00:00:0b:10")
+settle(g6)
+ADMITTED_VLANS.clear()
+
+step("credentials, hostapd without vlan parsing")
+os.unlink(l2d.HOSTAPD_VLAN)
+connected(g6, "work")
+show(g6)
+state("hostapd conf", [l for l in g6.hostapd_conf(PORT).split("\n") if "vlan" in l])
 shutil.rmtree(TMP, ignore_errors=True)
