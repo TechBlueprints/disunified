@@ -39,6 +39,10 @@ IP6_RE = re.compile(r'(?<![0-9A-Za-z:.])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,
 # before it; an IPv4 address there is IP_RE's.
 INTF6_RE = re.compile(r'(INTF_TABLE:[A-Za-z][A-Za-z0-9.]*:)([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?=/\d)')
 
+# A UniFi switch's LLDP system description: "<name>, <version>, Rev.N",
+# comma- or newline-separated. Group 1 is the name.
+UNIFI_DESC_RE = re.compile(r'([^,\n]+?)[ \t]*[,\n][ \t]*\d+(?:\.\d+)+[ \t]*[,\n][ \t]*Rev\.\d+\s*\Z')
+
 macs, ips, ip6s, lls = {}, {}, {}, {}
 KEEP_MACS = ('00:00:00:00:00:00', 'ff:ff:ff:ff:ff:ff')
 
@@ -156,9 +160,18 @@ def main(src, dst):
             if n:
                 fields['lldp_rem_sys_name'] = nb.setdefault(n, 'neighbor-%d' % (len(nb) + 1))
         # A UniFi switch's system description starts with its name
-        # ("<name>\n<version>\nRev.6", seen 2026-11-25): the same mapping.
+        # ("<name>, <version>, Rev.6", or the same three lines; seen
+        # 2026-11-25). The name there is not always the entry's system name
+        # as written (the denylist still caught it three times after the
+        # substring mapping below), so a description of that form loses its
+        # leading name to the entry's neighbor-N whatever it reads; an entry
+        # with no system name gets a number of its own.
         for fields in lldp.values():
             d = fields.get('lldp_rem_sys_desc', '')
+            m = UNIFI_DESC_RE.match(d)
+            if m:
+                fake = fields.get('lldp_rem_sys_name') or nb.setdefault(m.group(1).strip(), 'neighbor-%d' % (len(nb) + 1))
+                fields['lldp_rem_sys_desc'] = d = fake + d[m.end(1):]
             for real, fake in nb.items():
                 if real and real in d:
                     d = d.replace(real, fake)

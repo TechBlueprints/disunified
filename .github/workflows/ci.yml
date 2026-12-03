@@ -27,6 +27,8 @@ jobs:
         run: ./scripts/check-site-info_test.sh
       - name: The controller scrub on real alert captures (names in messages, ids)
         run: python3 scripts/sanitize-controller_test.py
+      - name: The SONiC scrub on LLDP neighbours (a UniFi name in the description), idempotent on every capture
+        run: python3 scripts/sanitize-sonic_test.py
 
   deb:
     runs-on: ubuntu-latest
