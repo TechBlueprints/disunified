@@ -1,0 +1,289 @@
+# The hostapd spike of radius-vlan spec 3.2 on the lab VS, 2026-12-01 (docs/drivers/sonic.md 11.26.16).
+# hostapd 2.11 built twice on the build VM from the tarball and alpine image build-hostapd.sh pins:
+# "novlan" as installed until 2026-12-01 (CONFIG_NO_VLAN=y), "vlan" without CONFIG_NO_VLAN.
+# Authenticator: hostapd on Ethernet8, driver=wired, eap_server=0, RADIUS to 127.0.0.1:18120 (secret
+# dui-test-secret), with dynamic_vlan=1 and vlan_file /tmp/spike/vlans ("200 Vlan200", "4094 Vlan4094";
+# interfaces that exist) unless the run's config says otherwise. RADIUS server: hostapd's integrated one
+# (dot1x-radius-vlan-20261201.txt's) with EAP-MD5 users: work (64:d:13 65:d:6 81:s:200), home (none),
+# unlisted (81:s:300). Supplicant: a scripted EAP-MD5 on a raw socket in a namespace behind Ethernet8
+# (contrib/sonic-image/vs-dot1x-move/supp.py), MAC 02:00:00:00:0b:10.
+#
+# @@@ spike: hostapd run by hand, l2d not controlling the port
+=== vlan-work: vlan build, auth.conf, user work
+  supp: sent EAPOL-Start
+  supp: Request/Identity id=1
+  supp: Request/MD5-Challenge id=2
+  supp: EAP-Success id=2
+  STA: 02:00:00:00:0b:10 flags=[AUTHORIZED] dot1xAuthSessionUserName=work vlan_id=200 
+  log: Ethernet8: CTRL-EVENT-EAP-STARTED 02:00:00:00:0b:10
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: VLAN ID 200
+  log: Ethernet8: CTRL-EVENT-EAP-SUCCESS2 02:00:00:00:0b:10
+  log: Ethernet8: AP-STA-CONNECTED 02:00:00:00:0b:10
+=== vlan-home: vlan build, auth.conf, user home
+  supp: sent EAPOL-Start
+  supp: Request/Identity id=1
+  supp: Request/MD5-Challenge id=2
+  supp: EAP-Success id=2
+  STA: 02:00:00:00:0b:10 flags=[AUTHORIZED] dot1xAuthSessionUserName=home 
+  log: Ethernet8: CTRL-EVENT-EAP-STARTED 02:00:00:00:0b:10
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: CTRL-EVENT-EAP-SUCCESS2 02:00:00:00:0b:10
+  log: Ethernet8: AP-STA-CONNECTED 02:00:00:00:0b:10
+=== vlan-300: vlan build, auth.conf, user unlisted
+  supp: sent EAPOL-Start
+  supp: Request/Identity id=1
+  supp: Request/MD5-Challenge id=2
+  supp: EAP-Success id=2
+  STA: 02:00:00:00:0b:10 flags= dot1xAuthSessionUserName=unlisted 
+  log: Ethernet8: CTRL-EVENT-EAP-STARTED 02:00:00:00:0b:10
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Invalid VLAN 300 received from RADIUS server
+  log: Ethernet8: STA 02:00:00:00:0b:10 IEEE 802.1X: authentication failed - EAP type: 4 (MD5)
+=== vlan-wrong: vlan build, auth.conf, user work
+  supp: sent EAPOL-Start
+  supp: Request/Identity id=1
+  supp: Request/MD5-Challenge id=2
+  supp: EAP-Failure id=2
+  STA: 02:00:00:00:0b:10 flags= dot1xAuthSessionUserName=work 
+  log: Ethernet8: CTRL-EVENT-EAP-STARTED 02:00:00:00:0b:10
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: CTRL-EVENT-EAP-FAILURE2 02:00:00:00:0b:10
+  log: Ethernet8: STA 02:00:00:00:0b:10 IEEE 802.1X: authentication failed - EAP type: 4 (MD5)
+=== nofile: vlan build, auth-nofile.conf, user work
+  supp: sent EAPOL-Start
+  supp: Request/Identity id=1
+  supp: Request/MD5-Challenge id=2
+  supp: EAP-Success id=2
+  STA: 02:00:00:00:0b:10 flags= dot1xAuthSessionUserName=work 
+  log: Ethernet8: CTRL-EVENT-EAP-STARTED 02:00:00:00:0b:10
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: STA 02:00:00:00:0b:10 IEEE 802.11: could not add dynamic VLAN interface for vlan=200
+=== novlanbuild-work: novlan build, auth-novlan.conf, user work
+  supp: sent EAPOL-Start
+  supp: Request/Identity id=1
+  supp: Request/MD5-Challenge id=2
+  supp: EAP-Success id=2
+  STA: 02:00:00:00:0b:10 flags=[AUTHORIZED] dot1xAuthSessionUserName=work 
+  log: Ethernet8: CTRL-EVENT-EAP-STARTED 02:00:00:00:0b:10
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: STA 02:00:00:00:0b:10 RADIUS: Received RADIUS packet matched with a pending request, round trip time 0.00 sec
+  log: Ethernet8: CTRL-EVENT-EAP-SUCCESS2 02:00:00:00:0b:10
+  log: Ethernet8: AP-STA-CONNECTED 02:00:00:00:0b:10
+=== novlanbuild-vlanconf: novlan build, auth.conf, user work
+  supp: sent EAPOL-Start
+  STA: 
+  log: Line 16: unknown configuration item 'dynamic_vlan'
+  log: Line 17: unknown configuration item 'vlan_file'
+
+# @@@ l2d: this branch's l2d running the port (auto, dynvlan on), the vlan build installed with its marker
+== Credentials port, nobody yet
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000610 learn=DROP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+    row: {'mode': 'auto', 'authorized': '', 'failures': '9', 'last_failed_mac': '02:00:00:00:0b:02', 'mab': '', 'vlan': '', 'vlans': '4093u'}
+    conf: dynamic_vlan=1
+    conf: vlan_file=/run/disunified-dot1x/Ethernet8.vlans
+    conf: # vlans: 1,200
+    vlans file: 1 Vlan4094;200 Vlan200;
+== work (accept: VLAN 200)
+    supp: sent EAPOL-Start
+    supp: Request/Identity id=1
+    supp: Request/MD5-Challenge id=2
+    supp: EAP-Success id=2
+    cfg=Vlan4093u appl=Vlan200u asic_members=200u pvid=200 bp=000610 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200pu
+    row: {'mode': 'auto', 'authorized': '02:00:00:00:0b:10', 'failures': '9', 'last_failed_mac': '02:00:00:00:0b:02', 'mab': '', 'vlan': '200', 'vlans': '200u'}
+    pings: VLAN200 3/3, Default 0/3
+== logoff
+    supp: sent EAPOL-Logoff
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000610 learn=DROP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+    row: {'mode': 'auto', 'authorized': '', 'failures': '9', 'last_failed_mac': '02:00:00:00:0b:02', 'mab': '', 'vlan': '', 'vlans': '4093u'}
+== home (no VLAN)
+    supp: sent EAPOL-Start
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000610 learn=DROP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+    row: {'mode': 'auto', 'authorized': '', 'failures': '9', 'last_failed_mac': '02:00:00:00:0b:02', 'mab': '', 'vlan': '', 'vlans': '4093u'}
+    pings: VLAN200 0/3, Default 0/3
+== logoff
+    supp: sent EAPOL-Logoff
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000610 learn=DROP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+    row: {'mode': 'auto', 'authorized': '', 'failures': '9', 'last_failed_mac': '02:00:00:00:0b:02', 'mab': '', 'vlan': '', 'vlans': '4093u'}
+== unlisted (accept: VLAN 300, which the switch does not carry)
+    supp: sent EAPOL-Start
+    supp: Request/Identity id=35
+    supp: Request/MD5-Challenge id=36
+    supp: EAP-Success id=36
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000610 learn=DROP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+    row: {'mode': 'auto', 'authorized': '', 'failures': '9', 'last_failed_mac': '02:00:00:00:0b:02', 'mab': '', 'vlan': '', 'vlans': '4093u'}
+
+802.1X: EAPOL trapped to the CPU
+802.1X: authenticator started on Ethernet8 (auto, 1 RADIUS servers)
+Ethernet8: STA 02:00:00:00:0b:10 IEEE 802.1X: authenticated - EAP type: 4 (MD5)
+802.1X: 02:00:00:00:0b:10 authorised on Ethernet8 (VLAN 200)
+802.1X: Ethernet8 in 200u
+802.1X: Ethernet8 open to every host (Credentials: 02:00:00:00:0b:10 authenticated)
+802.1X: Ethernet8 closed again (no host authenticated); its learnt addresses flushed
+802.1X: 02:00:00:00:0b:10 no longer authorised on Ethernet8 (logged off or timed out)
+802.1X: Ethernet8 in 4093u
+Ethernet8: STA 02:00:00:00:0b:10 IEEE 802.1X: authentication failed - EAP type: 4 (MD5)
+
+# @@@ l2d, later: home retried once hostapd's own exchange after the logoff had ended; hostapd_cli -a's events
+== home again, 60 s after the last attempt
+    supp: sent EAPOL-Start
+    supp: Request/Identity id=148
+    supp: Request/MD5-Challenge id=149
+    supp: EAP-Success id=149
+    cfg=Vlan4093u appl=Vlan4094u asic_members=4094u pvid=4094 bp=000610 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=4094pu
+    row: {'mode': 'auto', 'authorized': '02:00:00:00:0b:10', 'failures': '9', 'last_failed_mac': '02:00:00:00:0b:02', 'mab': '', 'vlan': '0', 'vlans': '4094u'}
+    ping Default ok
+    ping Default ok
+    ping Default ok
+== logoff
+    supp: sent EAPOL-Logoff
+== unlisted (VLAN 300)
+    supp: sent EAPOL-Start
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000610 learn=DROP/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+    row: {'mode': 'auto', 'authorized': '', 'failures': '9', 'last_failed_mac': '02:00:00:00:0b:02', 'mab': '', 'vlan': '', 'vlans': '4093u'}
+== hostapd's events (hostapd_cli -a)
+    1796186652.133 Ethernet8 CTRL-EVENT-EAP-STARTED 02:00:00:00:0b:10
+    1796186652.135 Ethernet8 CTRL-EVENT-EAP-PROPOSED-METHOD vendor=0 method=1
+    1796186652.138 Ethernet8 CTRL-EVENT-EAP-SUCCESS2 02:00:00:00:0b:10
+    1796186652.140 Ethernet8 AP-STA-CONNECTED 02:00:00:00:0b:10
+    1796186654.381 Ethernet8 AP-STA-DISCONNECTED 02:00:00:00:0b:10
+    1796186654.383 Ethernet8 CTRL-EVENT-EAP-STARTED 02:00:00:00:0b:10
+    1796186654.386 Ethernet8 CTRL-EVENT-EAP-PROPOSED-METHOD vendor=0 method=1
+
+Ethernet8: STA 02:00:00:00:0b:10 IEEE 802.1X: authenticated - EAP type: 4 (MD5)
+802.1X: 02:00:00:00:0b:10 authorised on Ethernet8 (the port's own VLANs)
+802.1X: Ethernet8 in 4094u
+802.1X: Ethernet8 open to every host (Credentials: 02:00:00:00:0b:10 authenticated)
+802.1X: Ethernet8 closed again (no host authenticated); its learnt addresses flushed
+802.1X: 02:00:00:00:0b:10 no longer authorised on Ethernet8 (logged off or timed out)
+802.1X: Ethernet8 in 4093u
+
+# @@@ sta: hostapd's raw STA replies (the vlan build, dynamic_vlan on) for work and home
+@@@ sta work
+02:00:00:00:0b:10
+flags=[AUTHORIZED]
+aid=0
+capability=0x0
+listen_interval=0
+supported_rates=
+timeout_next=NULLFUNC POLL
+dot1xPaePortNumber=0
+dot1xPaePortProtocolVersion=2
+dot1xPaePortCapabilities=1
+dot1xPaePortInitialize=0
+dot1xPaePortReauthenticate=FALSE
+dot1xAuthPaeState=5
+dot1xAuthBackendAuthState=6
+dot1xAuthAdminControlledDirections=0
+dot1xAuthOperControlledDirections=0
+dot1xAuthAuthControlledPortStatus=1
+dot1xAuthAuthControlledPortControl=2
+dot1xAuthQuietPeriod=60
+dot1xAuthServerTimeout=30
+dot1xAuthReAuthPeriod=3600
+dot1xAuthReAuthEnabled=TRUE
+dot1xAuthKeyTxEnabled=FALSE
+dot1xAuthEapolFramesRx=3
+dot1xAuthEapolFramesTx=3
+dot1xAuthEapolStartFramesRx=1
+dot1xAuthEapolLogoffFramesRx=0
+dot1xAuthEapolRespIdFramesRx=1
+dot1xAuthEapolRespFramesRx=2
+dot1xAuthEapolReqIdFramesTx=1
+dot1xAuthEapolReqFramesTx=2
+dot1xAuthInvalidEapolFramesRx=0
+dot1xAuthEapLengthErrorFramesRx=0
+dot1xAuthLastEapolFrameVersion=2
+dot1xAuthLastEapolFrameSource=02:00:00:00:0b:10
+dot1xAuthEntersConnecting=1
+dot1xAuthEapLogoffsWhileConnecting=0
+dot1xAuthEntersAuthenticating=0
+dot1xAuthAuthSuccessesWhileAuthenticating=1
+dot1xAuthAuthTimeoutsWhileAuthenticating=0
+dot1xAuthAuthFailWhileAuthenticating=0
+dot1xAuthAuthEapStartsWhileAuthenticating=0
+dot1xAuthAuthEapLogoffWhileAuthenticating=0
+dot1xAuthAuthReauthsWhileAuthenticated=0
+dot1xAuthAuthEapStartsWhileAuthenticated=0
+dot1xAuthAuthEapLogoffWhileAuthenticated=0
+dot1xAuthBackendResponses=2
+dot1xAuthBackendAccessChallenges=1
+dot1xAuthBackendOtherRequestsToSupplicant=2
+dot1xAuthBackendAuthSuccesses=1
+dot1xAuthBackendAuthFails=0
+dot1xAuthSessionId=0000000000000000
+dot1xAuthSessionAuthenticMethod=1
+dot1xAuthSessionTime=3966
+dot1xAuthSessionTerminateCause=999
+dot1xAuthSessionUserName=work
+authMultiSessionId=85B5867C8FC5474A
+last_eap_type_as=4 (MD5)
+last_eap_type_sta=4 (MD5)
+vlan_id=200
+@@@ end
+@@@ sta home
+02:00:00:00:0b:10
+flags=[AUTHORIZED]
+aid=0
+capability=0x0
+listen_interval=0
+supported_rates=
+timeout_next=NULLFUNC POLL
+dot1xPaePortNumber=0
+dot1xPaePortProtocolVersion=2
+dot1xPaePortCapabilities=1
+dot1xPaePortInitialize=0
+dot1xPaePortReauthenticate=FALSE
+dot1xAuthPaeState=5
+dot1xAuthBackendAuthState=6
+dot1xAuthAdminControlledDirections=0
+dot1xAuthOperControlledDirections=0
+dot1xAuthAuthControlledPortStatus=1
+dot1xAuthAuthControlledPortControl=2
+dot1xAuthQuietPeriod=60
+dot1xAuthServerTimeout=30
+dot1xAuthReAuthPeriod=3600
+dot1xAuthReAuthEnabled=TRUE
+dot1xAuthKeyTxEnabled=FALSE
+dot1xAuthEapolFramesRx=3
+dot1xAuthEapolFramesTx=3
+dot1xAuthEapolStartFramesRx=1
+dot1xAuthEapolLogoffFramesRx=0
+dot1xAuthEapolRespIdFramesRx=1
+dot1xAuthEapolRespFramesRx=2
+dot1xAuthEapolReqIdFramesTx=1
+dot1xAuthEapolReqFramesTx=2
+dot1xAuthInvalidEapolFramesRx=0
+dot1xAuthEapLengthErrorFramesRx=0
+dot1xAuthLastEapolFrameVersion=2
+dot1xAuthLastEapolFrameSource=02:00:00:00:0b:10
+dot1xAuthEntersConnecting=1
+dot1xAuthEapLogoffsWhileConnecting=0
+dot1xAuthEntersAuthenticating=0
+dot1xAuthAuthSuccessesWhileAuthenticating=1
+dot1xAuthAuthTimeoutsWhileAuthenticating=0
+dot1xAuthAuthFailWhileAuthenticating=0
+dot1xAuthAuthEapStartsWhileAuthenticating=0
+dot1xAuthAuthEapLogoffWhileAuthenticating=0
+dot1xAuthAuthReauthsWhileAuthenticated=0
+dot1xAuthAuthEapStartsWhileAuthenticated=0
+dot1xAuthAuthEapLogoffWhileAuthenticated=0
+dot1xAuthBackendResponses=2
+dot1xAuthBackendAccessChallenges=1
+dot1xAuthBackendOtherRequestsToSupplicant=2
+dot1xAuthBackendAuthSuccesses=1
+dot1xAuthBackendAuthFails=0
+dot1xAuthSessionId=0000000000000000
+dot1xAuthSessionAuthenticMethod=1
+dot1xAuthSessionTime=4015
+dot1xAuthSessionTerminateCause=999
+dot1xAuthSessionUserName=home
+authMultiSessionId=8F8FE5A56FF50FDB
+last_eap_type_as=4 (MD5)
+last_eap_type_sta=4 (MD5)
+@@@ end

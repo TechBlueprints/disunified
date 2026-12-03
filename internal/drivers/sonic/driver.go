@@ -100,6 +100,9 @@ func (Driver) Open(ctx context.Context, cfg devicemodel.DriverConfig) (devicemod
 		return nil, fmt.Errorf("sonic: transport must be ssh or local, got %q", transport)
 	}
 	c.NativeVLAN = native
+	if c.Dot1XHoldVLAN, c.Dot1XAnchorVLAN, err = dot1xVLANOptions(cfg.Options["dot1x_hold_vlan"], cfg.Options["dot1x_anchor_vlan"], native); err != nil {
+		return nil, err
+	}
 	c.StateDir = strings.TrimSpace(cfg.Options["state_dir"])
 	switch v := strings.ToLower(strings.TrimSpace(cfg.Options["l2d"])); v {
 	case "", "on", "true", "yes":
@@ -208,6 +211,41 @@ func nativeVLANOption(s string) (int, error) {
 		return 0, fmt.Errorf("sonic: native_vlan must be a VLAN id SONiC can create, 2..4094 (VLAN 1 does not exist on SONiC; UniFi's VLAN 1 is mapped onto this one), got %q", s)
 	}
 	return n, nil
+}
+
+// dot1xVLANOptions parses options.dot1x_hold_vlan and dot1x_anchor_vlan
+// (§11.26.15): unset is the default pair; "off" for the hold VLAN turns
+// the pair off (a closed port then keeps its VLANs, closed by its learn
+// mode alone); otherwise two distinct ids SONiC can create, neither the
+// native stand-in.
+func dot1xVLANOptions(hold, anchor string, native int) (int, int, error) {
+	hold, anchor = strings.ToLower(strings.TrimSpace(hold)), strings.TrimSpace(anchor)
+	switch hold {
+	case "off", "false", "no", "0":
+		return 0, 0, nil
+	}
+	parse := func(name, s string, def int) (int, error) {
+		if s == "" {
+			return def, nil
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 2 || n > 4094 {
+			return 0, fmt.Errorf("sonic: %s must be a VLAN id SONiC can create, 2..4094, or off, got %q", name, s)
+		}
+		return n, nil
+	}
+	h, err := parse("dot1x_hold_vlan", hold, DefaultDot1XHoldVLAN)
+	if err != nil {
+		return 0, 0, err
+	}
+	a, err := parse("dot1x_anchor_vlan", anchor, DefaultDot1XAnchorVLAN)
+	if err != nil {
+		return 0, 0, err
+	}
+	if h == a || h == native || a == native {
+		return 0, 0, fmt.Errorf("sonic: dot1x_hold_vlan (%d), dot1x_anchor_vlan (%d) and native_vlan (%d) must be three different VLAN ids", h, a, native)
+	}
+	return h, a, nil
 }
 
 // Compile-time contract: what this driver is, and deliberately is not.

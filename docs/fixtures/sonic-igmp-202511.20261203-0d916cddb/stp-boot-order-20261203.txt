@@ -1,0 +1,40 @@
+boot (switch create): 2026-12-03.08:43:57.272350
+default STP instance: oid:0x10000000000022  default VLAN: oid:0x2600000000002e
+holding instance: oid:0x100000000005ad (given)
+
+VLAN   created                     first member                instance history
+2      2026-12-03.08:44:16.535550  2026-12-03.08:44:16.890160  DEFAULT@08:44:16.535 -> hold@08:44:16.553 -> own@08:44:34.094
+8      2026-12-03.08:44:16.778357  2026-12-03.08:44:18.224461  DEFAULT@08:44:16.778 -> hold@08:44:16.787 -> own@08:44:34.264
+9      2026-12-03.08:44:16.795556  2026-12-03.08:44:18.256147  DEFAULT@08:44:16.795 -> hold@08:44:16.808 -> own@08:44:34.280
+10     2026-12-03.08:44:16.465631  -                           DEFAULT@08:44:16.465 -> hold@08:44:16.473 -> own@08:44:34.058
+69     2026-12-03.08:44:16.756057  2026-12-03.08:44:18.199702  DEFAULT@08:44:16.756 -> hold@08:44:16.769 -> own@08:44:34.243
+200    2026-12-03.08:44:16.557869  -                           DEFAULT@08:44:16.557 -> hold@08:44:16.571 -> own@08:44:34.108
+203    2026-12-03.08:44:16.638037  2026-12-03.08:44:16.816509  DEFAULT@08:44:16.638 -> hold@08:44:16.660 -> own@08:44:34.145
+1000   2026-12-03.08:44:16.477115  -                           DEFAULT@08:44:16.477 -> hold@08:44:16.516 -> own@08:44:34.079
+2000   2026-12-03.08:44:16.577910  -                           DEFAULT@08:44:16.577 -> hold@08:44:16.624 -> own@08:44:34.132
+3000   2026-12-03.08:44:16.675379  -                           DEFAULT@08:44:16.675 -> hold@08:44:16.688 -> own@08:44:34.165
+4000   2026-12-03.08:44:16.704723  -                           DEFAULT@08:44:16.704 -> hold@08:44:16.715 -> own@08:44:34.188
+4010   2026-12-03.08:44:16.719741  -                           DEFAULT@08:44:16.719 -> hold@08:44:16.731 -> own@08:44:34.200
+4094   2026-12-03.08:44:16.743775  2026-12-03.08:44:16.947267  DEFAULT@08:44:16.743 -> hold@08:44:16.750 -> own@08:44:34.219
+
+2026-12-03.08:44:03.340194 STP instance oid:0x100000000005ad created (0 VLANs exist)
+2026-12-03.08:44:13.701698 first port admin up
+2026-12-03.08:44:14.963532 first port oper up
+2026-12-03.08:44:33.971659 STP instance oid:0x100000000007ee created (13 VLANs exist)
+2026-12-03.08:44:34.067599 STP instance oid:0x100000000007ef created (13 VLANs exist)
+2026-12-03.08:44:34.086619 STP instance oid:0x100000000007f0 created (13 VLANs exist)
+2026-12-03.08:44:34.100911 STP instance oid:0x100000000007f1 created (13 VLANs exist)
+2026-12-03.08:44:34.114615 STP instance oid:0x100000000007f2 created (13 VLANs exist)
+2026-12-03.08:44:34.137322 STP instance oid:0x100000000007f3 created (13 VLANs exist)
+2026-12-03.08:44:34.151291 STP instance oid:0x100000000007f4 created (13 VLANs exist)
+2026-12-03.08:44:34.179799 STP instance oid:0x100000000007f5 created (13 VLANs exist)
+2026-12-03.08:44:34.192771 STP instance oid:0x100000000007f6 created (13 VLANs exist)
+2026-12-03.08:44:34.210095 STP instance oid:0x100000000007f7 created (13 VLANs exist)
+2026-12-03.08:44:34.231779 STP instance oid:0x100000000007f8 created (13 VLANs exist)
+2026-12-03.08:44:34.255784 STP instance oid:0x100000000007f9 created (13 VLANs exist)
+2026-12-03.08:44:34.272278 STP instance oid:0x100000000007fa created (13 VLANs exist)
+2026-12-03.08:44:36.565354 first STP port set FORWARDING
+
+port oper-up notifications: 12  first: 2026-12-03.08:44:14.963532
+VLAN members created while their VLAN was in the default instance: 0
+no VLAN with a member was in the default instance at any moment of this boot

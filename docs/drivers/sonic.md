@@ -9348,7 +9348,8 @@ collector (`collect-dot1x.txt`).
 
 - **The Unauthorized VLAN and a RADIUS-assigned VLAN**: the first reaches
   no push on 11.0.99 (above), the second is `dynvlan`, disabled in every
-  capture; neither is built.
+  capture; neither is built. (Since 2026-12-01 the RADIUS-assigned VLAN is,
+  §11.26.16, and the Unauthorized VLAN pushes on 11.0.104 and is a note.)
 - **Forwarding**: an admitted host's frames forwarded and an unadmitted
   one's dropped through the chip, with a second linked port (the MAC
   filter's open point too, §11.12).
@@ -9974,6 +9975,341 @@ outliving l2d, which only moving mstpd to a unit of its own would remove
 (not done). A real hostapd re-authenticating after the kill is §11.26.10's
 run, unchanged by this; it was not re-run here (no hostapd built).
 
+
+#### 11.26.15 Closed ports and the hold VLAN (2026-12-01)
+
+**The gap.** Until 2026-12-01 a closed port (`auto`, `multi_host`,
+`mac_based`, `force_unauthorized`) was closed by `learn_mode drop` and the
+kernel chain `DUI_DOT1X` (§11.26.3). Both act on what the host sends. The
+port stayed a member of its configured VLANs, so the chip flooded their
+broadcast, multicast and unknown unicast out of it, and the kernel bridge
+sent it the switch's own broadcasts. A host that was never admitted could
+listen to every VLAN of its port. That was read from the code, never
+measured: no closed port had had a link.
+
+**The design.** While the device's 802.1X is on, a port in a closing
+method is, in CONFIG_DB, an untagged member of the **hold VLAN** and of
+nothing else. The hold VLAN has no address and no uplink. The only other
+members are other closed ports, and `learn_mode drop` drops their hosts'
+unknown sources at ingress, so nothing is forwarded into it. Because that
+is CONFIG_DB, a closed port is closed from the first push, before l2d runs,
+across an l2d stop and across a reboot. `learn_mode drop` stays as it was.
+The VLANs the controller gives the port (untagged and tagged) are not
+written to CONFIG_DB. The driver hands them to l2d in l2.json
+(`dot1x.vlans`, with `hold_vlan`, `anchor_vlan`, `native_vlan`), and reports
+them as the port's VLANs (`dot1xHeldView`), so the controller sees no drift
+and the first-push comparison is unchanged. A force-authorised port is not
+held. With 802.1X off nothing changes.
+
+**The two reserved ids.** `options.dot1x_hold_vlan` (default 4093) and
+`options.dot1x_anchor_vlan` (default 4092); `dot1x_hold_vlan: off` turns
+both off (a closed port then keeps its VLANs, closed by its learn mode
+alone, as before). While 802.1X is on, the driver makes both VLANs before
+the first port batch that holds a port (`ensureDot1XVLANs`; l2d maps them
+into instances of their own, §11.44), keeps them from the prune, hides them
+from the switch's VLAN list, and refuses a push that names either, as it
+refuses `native_vlan` (EnsureVLANs refuses the whole list; a port naming one
+is not written, with a note). So a site with a network on VLAN 4092 or 4093
+sets the options to two ids no UniFi network uses.
+
+**The run-time move, proven on the lab VS** (2026-12-01,
+`sonic-vs-igmp-202511.20261101-de9675d44/dot1x-vlan-move-20261201.txt`,
+rig `contrib/sonic-image/vs-dot1x-move/`). A port moved by APPL_DB
+(`VLAN_MEMBER_TABLE` through ProducerStateTable) and the kernel bridge alone,
+CONFIG_DB unchanged:
+
+- **The new untagged member first** sets the PVID, then the old untagged
+  member's removal resets it to 1 (portsorch `removeVlanMember`): ASIC_DB
+  ended with the port in VLAN 200 and PVID 1. On a chip the host's untagged
+  frames would be dropped.
+- **The old member first** empties the port, and portsorch removes its
+  bridge port (`doVlanMemberTask`: no member left -> `removeBridgePort`:
+  STP ports, an FDB flush). The next add makes a new bridge port. l2d then
+  read "ASIC lost STP ports" and rewrote every state, which made StpOrch
+  create a member-less bridge port first. Anything that names the bridge
+  port (a static FDB entry, an isolation group) would have refused the
+  removal after portsorch set the bridge port admin down, and the next add
+  reuses it down (§11.18.2, §11.40).
+- **Through an anchor**: a tagged member of the anchor VLAN (no other
+  member) in first, then the old members out, the new ones in, the anchor
+  out. The bridge port and its STP ports stay, and the PVID is the new
+  untagged VLAN's. It took about 30 ms in ASIC_DB.
+- Nothing undid it: a VLAN's MTU written in CONFIG_DB, other ports joining
+  and leaving the same VLANs through the CLI, a write to the port's `PORT`
+  row, a VLAN made and deleted, `config save`, a link flap, an l2d restart
+  and an l2d stop of 10 s. **A swss restart** rebuilt APPL_DB from CONFIG_DB
+  and left the port in the hold VLAN alone (the closed side).
+- l2d already writes each bridge port's state in every VLAN's instance, so
+  the port forwards in the new VLAN at once (its STP ports in all four
+  instances, forwarding, before and after).
+
+No change to orchagent or vlanmgrd is needed, and no image patch.
+
+**As built (`l2d.py` `Dot1xGuard`, "VLAN placement").** A port's target is
+the hold VLAN until a host is admitted, then its hosts' VLANs (§11.26.16),
+and the hold VLAN again when the last one goes. A move is a state machine
+stepped from the main loop (`tick`), never a blocking wait (l2d holds the
+LAN's spanning tree): (0) the anchor and the target VLANs are in instances
+of their own (§11.44), the anchor in; (1) the kernel narrowed to the
+target, then the old members out (an untagged one's removal takes the
+target's untagged member with it, re-added in the next step); (2) the new
+members in; (3) the PVID is the target's, the anchor out; (4) the kernel
+widened to the target. Each step waits for ASIC_DB, up to `MOVE_WAIT` (5 s).
+A step that does not follow is logged and the move starts again from where
+the port is at the next pass. At each step the port is in no VLAN but the
+ones it leaves, the anchor and the ones it is admitted to. An admitted
+host's static FDB entries, its RETURN in `DUI_DOT1X` and an opened
+Credentials port's learning go in only once the port is in its hosts' VLANs
+(`ready`). A revoked host's entries and RETURN go at once, and the port
+leaves its hosts' VLANs within the move after (tens of milliseconds on the
+VS). The kernel half is netlink (`kernel_vlans`, `kernel_vlan`: what
+`bridge vlan` sends; the SONiC host has no bridge(8)).
+
+- **A restart** keeps everything: the STATE_DB row's `vlan` says which VLAN
+  the port's hosts were admitted to, and a port whose APPL_DB already holds
+  the target is not moved (VS: kept with no write).
+- **A move found half done at start** (the anchor in APPL_DB: l2d was
+  killed between two writes) is not admitted: its hosts' entries go before
+  the first chain write, and the move is finished towards the hold VLAN.
+- **A swss restart** puts every port in the hold VLAN with its entries
+  gone. l2d re-places only what an authenticator still vouches for: the
+  hosts hostapd lists authorised, and the MAC-authenticated hosts it keeps
+  itself; the rest are revoked. On the VS the restart took the port's link
+  down, so its host went with the link (§11.26.3's rule) and came back on
+  its next frames. A MAC-authentication socket is now rebound when its
+  netdev is made again (a new ifindex); before, it stayed on the dead one.
+  **Virtual switch only:** a swss restart is not run on the DX010, which
+  carries the LAN.
+- **`--teardown`** moves every port back to its CONFIG_DB VLANs.
+- **What an unadmitted host still hears**: the switch's own BPDUs, EAPOL,
+  and LLDP (not on a lane switch's lanes, breakout.md §16.19), and, while
+  another closed port's host is in the hold VLAN too, nothing of that host
+  (its unknown sources are dropped at ingress).
+
+**Lanes of a split cage with a lane switch** (spec §4.4). Port security,
+802.1X included, is the cage's setting on the parent and applies to every
+lane (breakout.md's "owned" table). The parent's own push holds every lane
+of an owned cage in the hold VLAN at once, before the lane switch's next
+push. The lane switch's push then hands its lanes' VLANs to l2d instead of
+CONFIG_DB (`commitDot1XVLANs`), and the lanes read back with them. When the
+cage's method opens, the parent puts the lanes back in the lane switch's
+VLANs at once (`inHoldOf`). Fixture-tested (`TestLanesHeldBy8021X`, the
+4x25G capture); never run with a host on a lane.
+
+**By hand on the DX010** (2026-12-02, Clint's yes; empty cage 30 in MAC
+loopback, the deployed bridge stopped, the installed l2d running throughout,
+`sonic-igmp-202511.20261116-6c8eb1cf7/dot1x-hold-live-20261202.txt`, rig
+`contrib/sonic-image/vs-dot1x-move/dx010/`):
+
+- **held**: the cage an untagged member of 4093 alone. ASIC_DB showed it,
+  and the chip agreed (`bcmcmd`: default VLAN 4093, the port in 4093's
+  member list and not in 4094's);
+- **the move into a host's VLAN and back, through the anchor**, in the chip
+  (below, §11.26.16): 0.5 s each way at the guard's 20 ms tick;
+- **a restart, a `kill -9` with a host admitted** (kept, nothing written),
+  and **a kill between two writes of a move** (the port stopped in 4093 plus
+  the anchor, closed; the next guard dropped the host and took the anchor
+  out);
+- **not shown by counters**: a looped cage is STP-blocked in every VLAN, so
+  its transmit counters stay still whether held or not (20 s: 0 broadcast
+  out, while the switch's busiest link sent 110). The member lists are the
+  proof that Default no longer floods out of it.
+- **what the run changed in the code**: a frame of the switch's own (a loop)
+  now also withholds the idle timer's counter credit, with an allowance for
+  the counter's lag (§11.26.16). `--teardown` from a fresh process now puts
+  back the learn modes an earlier l2d set: it had left the port at
+  `cpu_trap` with the kernel's chain gone, which is open. The same gap is
+  in the code before this work.
+- **the rig's own lessons**: in the hold VLAN a looped cage is blocked, and
+  the chip drops a blocked port's frames before `cpu_trap`; ARP's trap fires
+  only in a VLAN with the switch's address. So MAB needs a VLAN in the
+  default instance to carry the looped host frames: 3998 made in APPL_DB
+  alone, hidden from the guard. A cabled dock port is edge and forwards in
+  the hold VLAN. A control script that keeps `sudo`'s pid kills only `sudo`;
+  two guards then fought over the port, and for 0.8 s it was back in the
+  host's VLAN after the host was revoked. That is recorded in the fixture,
+  and the steps were run again with the python pid.
+
+**Through the deployed driver from the UI** (2026-12-02 17:51-18:04 UTC,
+Clint's yes; test deb `0.0.0+20261202.af127a7` installed at 14:23 UTC with
+0 of 32 ports changed and no hostapd rebuilt; Network 11.0.104; the switch
+lock held; empty cage 30 with no module, in Default only; the Default
+RADIUS profile with its wired VLAN off, so no `dynvlan`):
+
+| UI | What the switch did |
+|---|---|
+| Global Switch Settings unticked, 802.1X Control on (UniFi Integrated) | `0 of 32 ports changed`; l2.json gained `dot1x` with every port `force_authorized`, `hold_vlan` 4093, `anchor_vlan` 4092, `native_vlan` 4094; no VLAN created |
+| Port 30: Client Authentication, MAC Address (Idle Timeout 300) | `config vlan add -m 4092,4093` and `config save`, l2d reloaded and mapped both into their own STP instances, then IGMP's 7 static members of 4094 off Ethernet116, `vlan member del 4094`, `add -u 4093`, `learn_mode drop`: `1 of 32 ports changed`. ASIC_DB: PVID 4093, 4093 untagged its only member; the kernel bridge the same. l2d trapped EAPOL and started the authenticator. The controller read `mac_based`/`unauthorized`, native Default, no MAC filter |
+| Credentials | `0 of 32`; still held; l2d's row `mode auto`; no hostapd rebuild |
+| Multiple Credentials | `0 of 32`; `multi_host`; still held |
+| Always Unauthorized | `0 of 32`; `force_unauthorized`; still held; the authenticator stopped and the EAPOL trap removed |
+| Client Authentication off | `del 4093`, `add -u 4094`, `learn_mode` removed, the 7 static members back: `1 of 32` |
+| 802.1X Control off | the secrets file removed, l2.json back to `dhcp_rate`/`loop_guard`/`stp`, `config vlan del -m 4092,4093` (l2d dropped their STP instances): `0 of 32` |
+| Global Switch Settings on; port 30's override put back by REST | no new push (the config version stayed the 802.1X-off one), as on 2026-11-15 |
+
+Left behind and noted: l2d's per-port row in STATE_DB
+(`DUI_DOT1X_TABLE|Ethernet116`, counts only) outlives 802.1X going off, as
+on 2026-11-15 (removed by hand). At 802.1X off the driver removes the
+secrets file before it writes l2.json without the section, so l2d logs
+"no RADIUS secret" once (the order predates this work). mstpd logs
+"Couldn't set kernel bridge state blocking" when the down cage changes
+VLANs (also in the hand test).
+
+**Not run on the DX010**: the installed l2d's `kill -9` (§11.26.14's reaper
+check; never on the unit that holds the LAN's spanning tree), a swss
+restart, Credentials with a supplicant, the hostapd rebuild by the VLAN
+marker (the profile's wired VLAN is off), a host on a split cage's lane, a
+cabled host.
+
+**Not changed, and noted:** IGMP snooping's static members follow CONFIG_DB
+membership, so a held port admitted at run time is no static member of its
+VLANs' reserved groups. A port in an aggregate is still never controlled.
+
+Tests: `TestDot1XHoldVLAN`, `TestDot1XHoldVLANOff`, `TestDot1XVLANOptions`,
+`TestLanesHeldBy8021X`, `TestReplaySonicDX010Dot1XDynVLAN` (the 11.0.104
+pushes on the DX010's 802.1X capture), and `TestL2dDot1XHoldVLAN`
+(`testdata/l2d_dot1x_hold.py`): orchagent's VLAN-member rules modelled
+asynchronously (an untagged member's removal resets the PVID, an emptied
+port loses its bridge port), each RADIUS answer the VS run captured, and a
+check after every chip change that the port is in no real VLAN its admitted
+hosts are not placed in and never loses its bridge port. Mutations tried:
+the new members in before the old ones out, and the entries and RETURN
+before the move. Both fail it.
+
+#### 11.26.16 A RADIUS-assigned VLAN (2026-12-01)
+
+**The push** (Network 11.0.104, captured 2026-12-01 from a stub claiming
+802.1X, `controller-11.0.104/replies-stub-dot1x-dynvlan.ndjson`):
+`switch.dot1x.dynvlan` follows the RADIUS profile's `vlan_enabled` (the UI's
+wired "RADIUS Assigned VLAN"); for UniFi Integrated that is the Default
+profile's setting. The methods push as on 11.0.99, nothing extra with
+dynvlan on. The Unauthorized VLAN is `switch.dot1x.guest_vlan=<id>` on
+11.0.104 (11.0.99 pushed nothing). `unificfg` parses both
+(`Dot1X.DynVLAN`, `GuestVLAN`); the loop maps them to
+`devicemodel.Dot1X.DynVLAN` and `FallbackVLAN`.
+
+**What the switch applies** (only with dynvlan on; off, a VLAN in an accept
+is ignored and a host gets its port's configured VLANs):
+
+- the attributes are RFC 2868's tunnel attributes as RFC 3580 uses them:
+  Tunnel-Type VLAN (13), Tunnel-Medium-Type 802 (6), Tunnel-Private-Group-ID
+  the id in decimal, with or without a leading tag octet (`radius_vlan`);
+  a name, an id out of range, a group id without Type VLAN and Medium 802
+  beside it, or two groups naming different VLANs are refused;
+- VLAN 1 is the native stand-in. The stand-in's own id, the hold and anchor
+  VLANs and a VLAN the switch does not carry are refused;
+- with a VLAN, the port carries that VLAN only, untagged, and none of its
+  configured tagged VLANs; without one, its configured VLANs;
+- one VLAN per port at a time: the first admitted host fixes it, and a
+  later host whose result differs is refused. Per-host VLANs on one port
+  would need orchagent code this stack lacks (spec §3.4);
+- every refusal is counted like an Access-Reject (`failures`,
+  `last_failed_mac`, anomaly 128), and the source is left alone for the
+  quiet period.
+
+**MAC Address** (l2d's own RADIUS client, §11.26.8): the verified accept's
+attributes are read there. **Proven on the lab VS** (2026-12-01,
+`dot1x-radius-vlan-20261201.txt`): this branch's l2d with l2.json as the
+driver writes it, hostapd's integrated RADIUS server, a host namespace
+taking one test MAC per case. An accept naming VLAN 200 moved the port into
+VLAN 200 untagged (APPL_DB, ASIC_DB, kernel; CONFIG_DB kept the hold VLAN),
+and the host reached VLAN 200 and not Default. The tagged form of the same
+attributes did the same. VLAN 1 placed the host in the native stand-in. An
+accept with no VLAN placed it in the port's own VLANs. A name, a reject and
+a second host whose result differed were refused and counted. The silent
+host went at the idle timeout and the port went back to the hold VLAN. An
+l2d restart kept a host with no write.
+
+**On the DX010** (2026-12-02, by hand, §11.26.15's run): the accept naming
+VLAN 3997 admitted the host 5 ms after the request. The port went through
+the anchor to 3997 untagged: `bcmcmd` read default VLAN 3997 and the port
+in 3997's member list only (beside the rig's 3998). The static entry was in
+APPL_DB and ASIC_DB, the kernel had 3997 as PVID untagged, the chain had
+the RETURN, and CONFIG_DB still said 4093. A second host whose accept named
+no VLAN was refused and counted. Once the counter fix below was in, the
+silent host went 30.5 s after its last frame (timeout 30 s), and the port
+went back to 4093.
+
+**Credentials and Multiple Credentials** (hostapd). **The spike** (spec
+§3.2, run on the VS: `dot1x-hostapd-vlan-20261201.txt`): hostapd 2.11 built
+without `CONFIG_NO_VLAN`, wired, `dynamic_vlan=1`, a `vlan_file` naming
+interfaces that exist, against hostapd's integrated server:
+
+| case | hostapd |
+|---|---|
+| accept with VLAN 200, listed | `RADIUS: VLAN ID 200`, `AP-STA-CONNECTED`, the station `[AUTHORIZED]` with `vlan_id=200` |
+| accept with no VLAN | authorised, no `vlan_id` line |
+| accept with VLAN 300, not listed | `Invalid VLAN 300 received from RADIUS server`, authentication failed, no event on the control socket (the supplicant still saw EAP-Success) |
+| no `vlan_file` | `could not add dynamic VLAN interface for vlan=200`, never authorised |
+| the build installed until 2026-12-01 (`CONFIG_NO_VLAN`) | authorised the VLAN-200 user with no VLAN at all; refuses a config naming `dynamic_vlan` |
+
+So the source reading of §3.2 held, and the relay fallback is not needed.
+**As built**: `build-hostapd.sh` keeps VLAN parsing and installs a marker
+(`/usr/local/lib/disunified/hostapd.vlan`, root file system like the
+binary); `collect.py` reports it (`hostapd_vlan`); the driver rebuilds a
+hostapd without it while dynvlan is on and a port takes 802.1X hosts. With
+dynvlan on and a marked hostapd, l2d gives hostapd `dynamic_vlan=1` and a
+per-port `vlan_file`: UniFi's VLAN 1 on the native stand-in's netdev, and
+every other VLAN the switch has but the reserved ones, each on its own
+netdev (a VLAN added restarts that port's hostapd: its config changes). An
+authorised host is placed by its station's `vlan_id` (`eap_admit`,
+`sta_vlan`), or refused and deauthenticated as above. While the hostapd
+cannot read a VLAN and dynvlan is on, every 802.1X host is refused (fail
+closed: the build of before would have put the work user in Default).
+**Run on the VS through this branch's l2d** (`auto`): the VLAN-200 user
+placed in VLAN 200 and the port opened only after the move; the logoff
+closed it and took it back to the hold VLAN; the user without a VLAN went
+to the port's own VLANs.
+
+**The idle timeout** (spec §4.3). An admitted host's frames reach the CPU
+only where something copies them there (§11.26.8), so a MAC-authenticated
+host passing traffic in a VLAN where the switch has no address was revoked
+at every idle timeout (VLAN 200 for the work Mac). While exactly one host
+is admitted on a port, by its MAC, growth of the port's receive counters
+(COUNTERS_DB `IF_IN_UCAST_PKTS` + `IF_IN_NON_UCAST_PKTS`, read each pass)
+now counts as that host's activity, **unless a source that is not admitted
+was heard on the port in that interval, or up to `RX_LAG` (3 s) before it**
+(`drain_frames` sees every frame from one, quiet or not, the switch's own
+included; COUNTERS_DB counts a frame up to a poll after l2d hears it: on the
+DX010's looped cage the switch's own LLDP, counted a pass late, kept a
+silent host admitted until both rules were in). Without that rule a host swapped on a dock whose
+link stays up kept the absent one admitted for good: the work Mac admitted
+to VLAN 200, then the home Mac on the same dock, refused (its accept
+differs from the port's VLAN) and counted every quiet period, while its own
+frames reset the work Mac's timer, so the port never freed. Now the absent
+host goes at the idle timeout, the port returns to the hold VLAN, and the
+other host is admitted at its first request after its quiet period, one
+failure counted (`TestL2dDot1XHoldVLAN`'s "swap"; with the counters credited
+regardless it fails). Where both hosts really are there, the admitted one
+goes at the timeout and comes back with its next frame the CPU sees, or
+its next request after the quiet period: a drop, the closed side. A silent
+host still goes. Fixture-tested only: on the VS every frame reaches the
+CPU, so the VS cannot tell the difference.
+
+**The idle timeout's value.** The controller pushes
+`switch.port.N.dot1x.idle_timeout=300` with every MAC Address port in every
+capture (11.0.99, 11.0.104; the UI shows "Idle Timeout 300 sec"). A port
+pushed without it, or with 0, has no idle timeout (`mab_tick` skips it): a
+MAC-authenticated host there goes only when the link drops, the port leaves
+the method, or l2d's teardown. Whether the UI lets an operator set 0 is not
+captured.
+
+**The Unauthorized VLAN** (spec §4.5): not built, one note per value. A host
+not admitted would sit in that VLAN with its port open. MAC authentication
+then never sees the host's first frame, because an open port does not trap
+unknown sources. So it is not the small change the hold VLAN was hoped to
+make it.
+
+**Not captured, not run:**
+
+- the gateway's Access-Accept for a user with a VLAN: the parser follows
+  the RFCs and hostapd's server's bytes and is one function to correct
+  (`radius_vlan`);
+- Credentials on the DX010, and a test deb (spec §6 step 2);
+- a cabled host, and what a real UniFi switch does with these settings;
+- hostapd's refusal of an unlisted VLAN is not counted (it raises no event
+  on the control socket);
+- Multiple Credentials with two hosts on one port.
 
 ### 11.28 BPDU guard takes the chip's port down; the UI's Re-enable (2026-11-15)
 
@@ -12329,6 +12665,11 @@ links at 3 s holds the uplink for 12 s.
 
 #### 11.44.4 What remains, and the image patch that would close it
 
+Built since: kit sonic-swss 0006 holds a VLAN in an STP instance with no
+port until l2d maps it, and the upgrade script carries l2d into a new image
+(§11.45, after a new image's first boot ran without spanning tree). The
+paragraph below is the idea as it stood on 2026-11-26.
+
 Between portsorch creating a VLAN member and l2d's mapping, the member is
 in the default instance. On the VS that took 31 ms after a swss restart.
 The member exists only after `allPortsReady`, and the links come up
@@ -12396,6 +12737,269 @@ It went onto the DX010 on 2026-11-26 in a deb built from this branch,
 main and the then-unmerged lane-order branch, and has been in every DX010
 build since. Merged into main 2026-11-29, so a deb built from main carries
 it.
+
+### 11.45 A new image's first boot without spanning tree, and a VLAN held until it is placed (2026-12-03)
+
+**What happened.** Installing a new image on the DX010 looped the LAN for
+about five minutes. The switch is the LAN's STP root. On the new image's
+first boot its ports came up and its LACP aggregate formed, but
+disunified-l2d was not there: l2d (the script, its unit, the kernel's
+`bridge-stp` hook, `l2.json`) lives in an image's writable overlay, and
+`sonic-upgrade.sh arm` carried mstpd and mstpctl but not l2d. The bridge
+put l2d back at its first apply, four minutes after the ports came up, and
+l2d mapped the VLANs eight seconds later. Until then every VLAN sat in the
+chip's default STP instance (§11.44.1: every port forwarding) and the
+switch sent no BPDU. A neighbour's alternate port toward it, which forwards
+while the switch is away, was already forwarding, so the loop carried
+traffic from the first frame. `/etc/sonic/old_config/disunified/l2.json`
+existed after that boot, the live one did not: the first boot's config
+migration moves the old image's `/etc/sonic` aside and copies back only the
+files it names.
+
+Two faults:
+
+- **l2d was missing on a first boot.** On an ordinary reboot l2d is in the
+  overlay and enabled, and §11.44's l2d maps at its first pass.
+- **Nothing in the chip holds a port while l2d is absent, late or dead.**
+  Stock orchagent puts every new VLAN in the default instance (§11.44.4's
+  patch idea, not built until now).
+
+#### 11.45.1 The upgrade carries the driver's files
+
+`sonic-upgrade.sh arm` copies into the new image's overlay whatever of the
+driver's own files exist on the running image (`carry_driver_files`; the
+list is the one `l2.go` and `fan_die.go` install, named in the script):
+l2d, the `bridge-stp` hook, l2d's unit and its `systemctl enable` link,
+`/etc/sonic/disunified/` (l2.json and the 802.1X RADIUS secrets, modes and
+owners kept), hostapd, hostapd_cli and its VLAN marker, and the fan die
+helper with its unit and link. It prints what it carried and warns when l2d
+goes without mstpd; `confirm` leaves them and reports l2d's state. Not
+carried: the fancontrol table the driver writes (its next apply writes it
+against the new image's own fancontrol), the routed networks' DHCP server
+files and the OSPF file (each rewritten by its apply).
+
+Files placed in the overlay's `/etc/sonic` survive the first boot: the
+first-boot step (`rc.local`) moves `/host/old_config` to
+`/etc/sonic/old_config` beside what is there, and `config-setup` copies
+back only its own list (`do_config_migration`: `config_db.json`, `frr`,
+`snmp.yml` and a few more), so `/etc/sonic/disunified` stays. On the VS
+(§11.45.4, test 1) `l2.json` was there after each first boot, l2d started
+from systemd with swss and mapped Vlan4094 before the bridge had finished
+starting, and the bridge's first reconcile installed nothing.
+
+#### 11.45.2 The hold (kit sonic-swss 0006)
+
+While CONFIG_DB `STP_EXTERNAL|GLOBAL` holds `hold` = `enabled`:
+
+- **StpOrch reads the row at its construction**, before PortsOrch makes the
+  first VLAN, and makes one *holding* STP instance with no STP port in it.
+  A port with no STP port in an instance is disabled there (§11.44.1), so
+  nothing forwards in a VLAN held in it. Its oid is published as STATE_DB
+  `STP_TABLE|GLOBAL` `hold_instance`.
+- **`PortsOrch::addVlan`** (202511 `portsorch.cpp` 7381) puts each new VLAN
+  in the holding instance right after `create_vlan`, before the VLAN can
+  have a member. It sets `SAI_VLAN_ATTR_STP_INSTANCE` with
+  `set_vlan_attribute`, the call `addVlanToStpInstance` already makes and
+  the DX010's SAI already takes, rather than as a create attribute,
+  which the legacy-TH SAI has never been seen to take. A VLAN the
+  chip refuses to hold is removed again and made on the next pass, never
+  left forwarding.
+- **`removeVlanFromStpInstance`** (`stporch.cpp` 165) returns a VLAN to the
+  holding instance, not the default one.
+- **StpOrch subscribes to the row.** A SET at run time makes the holding
+  instance; VLANs that exist stay where they are (l2d maps them as before).
+  A DEL, or any value but `enabled`, moves every held VLAN to the default
+  instance, then removes the holding instance and its STATE_DB field; a
+  refusal keeps the DEL queued with the VLANs held. The row's consumer is
+  served ahead of StpOrch's `allPortsReady` check.
+- **Without the row** nothing changes. StpOrch's constructor takes the
+  CONFIG_DB connector as a new last argument defaulting to none (no hold),
+  so the stpd container's path and the mock tests' constructions are as
+  before.
+
+The row is a table of its own with no YANG model. On the VS it stayed
+through `config save` and `config reload` (and every reboot and first boot
+below), and sonic-yang validated the config with it, listing it among the
+tables without a model. **A breakout is the exception**: `config interface
+breakout` asks "Do you wish to Continue?" for any table without a model
+(sonic-utilities `config/main.py`, `breakout_warnUser_extraTables`), and the
+driver's `</dev/null` answers it with an abort (tested on the VS against that
+function). The breakout's validation does not pass with the row, so the
+driver's breakout batch takes the row out right before the
+breakout and puts it back right after, as it does `learn_mode` (§11.12).
+With 0006 that releases any VLAN still held to the default instance for the
+breakout's few seconds (none once l2d has mapped them) and makes a new
+holding instance after. A YANG model in sonic-yang-models would remove the
+step; it is not built.
+
+**Kit sonic-swss 0007.** StpOrch asks for the default instance and the
+maximum number of instances in one call and keeps neither when it fails
+("StpOrch initialization failure"). The VS refuses that pair at every start
+(status -15), so `m_defaultStpId` was never set and every VLAN leaving its
+instance was refused (`SAI_STATUS_INVALID_PARAMETER`, retried on every
+pass): on the VS, stock or patched, l2d's spanning tree off never released a
+VLAN (560 refusals in one afternoon). 0007 starts the oid as null and asks
+for the default instance alone when the pair fails; the VS answers that.
+The DX010's SAI answers the pair (its STATE_DB has `max_stp_inst`), so
+0007 changes nothing there. Without it, 0006's release cannot be shown on
+the VS.
+
+#### 11.45.3 l2d and the driver
+
+Both work on an image with and without 0006.
+
+- **The driver** (`l2.go` `holdSteps`) writes the row and saves it whenever
+  l2d runs spanning tree, on any image (inert without the patch), after
+  l2d's start in the same batch. It removes the row, running and saved,
+  **before** l2d's new config and reload whenever l2d is not to run
+  spanning tree: the controller turns it off, the dead-man undid it, mstpd
+  is not there yet (a first boot without the mstpd binaries: its build
+  needs the network the hold would keep down), or `options.l2d: off`. The
+  wait in between (`holdGone`) is for orchagent's release.
+- **l2d** removes the row before it unmaps anything (`stp_down`: the
+  controller, `--teardown`, the dead-man), so its unmapping never puts a VLAN
+  into the holding instance with nothing left to place it; the dead-man also
+  saves, so a reboot does not hold the VLANs with spanning tree off. With its
+  spanning tree off it removes a row it finds (a boot whose saved row the
+  driver has not removed yet). The holding instance is not an orphan to
+  `repair_orphans` (the simulation caught that: it counted it as one), and
+  `unmap_instance` waits for a mapping that is not the holding instance (the
+  transient VLAN is born held).
+- **Read side.** collect.py's `asic_vlan_stp` reports a held VLAN as `held`,
+  not `own`, so a port batch still waits for l2d's mapping (`stpMapWait`,
+  which also leaves the holding instance out); the l2d section reports the
+  row, running and saved, and the published instance.
+
+**With the hold on and l2d absent the switch forwards nothing**, in-band
+management included. The on-switch bridge recovers by itself: it applies
+its stored push at start without the controller (on the VS its controller
+never answers at all), installs l2d, and l2d maps the VLANs. On the VS
+(test 2, l2d taken out of the new overlay) the deb came back with the first
+boot, the bridge resumed its stored push 34 s into the boot and installed
+l2d at 36 s, and l2d mapped Vlan4094 1.1 s later, after 14.8 s held. On the
+DX010 the bridge's first apply came four minutes after the ports on
+2026-12-03; with the hold that would be four minutes with nothing forwarded
+(the closed side, which Clint prefers), which is why the upgrade's carry
+(§11.45.1) matters as much as the hold.
+
+#### 11.45.4 Tests on the lab VS
+
+The VS (`contrib/sonic-image/vs-stp-hold/`, the kit's VS under KVM on the
+build VM) ran the bridge on itself from a deb of this branch, its stored
+push a captured DX010 push, its controller never answering. Its data plane
+is the kernel bridge, so it shows ASIC_DB's order, not Broadcom's STGs. The
+reduced timelines: `docs/fixtures/sonic-vs-igmp-202511.20261101-de9675d44/stp-hold-20261203.txt`
+(the image of 2026-11-01 with orchagent swapped in the swss container) and
+`docs/fixtures/sonic-vs-igmp-202511.20261203-0d916cddb/stp-hold-firstboot-20261203.txt`
+(first boots of the image built with 0006 and 0007, and of the one before).
+"In default" is how long a VLAN had a member while in the default
+instance; the VS has no link on any port.
+
+| # | Test | Result |
+|---|---|---|
+| 1 | A new image's first boot through `arm`, l2d carried | l2d started from systemd with swss and mapped Vlan4094 before the bridge had finished starting; the bridge's first reconcile changed nothing. Onto the image without 0006: 0.89 s in default. Onto the image with 0006 (the DX010's next install): held 1 ms after creation, its member joined held, mapped 0.52 s later: 0 s in default |
+| 2 | First boot with 0006 and the row, l2d not carried | the holding instance 7 s before Vlan4094; Vlan4094 held from creation for 14.8 s until the bridge had installed l2d: 0 s in default; the bridge recovered without a controller |
+| 3 | An ordinary reboot and a swss restart with 0006 | reboot: the holding instance 6.6 s before Vlan4094, held 9 ms after creation, mapped 0.32 s after its first member: 0 s in default. swss restart: 0 s (the image's own orchagent on the same VS: 2.4 s and 5.9 s) |
+| 4 | Spanning tree off, on, off through the driver | off: the row out (running and saved), the holding instance gone, then l2d's unmap to the default instance; on: l2d maps, then the row and a new holding instance; off again the same. Nothing left held. With 0006 alone the VS refused l2d's unmap (no default instance, hence 0007), and when the hold came back the retried unmap held the VLAN for 1.6 s until l2d mapped it again |
+| 5 | A VLAN made and removed at run time; the release; `config reload`; a breakout | run-time, the worst order: held 16 ms after creation, its member joined held, mapped, held again on unmapping, removed: 0 s in default (the image's own orchagent: 1.48 s). The release: removing the row moved a held VLAN to the default instance in 1 ms, then removed the holding instance; a held VLAN removed cleanly. `config reload`: the row kept, Vlan4094 born held, 0 s. A breakout: not run (the VS has no `platform.json`); its YANG step was run against the CLI's own function and stops for the row; the driver's take-out is fixture-tested |
+| 6 | The new driver and l2d on the image without 0006; the old l2d on the image with 0006 and no row | without 0006: the row written and saved, inert (no `hold_instance`), 1.48 s and 2.4 s in default as before; the old l2d (47107fc) with 0006 and no row: no holding instance, 0.24 s in default at run time: today's behaviour |
+| 7 | `go vet`, `go test`, the l2d simulation, `check-site-info.sh` | pass. The simulation: a boot with the hold (nothing in default), l2d absent for 240 s (OPEN 235 s on the blocking cage without the hold, none with it), spanning tree off with the row (nothing left held) |
+
+`go vet ./...` and `go test ./...` pass; the swss mock suite passes in the
+build host's bookworm slave (617 tests, `StpHoldTest`'s seven among them).
+Mutations: without `holdSteps` the driver tests fail; with the held state
+read as mapped the held-VLAN wait test fails; without the breakout's
+take-out the breakout test fails (the fixture models the prompt); the old
+l2d.py leaves both VLANs held and the row in place in the STP-off simulation.
+
+#### 11.45.5 On the DX010 (2026-12-03)
+
+The image with 0006 and 0007 (`igmp-202511.20261203-0d916cddb`) was
+installed the same night with Clint's OK: the bridge built from this branch
+first (the row written and saved, inert on the old image), then
+`sonic-upgrade.sh arm`, one reboot under the dead-man timer, `confirm`
+after the checks. The switch was away for four minutes.
+
+**The first boot, from orchagent's SAI recording.**
+`contrib/sonic-image/vs-stp-hold/stp-boot-order.py` reads
+`/var/log/swss/sairedis.rec` and prints, for the last boot in it, where
+each VLAN sat from its creation on; its output for this boot is
+`docs/fixtures/sonic-igmp-202511.20261203-0d916cddb/stp-boot-order-20261203.txt`
+(times UTC):
+
+| Time | Event |
+|---|---|
+| 08:43:57.27 | switch create |
+| 08:44:03.34 | the holding instance, with no VLAN yet |
+| 08:44:13.70, 08:44:14.96 | first port admin up, first link |
+| 08:44:16.47-.80 | the 13 VLANs created; each set to the holding instance 7-47 ms after its create, before its first member (the earliest member 08:44:16.82) |
+| 08:44:16 | l2d's first line (its unit started by systemd with swss, carried by `arm`) |
+| 08:44:33.97-34.28 | l2d's mapping: 13 instances, every STP port created blocking, each VLAN moved from the holding instance to its own |
+| 08:44:36.57 | the first STP port set forwarding in the chip |
+
+No VLAN member was created while its VLAN was in the default instance, and
+no VLAN with a member was in the default instance at any moment of the
+boot. The legacy-TH SAI took `SAI_VLAN_ATTR_STP_INSTANCE` on a VLAN with no
+member thirteen times without an error, and orchagent logged none. The
+chip's STG of a held VLAN (`bcmcmd "stg stp <n>"`) was not read: the hold
+lasted 18 s of a boot.
+
+After the boot: both aggregates up with every member selected, the switch
+the root with every up port designated, 13 VLANs in their own instances,
+the row running and saved, `hold_instance` published, CONFIG_DB equal to
+the one saved before the install across its 41 tables. One difference came
+and went: the image's first boot wrote `NTP|global` `src_intf=eth0`, and
+the bridge's first apply removed it and saved. The bridge's first reconcile
+changed nothing. `arm` had carried l2d, its unit and enable link, the
+`bridge-stp` hook, mstpd, mstpctl, the die-temperature helper and
+`/etc/sonic/disunified` into the new overlay unchanged.
+
+**Open: the links are silent while held, and the LAN still stormed for
+about 20-30 s when spanning tree released the ports.** The switch is one
+corner of a triangle of three switches, and while it is away the neighbour
+whose port toward it is normally the alternate port forwards on it. The
+sequence at this boot:
+
+- 08:44:15 the links came up. mstpd (started 08:44:16) took each port into
+  the bridge and started its timers, about 08:44:16-19, while every VLAN
+  was held.
+- 08:44:34 l2d mapped the VLANs: from here the chip follows mstpd.
+- 08:44:36-37 the edge ports forwarded. 08:44:39.33 an aggregate to a
+  fourth switch went learning and forwarding at once, as on that
+  neighbour's agreement.
+- 08:44:38.33 the triangle's two ports went learning, 08:44:40.33
+  forwarding: 20 s and 22 s after mstpd took them, the standard's timers
+  for a designated port that gets no agreement. That is 6 s after the
+  mapping.
+- From 08:44:40 the switch logged MAC moves between ports (until about
+  08:46:15) and topology changes (until 08:45:12). Since boot, one port of
+  the triangle had received 539 million frames, the aggregate to the third
+  switch had sent 539 million and received 201 million, and about 151
+  million had been flooded out of every other port. The rates were normal
+  at the next read; the length is an estimate from those counts.
+
+So the hold did its part (nothing forwarded before spanning tree decided),
+and the loop came after it: when the root's ports went forwarding, the
+neighbour still had both of its ports of the triangle forwarding and had
+answered the root's proposal on neither, though another neighbour answered
+within five seconds of the mapping. **Not known:** whether a BPDU passes,
+in either direction, a port whose VLANs are all in the holding instance (a
+port with no STP port in an instance is disabled there, §11.44.1; the VS's
+kernel bridge cannot show what the chip does with a trapped or a
+CPU-sent frame on such a port); and when the neighbour first saw a BPDU
+from the switch (its log was not read). What is certain is that mstpd's
+forward-delay timers ran through the 16 s of the hold, so only 6 s of them
+were left when the chip began to follow mstpd.
+
+Candidates, none built: (1) l2d hands a port to mstpd only at the mapping,
+or restarts mstpd's port there, so the timers run on a port that can send
+and receive; (2) the hold keeps every port present and blocking in the
+holding instance instead of absent, if a blocking port passes BPDUs where
+an absent one does not; (3) the data ports stay admin-down until l2d has
+mapped. Until one is built and shown, **a reboot of a switch that is the
+root of a triangle is expected to repeat the storm**: the same exposure as
+before 0006 at the moment of release, in place of minutes of an open
+default instance.
 
 ## 12. The bridge on the switch itself (2026-11-02)
 

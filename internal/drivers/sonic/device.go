@@ -241,6 +241,14 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 	if st != nil && !st.stpFeature {
 		c.l2SetSTP(d)
 		c.l2SetDot1X(d, nasAddr(c.CurrentAddress()))
+		if d.Dot1X != nil && d.Dot1X.Enabled && d.Dot1X.FallbackVLAN > 0 {
+			// The Unauthorized VLAN (switch.dot1x.guest_vlan, 11.0.104): a
+			// host not admitted would go there with its port open. Not
+			// built: MAC authentication sees a host's first frame only on a
+			// port that traps unknown sources, which an open port does not
+			// (docs/drivers/sonic.md §11.26.16).
+			c.warnOnce(fmt.Sprintf("dot1x guest %d", d.Dot1X.FallbackVLAN), "802.1X's Unauthorized VLAN (VLAN %d) is not applied: a host that is not admitted stays out of every VLAN (docs/drivers/sonic.md §11.26.16)", d.Dot1X.FallbackVLAN)
+		}
 		m, err = c.applyL2(ctx)
 		n += m
 		if err != nil {

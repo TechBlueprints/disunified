@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"reflect"
 	"slices"
@@ -148,7 +149,24 @@ type l2Dot1X struct {
 	// (the push's dot1x.idle_timeout): a host admitted by its MAC address
 	// and silent that long must authenticate again (§11.26.8).
 	IdleTimeout map[string]int `json:"idle_timeout,omitempty"`
+	// HoldVLAN, AnchorVLAN and VLANs: 802.1X's reserved VLANs and, for
+	// each interface CONFIG_DB holds in the hold VLAN, the VLANs the
+	// controller gives it (§11.26.15); l2d moves an admitted port into them
+	// at run time. Absent (0, nil) with options.dot1x_hold_vlan off: l2d
+	// then moves nothing, as before 2026-12-01. NativeVLAN is the stand-in
+	// for UniFi's VLAN 1 (a RADIUS-assigned VLAN 1 is it), DynVLAN the
+	// push's switch.dot1x.dynvlan (a VLAN in an Access-Accept places the
+	// host, §11.26.16).
+	HoldVLAN   int                  `json:"hold_vlan,omitempty"`
+	AnchorVLAN int                  `json:"anchor_vlan,omitempty"`
+	NativeVLAN int                  `json:"native_vlan,omitempty"`
+	DynVLAN    bool                 `json:"dynvlan,omitempty"`
+	VLANs      map[string]heldVLANs `json:"vlans,omitempty"`
 }
+
+// eapPorts: a port takes 802.1X hosts (every authenticating mode does; a
+// MAC Address port too, beside its MAC-authenticated ones).
+func (d *l2Dot1X) eapPorts() bool { return d.authenticates() }
 
 // authenticates: a port runs an authenticator (a force-authorised or
 // force-unauthorised one needs none, so hostapd is built only for these).
@@ -178,6 +196,10 @@ type l2Inst struct {
 	// capture from before 802.1X (§11.26), which claims nothing for it.
 	Hostapd      *string `json:"hostapd"`
 	HostapdBuild string  `json:"hostapd_build"` // as Build, for hostapd
+	// HostapdVLAN: the installed hostapd reads a RADIUS-assigned VLAN (the
+	// build's marker, hostapdVLANMarker; §11.26.16); nil in a capture from
+	// before 2026-12-01.
+	HostapdVLAN *bool `json:"hostapd_vlan"`
 	// Dot1XSecret: the RADIUS secrets file exists (dot1xSecretPath; never
 	// read); nil in a capture from before 2026-11-15.
 	Dot1XSecret *bool   `json:"dot1x_secret"`
@@ -187,7 +209,93 @@ type l2Inst struct {
 	Docker      bool    `json:"docker"`
 	STPState    string  `json:"stp_state"`
 	Conf        *l2Conf `json:"conf"`
-	present     bool    // the section was in the capture
+	// Hold is the VLAN hold (§11.45); nil in a capture from before it.
+	Hold    *l2Hold `json:"hold"`
+	present bool    // the section was in the capture
+}
+
+// l2Hold is CONFIG_DB STP_EXTERNAL|GLOBAL's hold, running and saved, and the
+// holding instance orchagent publishes (STATE_DB STP_TABLE|GLOBAL
+// hold_instance): only an image with the kit's sonic-swss 0006 does, and only
+// while the hold is on. On an image without the patch the row is inert.
+type l2Hold struct {
+	Running  string `json:"running"`
+	Saved    string `json:"saved"`
+	Instance string `json:"instance"`
+}
+
+func (h *l2Hold) present() bool { return h != nil && (h.Running == "enabled" || h.Saved == "enabled") }
+func (h *l2Hold) complete() bool {
+	return h != nil && h.Running == "enabled" && h.Saved == "enabled"
+}
+
+// The VLAN hold (docs/drivers/sonic.md §11.45). While disunified-l2d runs
+// spanning tree, CONFIG_DB says so, and an image with sonic-swss 0006 creates
+// every VLAN in an STP instance where no port forwards until l2d maps it, and
+// returns an unmapped VLAN there rather than to the default instance, where
+// every port forwards. It is in the saved config, so orchagent has it before
+// its first VLAN at a boot. It goes (running and saved) before l2d lets the
+// VLANs go when spanning tree goes off, or they would stay held with nothing
+// to place them: orchagent moves every held VLAN to the default instance
+// when the row goes.
+const (
+	holdSet    = "sudo sonic-db-cli CONFIG_DB HSET 'STP_EXTERNAL|GLOBAL' hold enabled >/dev/null"
+	holdDel    = "sudo sonic-db-cli CONFIG_DB DEL 'STP_EXTERNAL|GLOBAL' >/dev/null"
+	holdGone   = "for i in $(seq 50); do [ -z \"$(sonic-db-cli STATE_DB HGET 'STP_TABLE|GLOBAL' hold_instance)\" ] && break; sleep 0.1; done"
+	configSave = "sudo config save -y >/dev/null"
+	// A port batch's breakout takes the running row out and puts it back
+	// (breakout.go): the batch ends in its own save.
+	holdOutCommand  = "sonic-db-cli CONFIG_DB del 'STP_EXTERNAL|GLOBAL'"
+	holdBackCommand = "sonic-db-cli CONFIG_DB hset 'STP_EXTERNAL|GLOBAL' hold enabled"
+)
+
+// holdSteps are the batch's writes for the hold: pre before l2d's config and
+// restart (the removal, so l2d never lets a VLAN go into the holding
+// instance), post after them (the write, once l2d runs to place the VLANs).
+// Nothing for a capture without the section.
+func holdSteps(h *l2Hold, on bool) (pre, post []string) {
+	if h == nil {
+		return nil, nil
+	}
+	switch {
+	case on && !h.complete():
+		if h.Running != "enabled" {
+			post = append(post, holdSet)
+		}
+		post = append(post, configSave)
+	case !on && h.present():
+		if h.Running == "enabled" {
+			pre = append(pre, holdDel)
+			if h.Instance != "" {
+				pre = append(pre, holdGone)
+			}
+		}
+		pre = append(pre, configSave)
+	}
+	return pre, post
+}
+
+// releaseHold removes the hold alone, where l2d is not to run spanning tree
+// and the rest of applyL2 has nothing to write.
+func (c *Collector) releaseHold(ctx context.Context, in l2Inst, why string) (int, error) {
+	pre, _ := holdSteps(in.Hold, false)
+	if len(pre) == 0 {
+		return 0, nil
+	}
+	c.Log.Printf("sonic apply l2: VLAN hold off (%s)", why)
+	if _, err := c.run(ctx, l2Command, "set -e\n"+strings.Join(pre, "\n")+"\n"); err != nil {
+		return 0, fmt.Errorf("sonic apply l2: remove the VLAN hold: %w", err)
+	}
+	c.mu.Lock()
+	if c.state != nil && c.state.l2.Hold != nil {
+		next := c.state.clone()
+		h := *next.l2.Hold
+		h.Running, h.Saved, h.Instance = "", "", ""
+		next.l2.Hold = &h
+		c.state = next
+	}
+	c.mu.Unlock()
+	return 1, nil
 }
 
 func parseL2Inst(body string) l2Inst {
@@ -238,7 +346,12 @@ type l2Want struct {
 	dot1xSet     bool
 	dot1xOn      bool
 	dot1xServers []devicemodel.RADIUSServer
-	nasIP        string
+	dot1xDyn     bool
+	// dot1xHold, dot1xAnchor, dot1xNative and dot1xVLANs: l2Dot1X's, as
+	// l2SetPorts last took them from the Collector (0 = no hold VLAN).
+	dot1xHold, dot1xAnchor, dot1xNative int
+	dot1xVLANs                          map[string]heldVLANs
+	nasIP                               string
 	// secretWritten is the sha256 of the secrets file this bridge last
 	// wrote (kept in memory only: nothing readable on the switch derives
 	// from a secret); "" = not written since the bridge started.
@@ -292,6 +405,17 @@ func (w *l2Want) conf() l2Conf {
 		}
 		for _, s := range w.dot1xServers {
 			d.Servers = append(d.Servers, l2RADIUS{IP: s.Addr, Port: s.Port})
+		}
+		if w.dot1xHold > 0 {
+			d.HoldVLAN, d.AnchorVLAN, d.NativeVLAN, d.DynVLAN = w.dot1xHold, w.dot1xAnchor, w.dot1xNative, w.dot1xDyn
+			for n, m := range ports {
+				if h, ok := w.dot1xVLANs[n]; ok && devicemodel.Dot1XMode(m).Closed() {
+					if d.VLANs == nil {
+						d.VLANs = map[string]heldVLANs{}
+					}
+					d.VLANs[n] = h
+				}
+			}
 		}
 		c.Dot1X = d
 	}
@@ -353,6 +477,7 @@ func (c *Collector) l2SetDot1X(d devicemodel.DeviceDesired, nasIP string) {
 	c.l2.dot1xSet = true
 	c.l2.dot1xOn = d.Dot1X.Enabled && len(d.Dot1X.Servers) > 0
 	c.l2.dot1xServers = append([]devicemodel.RADIUSServer(nil), d.Dot1X.Servers...)
+	c.l2.dot1xDyn = d.Dot1X.DynVLAN
 	c.l2.nasIP = nasIP
 }
 
@@ -450,6 +575,8 @@ func (c *Collector) l2SetPorts(desired []devicemodel.PortDesired, st *swState) {
 	}
 	c.l2.portsSet, c.l2.ports, c.l2.guard, c.l2.macLock = true, ports, guard, lock
 	c.l2.dot1x, c.l2.dot1xIdle = dot1xPorts(desired, c.ifnames, st)
+	c.l2.dot1xHold, c.l2.dot1xAnchor = c.dot1xHold()
+	c.l2.dot1xNative, c.l2.dot1xVLANs = c.NativeVLAN, maps.Clone(c.dot1xVLANs)
 	c.l2.storm = stormWatched(desired, st.psample)
 }
 
@@ -491,6 +618,9 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 			}
 			c.warnOnce("l2 cannot", "sonic: spanning tree, BPDU guard, loop protection or MAC locking requested, but this image has no STP daemon (no FEATURE|stp) and %s; not written (a MAC Address Filter is still enforced, its violations go uncounted)", why)
 		}
+		if in.present {
+			return c.releaseHold(ctx, in, "disunified-l2d cannot run here")
+		}
 		return 0, nil
 	}
 	if !w.stpSet || !w.portsSet {
@@ -499,7 +629,7 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 	want := w.conf()
 	need := want.STP.Enabled || want.LoopGuard.Enabled || w.storm || want.MacLock != nil || want.Dot1X != nil
 	if !need && in.Conf == nil {
-		return 0, nil // nothing wanted, nothing installed
+		return c.releaseHold(ctx, in, "nothing for disunified-l2d to run") // nothing wanted, nothing installed
 	}
 	if in.Conf != nil && in.Conf.Deadman != "" {
 		if in.Conf.Deadman != w.deadmanSeen {
@@ -537,10 +667,23 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 			started = 1
 		}
 		if !want.LoopGuard.Enabled && !w.storm && want.MacLock == nil && want.Dot1X == nil && in.Conf == nil {
-			return started, nil // installed once mstpd is there
+			// installed once mstpd is there; until then no VLAN may be held
+			// (a new image's first boot without the mstpd binaries: the
+			// build needs the network the hold would keep down)
+			n, err := c.releaseHold(ctx, in, "no mstpd yet")
+			return started + n, err
 		}
 	}
-	if want.Dot1X.authenticates() && in.hostapd() == "" {
+	// A RADIUS-assigned VLAN needs a hostapd that reads it (§11.26.16): one
+	// built before 2026-12-01 (CONFIG_NO_VLAN) admits an 802.1X host to the
+	// port's own VLANs whatever its accept names, so l2d refuses 802.1X hosts
+	// there until it is rebuilt (MAC Address hosts are l2d's own).
+	stale := want.Dot1X != nil && want.Dot1X.DynVLAN && want.Dot1X.eapPorts() && in.hostapd() != "" &&
+		in.HostapdVLAN != nil && !*in.HostapdVLAN
+	if stale {
+		c.warnOnce("dot1x hostapd vlan", "sonic: the switch's hostapd was built without VLAN parsing and the RADIUS profile assigns VLANs; rebuilding it (802.1X hosts are refused until then; MAC Address hosts are not affected)")
+	}
+	if want.Dot1X.authenticates() && (in.hostapd() == "" || stale) {
 		// The ports stay closed (CONFIG_DB learn_mode drop, the plan's);
 		// nobody is admitted until hostapd is there.
 		switch {
@@ -564,7 +707,8 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 		}
 	}
 
-	var steps []string
+	holdPre, holdPost := holdSteps(in.Hold, want.STP.Enabled)
+	steps := append([]string(nil), holdPre...)
 	files := []struct{ path, mode, body string }{
 		{l2dPath, "0755", l2dScript},
 		{bridgeSTP, "0755", bridgeSTPScript},
@@ -618,10 +762,25 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 	case confChanged || secretChanged:
 		steps = append(steps, "sudo systemctl reload disunified-l2d")
 	}
+	steps = append(steps, holdPost...)
 	if len(steps) == 0 {
 		return started, nil
 	}
-	c.Log.Printf("sonic apply l2: %s", l2Summary(in, want, confChanged || secretChanged, arm))
+	hold := ""
+	switch {
+	case len(holdPost) > 0:
+		hold = "VLAN hold on"
+	case len(holdPre) > 0:
+		hold = "VLAN hold off"
+	}
+	summary := hold
+	if len(steps) > len(holdPre)+len(holdPost) {
+		summary = l2Summary(in, want, confChanged || secretChanged, arm)
+		if hold != "" {
+			summary += "; " + hold
+		}
+	}
+	c.Log.Printf("sonic apply l2: %s", summary)
 	if _, err := c.run(ctx, l2Command, "set -e\n"+strings.Join(steps, "\n")+"\n"); err != nil {
 		return 0, fmt.Errorf("sonic apply l2: %w", err)
 	}
@@ -642,6 +801,15 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 		}
 		if arm {
 			next.l2.Deadman = "active"
+		}
+		if next.l2.Hold != nil && (len(holdPre) > 0 || len(holdPost) > 0) {
+			h := *next.l2.Hold
+			if len(holdPost) > 0 {
+				h.Running, h.Saved = "enabled", "enabled"
+			} else {
+				h.Running, h.Saved, h.Instance = "", "", ""
+			}
+			next.l2.Hold = &h
 		}
 		c.state = next
 	}
@@ -783,6 +951,11 @@ func mstpdBuildHostScript() string {
 // hostapdVersion is the upstream release build-hostapd.sh fetches.
 const hostapdVersion = "2.11"
 
+// hostapdVLANMarker is installed beside a hostapd built with VLAN parsing
+// (build-hostapd.sh since 2026-12-01; l2d reads it too). The root file
+// system, like the binary: an image install takes both.
+const hostapdVLANMarker = "/usr/local/lib/disunified/hostapd.vlan"
+
 // hostapdBuildHostScript starts hostapd's build as mstpdBuildHostScript
 // starts mstpd's (collect.py: l2d.hostapd, l2d.hostapd_build).
 func hostapdBuildHostScript() string {
@@ -790,13 +963,22 @@ func hostapdBuildHostScript() string {
 	b.WriteString("set -e\n")
 	fmt.Fprintf(&b, "sudo mkdir -p %s\n", hostapdBuildIn)
 	b.WriteString(installFile(hostapdBuildIn+"/build.sh", "0755", buildHostapdScript) + "\n")
-	host := strings.Join([]string{
+	b.WriteString(installFile(hostapdBuildIn+"/host.sh", "0755", hostapdHostSh()) + "\n")
+	b.WriteString("sudo systemd-run --quiet --collect --unit=disunified-hostapd-build /bin/sh " + hostapdBuildIn + "/host.sh\n")
+	return b.String()
+}
+
+// hostapdHostSh is the build's host side: the container, the install of the
+// binaries and the VLAN marker, the status the collector reads.
+func hostapdHostSh() string {
+	return strings.Join([]string{
 		"#!/bin/sh",
 		"# disunified: builds hostapd for this switch (docs/drivers/sonic.md 11.26)",
 		"d=" + hostapdBuildIn,
 		"echo running > $d/status",
 		"if docker run --rm --network host -v $d:/out " + alpineImage + " sh /out/build.sh > $d/build.log 2>&1 &&",
-		"   install -m 0755 $d/hostapd $d/hostapd_cli /usr/local/sbin/; then",
+		"   install -m 0755 $d/hostapd $d/hostapd_cli /usr/local/sbin/ &&",
+		"   install -D -m 0644 $d/hostapd.vlan " + hostapdVLANMarker + "; then",
 		"  echo ok > $d/status",
 		"else",
 		"  echo \"failed: $(tail -n 1 $d/build.log)\" > $d/status",
@@ -804,9 +986,6 @@ func hostapdBuildHostScript() string {
 		"docker rmi " + alpineDigestRef + " >/dev/null 2>&1 || true",
 		"",
 	}, "\n")
-	b.WriteString(installFile(hostapdBuildIn+"/host.sh", "0755", host) + "\n")
-	b.WriteString("sudo systemd-run --quiet --collect --unit=disunified-hostapd-build /bin/sh " + hostapdBuildIn + "/host.sh\n")
-	return b.String()
 }
 
 // alpineImage is the build container, pinned by digest; alpineDigestRef is

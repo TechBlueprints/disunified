@@ -1,0 +1,139 @@
+# The run-time VLAN move of radius-vlan spec 4.1 on the lab VS (docs/drivers/sonic.md §11.26.15),
+# 2026-12-01. Image igmp-202511.20261101-de9675d44 under KVM on the build VM; disunified-l2d of
+# this branch's base running RSTP; host namespace h behind Ethernet8 (eth3), a LAN namespace behind
+# Ethernet16 (eth5: Vlan4094 untagged = Default, Vlan200 tagged). CONFIG_DB keeps Ethernet8 an
+# untagged member of Vlan4093 (the hold VLAN) throughout; every move is APPL_DB VLAN_MEMBER_TABLE
+# through ProducerStateTable plus the kernel bridge (`bridge vlan` in the swss container).
+# Rig: contrib/sonic-image/vs-dot1x-move/ (move.py samples ASIC_DB every 10 ms and prints each
+# change; state.py prints CONFIG_DB, APPL_DB, ASIC_DB and kernel; probe.sh pings h from the LAN in
+# Default and in VLAN 200 and counts the ARP h hears). The VS's data plane is the kernel bridge, so a
+# ping shows the kernel half; the chip half is ASIC_DB (pvid = SAI_PORT_ATTR_PORT_VLAN_ID).
+#
+# A: adding the new untagged member first sets the PVID, then the old untagged member's removal
+#    resets it to 1 (portsorch removeVlanMember): a chip would drop the host's untagged frames.
+# B: the old member out first empties the port, and portsorch removes its bridge port (its STP
+#    ports, an FDB flush); the next add makes a new one. l2d's next pass saw "ASIC lost STP ports"
+#    and rewrote every state, which made StpOrch create a member-less bridge port first (1.17 s).
+#    A static FDB entry or an isolation group on the port would have refused the removal after
+#    portsorch set the bridge port admin down, and the next add reuses it down (§11.18.2, §11.40).
+# C: a transient tagged member of an anchor VLAN (Vlan4092, no other member) first: the bridge
+#    port and its STP ports stay, the PVID is the new untagged VLAN's, about 30 ms in ASIC_DB.
+# Events after C: nothing undid the move but the swss restart, which rebuilt APPL_DB from CONFIG_DB
+# and left the port in the hold VLAN alone (the closed side).
+
+# start: Ethernet8 untagged in Vlan4093 (the hold VLAN) in CONFIG_DB
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=00060c learn=HW/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+lan->h Default ping fail, VLAN200 ping fail; h heard ARP Default=0 VLAN200=0; frames heard 1
+
+# A. in-first: Vlan200 untagged in, then Vlan4093 out
+  0.002 pvid=4093 bp=00060c members=4093u stp_ports=4
+  0.053 -- APPL_DB SET Vlan200:Ethernet8 untagged
+  0.056 pvid=4093 bp=00060c members=200u,4093u stp_ports=4
+  0.069 pvid=200 bp=00060c members=200u,4093u stp_ports=4
+  0.564 -- APPL_DB DEL Vlan4093:Ethernet8
+  0.568 pvid=200 bp=00060c members=200u stp_ports=4
+  0.581 pvid=1 bp=00060c members=200u stp_ports=4
+  2.222 -- kernel: 200 pvid untagged, 4093 out
+    cfg=Vlan4093u appl=Vlan200u asic_members=200u pvid=1 bp=00060c learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200pu
+
+# back to the hold, out-first
+  0.003 pvid=1 bp=00060c members=200u stp_ports=4
+  0.056 -- APPL_DB DEL Vlan200:Ethernet8
+  0.062 pvid=1 bp=00060c members= stp_ports=4
+  0.073 pvid=1 bp=none members= stp_ports=0
+  1.502 pvid=1 bp=000621 members= stp_ports=4
+  1.567 -- APPL_DB SET Vlan4093:Ethernet8 untagged
+  1.571 pvid=1 bp=000621 members=4093u stp_ports=4
+  1.583 pvid=4093 bp=000621 members=4093u stp_ports=4
+  3.253 -- kernel: 4093 pvid untagged, 200 out
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000621 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+
+# B. out-first: Vlan4093 out, then Vlan200 untagged in
+  0.003 pvid=4093 bp=000621 members=4093u stp_ports=4
+  0.050 -- APPL_DB DEL Vlan4093:Ethernet8
+  0.055 pvid=4093 bp=000621 members= stp_ports=4
+  0.067 pvid=1 bp=none members= stp_ports=0
+  1.173 pvid=1 bp=000627 members= stp_ports=4
+  1.562 -- APPL_DB SET Vlan200:Ethernet8 untagged
+  1.566 pvid=1 bp=000627 members=200u stp_ports=4
+  1.579 pvid=200 bp=000627 members=200u stp_ports=4
+  3.236 -- kernel: 200 pvid untagged, 4093 out
+    cfg=Vlan4093u appl=Vlan200u asic_members=200u pvid=200 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200pu
+
+# C. anchored, to the hold: Vlan4092 tagged in, Vlan200 out, Vlan4093 untagged in, Vlan4092 out
+  0.005 pvid=200 bp=000627 members=200u stp_ports=4
+  0.054 -- APPL_DB SET Vlan4092:Ethernet8 tagged (anchor)
+  0.067 pvid=200 bp=000627 members=200u,4092t stp_ports=4
+  0.067 -- APPL_DB DEL Vlan200:Ethernet8
+  0.078 pvid=1 bp=000627 members=4092t stp_ports=4
+  0.079 -- APPL_DB SET Vlan4093:Ethernet8 untagged
+  0.090 pvid=4093 bp=000627 members=4092t,4093u stp_ports=4
+  0.091 -- APPL_DB DEL Vlan4092:Ethernet8 (anchor)
+  0.095 pvid=4093 bp=000627 members=4093u stp_ports=4
+  0.731 -- kernel moved
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+lan->h Default ping fail, VLAN200 ping fail; h heard ARP Default=0 VLAN200=0; frames heard 1
+
+# C. anchored, to Vlan200 untagged
+  0.003 pvid=4093 bp=000627 members=4093u stp_ports=4
+  0.051 -- APPL_DB SET Vlan4092:Ethernet8 tagged (anchor)
+  0.055 pvid=4093 bp=000627 members=4092t,4093u stp_ports=4
+  0.055 -- APPL_DB DEL Vlan4093:Ethernet8
+  0.067 pvid=1 bp=000627 members=4092t stp_ports=4
+  0.067 -- APPL_DB SET Vlan200:Ethernet8 untagged
+  0.079 pvid=200 bp=000627 members=200u,4092t stp_ports=4
+  0.079 -- APPL_DB DEL Vlan4092:Ethernet8 (anchor)
+  0.082 pvid=200 bp=000627 members=200u stp_ports=4
+  0.729 -- kernel moved
+    cfg=Vlan4093u appl=Vlan200u asic_members=200u pvid=200 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200pu
+lan->h Default ping fail, VLAN200 ping ok; h heard ARP Default=0 VLAN200=1; frames heard 7
+
+# C. anchored, to Vlan4094 untagged + Vlan200 tagged
+  0.002 pvid=200 bp=000627 members=200u stp_ports=4
+  0.052 -- APPL_DB SET Vlan4092:Ethernet8 tagged (anchor)
+  0.056 pvid=200 bp=000627 members=200u,4092t stp_ports=4
+  0.057 -- APPL_DB DEL Vlan200:Ethernet8
+  0.068 pvid=1 bp=000627 members=4092t stp_ports=4
+  0.068 -- APPL_DB SET Vlan4094:Ethernet8 untagged, Vlan200 tagged
+  0.079 pvid=4094 bp=000627 members=200t,4092t,4094u stp_ports=4
+  0.080 -- APPL_DB DEL Vlan4092:Ethernet8 (anchor)
+  0.083 pvid=4094 bp=000627 members=200t,4094u stp_ports=4
+  0.739 -- kernel moved
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+lan->h Default ping ok, VLAN200 ping fail; h heard ARP Default=1 VLAN200=3; frames heard 10
+
+# events
+start
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+1 vlanmgrd: VLAN|Vlan200 mtu 1500 (CONFIG_DB)
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+2 vlanmgrd: VLAN|Vlan4094 and Vlan4093 mtu 1500
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+3 vlanmgrd: another port (Ethernet12) added to Vlan200 and Vlan4093, then removed
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+4 portmgrd: PORT|Ethernet8 description and mtu (CONFIG_DB)
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+5 a new VLAN (config vlan add 300)
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR,FOR kernel=200t,4094pu
+6 config save -y
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR,FOR kernel=200t,4094pu
+7 link flap (eth3 down 3 s, up)
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR,FOR kernel=200t,4094pu
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR,FOR kernel=200t,4094pu
+8 l2d restart
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR,FOR kernel=200t,4094pu
+9 l2d stop 10 s, start
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR,FOR kernel=200t,4094pu
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR,FOR kernel=200t,4094pu
+10 the VLAN 300 removed
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+3 vlanmgrd: another port (Ethernet12) added to Vlan200 tagged and Vlan4093 untagged, then removed
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+3b Ethernet12 untagged in Vlan4094 and out
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+    cfg=Vlan4093u appl=Vlan200t,Vlan4094u asic_members=200t,4094u pvid=4094 bp=000627 learn=HW/true stp=FOR,FOR,FOR,FOR kernel=200t,4094pu
+11 swss restart
+    cfg=Vlan4093u appl=Vlan4093u asic_members=4093u pvid=4093 bp=00060b learn=HW/true stp=FOR,FOR,FOR,FOR kernel=4093pu
+lan->h Default ping fail, VLAN200 ping fail; h heard ARP Default=0 VLAN200=0; frames heard 1

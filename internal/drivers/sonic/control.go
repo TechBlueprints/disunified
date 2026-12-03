@@ -3,6 +3,7 @@ package sonic
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -41,10 +42,24 @@ type op struct {
 }
 
 type plan struct {
-	sim    *swState
-	ports  map[int]devicemodel.Port
-	native int
-	site   []int // SONiC VLAN ids "Allow All" tags, from EnsureVLANs
+	// hold and anchor: 802.1X's reserved VLANs while the device's 802.1X
+	// is on (Collector.dot1xHold; 0 = off, §11.26.15). A port in a closing
+	// mode is an untagged member of hold and of nothing else in CONFIG_DB;
+	// the VLANs the controller gives it are recorded in dot1xVLANs for
+	// disunified-l2d, which moves an admitted port into them at run time.
+	hold, anchor int
+	// laneModes: each interface's 802.1X mode as the device's last port
+	// push set it (a lane plan's own push carries none: the cage's).
+	laneModes  map[string]string
+	dot1xVLANs map[string]heldVLANs
+	// heldRec: Collector.dot1xVLANs as this plan started (an owned cage's
+	// lanes go back to them when its 802.1X opens, §11.26.15).
+	heldRec map[string]heldVLANs
+	optHold int // options.dot1x_hold_vlan, on or off
+	sim     *swState
+	ports   map[int]devicemodel.Port
+	native  int
+	site    []int // SONiC VLAN ids "Allow All" tags, from EnsureVLANs
 	// routed are the VLANs of the networks the switch routes (the last
 	// push's switch.routing_interface), which switch.vlan.* -- site --
 	// does not list while no port carries them (§11.29.1): their MTU
@@ -201,6 +216,9 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 		}
 	}
 	native := c.NativeVLAN
+	hold, anchor := c.dot1xHold()
+	laneModes := maps.Clone(c.l2.dot1x)
+	heldRec := maps.Clone(c.dot1xVLANs)
 	lanes := c.lanes[cage]
 	down := c.cageDown[cage]
 	unread := cage > 0 && c.laneLayouts[cage] != c.laneLayoutsLast[cage]
@@ -227,7 +245,7 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 		autoJoin[k] = v
 	}
 	c.mu.Unlock()
-	pl := &plan{sim: st.clone(), ports: map[int]devicemodel.Port{}, native: c.NativeVLAN, site: site, routed: routed, mtuScopes: scopes, changed: map[int]bool{}, own: map[int]bool{}, controllerOnly: controllerOnly, owned: map[int]bool{}, layout: map[int]bool{}, autoSplit: autoSplit, autoJoin: autoJoin}
+	pl := &plan{hold: hold, anchor: anchor, laneModes: laneModes, heldRec: heldRec, optHold: c.Dot1XHoldVLAN, dot1xVLANs: map[string]heldVLANs{}, sim: st.clone(), ports: map[int]devicemodel.Port{}, native: c.NativeVLAN, site: site, routed: routed, mtuScopes: scopes, changed: map[int]bool{}, own: map[int]bool{}, controllerOnly: controllerOnly, owned: map[int]bool{}, layout: map[int]bool{}, autoSplit: autoSplit, autoJoin: autoJoin}
 	if pushed != nil {
 		// As EnsureVLANs would leave it: the list (the native stand-in
 		// out) and every VLAN in it on the switch -- in the plan's copy.
@@ -248,6 +266,10 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 			}
 		}
 		sort.Ints(pl.site)
+	}
+	if hold > 0 {
+		// As ApplyPorts leaves it before the plan runs (ensureDot1XVLANs).
+		pl.sim.vlans[hold], pl.sim.vlans[anchor] = true, true
 	}
 	pl.bridgeWait = st.l2mcKnown && st.l2mcFeature == "enabled" && !fixed
 	if cage == 0 {
@@ -316,6 +338,10 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 			pl.note("port %d: VLAN %d is this switch's native_vlan (UniFi's VLAN 1 is Vlan%d here); port not written -- set options.native_vlan to an id no UniFi network uses", d.Index, bad, pl.native)
 			continue
 		}
+		if bad := pl.reserved(d); bad != 0 {
+			pl.note("port %d: VLAN %d is one of the two VLANs 802.1X reserves on this switch (the hold VLAN %d and the anchor %d, docs/drivers/sonic.md §11.26.15); port not written -- set options.dot1x_hold_vlan and dot1x_anchor_vlan to ids no UniFi network uses", d.Index, bad, pl.hold, pl.anchor)
+			continue
+		}
 		switch {
 		case pl.laneCage > 0 && d.Routed:
 			pl.note("lane %d of cage %d: a routed lane is not something this driver writes; its VLANs are left as they are", d.Index, pl.laneCage)
@@ -356,7 +382,22 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 			continue // VLANs live on the PortChannel; a mirror destination has none
 		}
 		if pl.owned[d.Index] {
-			continue // the lane switch's
+			// The lane switch's VLANs, but the cage's 802.1X: a closing
+			// method holds every lane at once, before the lane switch's
+			// next push (which records the lanes' own VLANs for l2d).
+			for _, lane := range lanesOf(pl.ports[d.Index]) {
+				if pl.foreignLAG(lane, "") || pl.sim.lagOf(lane) != "" {
+					continue
+				}
+				if pl.hold > 0 && d.Dot1X.Closed() && !d.Routed {
+					pl.syncWant(d.Index, lane, false, map[int]bool{pl.hold: false})
+				} else if h, ok := pl.heldRec[lane]; ok && pl.inHoldOf(lane, h) {
+					// opened: back to the lane switch's VLANs at once, not
+					// at its next push
+					pl.syncWant(d.Index, lane, false, h.want())
+				}
+			}
+			continue
 		}
 		lanes := lanesOf(pl.ports[d.Index])
 		if d.Routed && len(lanes) > 1 {
@@ -366,6 +407,10 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 		for _, lane := range lanes {
 			if pl.foreignLAG(lane, "") {
 				continue // its VLANs are its PortChannel's, which this plan does not own
+			}
+			if pl.held(d, lane) {
+				pl.syncHeld(d.Index, lane, d)
+				continue
 			}
 			pl.syncVLANs(d.Index, lane, d)
 		}
@@ -535,6 +580,20 @@ func (c *Collector) mtuScopes(cage int) []mtuScope {
 		out = append(out, mtuScope{cage: idx, want: c.mtuWant[idx], ids: ids})
 	}
 	return out
+}
+
+// reserved: a desired port that names one of 802.1X's reserved VLANs
+// (the hold or the anchor) while they are in use; 0 = none.
+func (pl *plan) reserved(d devicemodel.PortDesired) int {
+	if !d.VLANSet || pl.hold == 0 {
+		return 0
+	}
+	for _, v := range append([]int{d.NativeVLAN}, d.TaggedVLANs...) {
+		if v == pl.hold || v == pl.anchor {
+			return v
+		}
+	}
+	return 0
 }
 
 // collides: the native-id hazard of §5.2a. A desired port that names
@@ -887,7 +946,13 @@ func (pl *plan) syncVLANs(idx int, iface string, d devicemodel.PortDesired) {
 	if !ok {
 		return
 	}
-	if !d.Routed && len(want) > 0 && pl.sim.routerIface(iface) {
+	pl.syncWant(idx, iface, d.Routed, want)
+}
+
+// syncWant brings an interface's memberships to want (SONiC id ->
+// tagged), as syncVLANs describes.
+func (pl *plan) syncWant(idx int, iface string, routed bool, want map[int]bool) {
+	if !routed && len(want) > 0 && pl.sim.routerIface(iface) {
 		// `config vlan member add` refuses a router interface ("is a
 		// router interface!"), which under set -e would fail the batch: a
 		// routed port returning to switching keeps its VLANs off until
@@ -1420,6 +1485,9 @@ func (c *Collector) ApplyPorts(ctx context.Context, desired []devicemodel.PortDe
 		return 0, fmt.Errorf("sonic apply: %w", err)
 	}
 	defer unlock()
+	if err := c.ensureDot1XVLANs(ctx, desired); err != nil {
+		return 0, err
+	}
 	n, err := c.applyPorts(ctx, desired)
 	if err != nil {
 		return n, err
@@ -1486,6 +1554,7 @@ func (c *Collector) applyPorts(ctx context.Context, desired []devicemodel.PortDe
 	if err != nil {
 		return 0, err
 	}
+	c.commitDot1XVLANs(pl)
 	return c.runPlan(ctx, pl, "")
 }
 
@@ -1626,6 +1695,10 @@ func (c *Collector) ensureVLANs(ctx context.Context, cage int, ids []int) (int, 
 		}
 	}
 	c.mu.Lock()
+	if bad := c.dot1xReservedIn(ids); bad != 0 {
+		c.mu.Unlock()
+		return 0, fmt.Errorf("sonic: the controller has a network on VLAN %d, which 802.1X reserves on this switch (its hold VLAN %d and anchor %d, docs/drivers/sonic.md §11.26.15); nothing written -- set options.dot1x_hold_vlan and dot1x_anchor_vlan to ids no UniFi network uses", bad, c.Dot1XHoldVLAN, c.Dot1XAnchorVLAN)
+	}
 	st := c.state
 	c.mu.Unlock()
 	if st == nil {

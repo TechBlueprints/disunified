@@ -81,6 +81,9 @@ func (c *Collector) planPrune() ([]int, []string) {
 		return nil, nil
 	}
 	keep := map[int]bool{c.NativeVLAN: true}
+	if hold, anchor := c.dot1xHold(); hold > 0 {
+		keep[hold], keep[anchor] = true, true // 802.1X's (§11.26.15)
+	}
 	for _, id := range c.siteVLANs {
 		keep[id] = true
 	}

@@ -176,6 +176,9 @@ type FixtureRunner struct {
 	stpDefault     map[string]bool
 	UnmappedJoins  []string
 	L2dMapsNothing bool
+	// HoldPatch: the capture's image has sonic-swss 0006, so orchagent
+	// publishes a holding instance while CONFIG_DB's hold row is on (§11.45).
+	HoldPatch bool
 	Nudges         int // l2dNudge lines run
 
 	mu sync.Mutex // Run may be called from the locate blink's goroutine
@@ -606,6 +609,17 @@ func (f *FixtureRunner) apply(line string) error {
 	case cmd == "config acl remove" && at(3) == "table":
 		return f.aclRemoveTable(w[4:])
 
+	case strings.TrimPrefix(line, "sudo ") == holdOutCommand || strings.TrimPrefix(line, "sudo ") == holdBackCommand:
+		in := f.l2Inst()
+		if in.Hold == nil {
+			return fmt.Errorf("unmodelled: STP_EXTERNAL without a hold section")
+		}
+		in.Hold.Running = ""
+		if strings.TrimPrefix(line, "sudo ") == holdBackCommand {
+			in.Hold.Running = "enabled"
+		}
+		f.setL2Inst(in)
+		return nil
 	case len(w) >= 5 && w[0] == "sonic-db-cli" && w[1] == "CONFIG_DB" && (w[2] == "hset" || w[2] == "hdel"):
 		key := w[3]
 		if key == "NTP|global" {

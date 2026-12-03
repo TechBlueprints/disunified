@@ -33,6 +33,21 @@
 #                the uplink and the blocking cage link 4.73 s later.
 #   late         as at the 2026-11-18 swss restart: StpOrch takes no state
 #                for 15 s after l2d writes them; links come up at 3 s.
+# With "-hold" (11.45: an image with the kit's sonic-swss 0006 and
+# CONFIG_DB STP_EXTERNAL|GLOBAL hold=enabled) orchagent creates each VLAN in
+# a holding instance with no STP port (no port forwards there), publishes
+# it in STATE_DB, returns a VLAN whose mapping goes to it, and moves every
+# held VLAN to the default instance when the row goes:
+#   boot-hold, boot-nohold  a boot with the members made before l2d, as
+#                orchagent makes them; prints "DEFAULT <vid> <port> <s>",
+#                how long a member sat in the default instance, link or not.
+#   absent-hold, absent-nohold  as at the 2026-12-03 first boot: l2d is not
+#                there; the links come up at 4.73 s and the bridge installs
+#                and starts l2d at 240 s.
+#   stpoff-hold  a running switch, held, mapped; spanning tree turned off
+#                with the row still there (the dead-man, --teardown): l2d
+#                must take the row away before the VLANs go, or they stay
+#                held. Prints "HELD <vid>" for each VLAN held at the end.
 #
 # Prints "MAPPED <vid> <seconds after the scenario's start>", "OPEN <vid>
 # <port> <seconds>", "CLOSED <vid> <port> <seconds>", "WAIT <seconds>" (the
@@ -150,6 +165,14 @@ def stp_port(name, oid):
     return None
 
 
+hold = [None]  # the holding instance's oid while the hold is on
+cfg_hold = [False]
+
+
+def holding():
+    return hold[0]
+
+
 SAI = {0: "BLOCKING", 1: "BLOCKING", 2: "BLOCKING", 3: "LEARNING", 4: "FORWARDING"}
 hold_states = [0.0]  # StpOrch takes no state before this time ("late")
 queue = []
@@ -190,6 +213,20 @@ def take(table, op, key, fields):
             dbs["APPL_DB"]["STP_VLAN_INSTANCE_TABLE:" + key] = dict(fields)
             if vid not in mapped_at:
                 mapped_at[vid] = clock[0] - start[0]
+        else:
+            # removeVlanFromStpInstance: to the holding instance while the
+            # hold is on, else the default; then the instance and its ports
+            h = dbs["ASIC_DB"][A + "VLAN:" + voi]
+            if holding():
+                h["SAI_VLAN_ATTR_STP_INSTANCE"] = holding()
+            else:
+                h.pop("SAI_VLAN_ATTR_STP_INSTANCE", None)
+            o = inst.pop(vid, None)
+            if o:
+                for k in [k for k, v in dbs["ASIC_DB"].items()
+                          if k.startswith(A + "STP_PORT:") and v.get("SAI_STP_PORT_ATTR_STP") == o]:
+                    del dbs["ASIC_DB"][k]
+                dbs["ASIC_DB"].pop(A + "STP:" + o, None)
         return True
     return True
 
@@ -229,7 +266,41 @@ class Raw(object):
         dbs["APPL_DB"].pop("%s:%s" % (self.table, key), None)
 
 
+class HoldRow(object):
+    """CONFIG_DB STP_EXTERNAL: a DEL makes orchagent release every held VLAN
+    to the default instance and drop the holding instance (0006's stopHold),
+    10 ms later."""
+    def _del(self, key):
+        dbs["CONFIG_DB"].pop("STP_EXTERNAL|" + key, None)
+        cfg_hold[0] = False
+
+        def release():
+            for h in asic("VLAN").values():
+                if holding() and h.get("SAI_VLAN_ATTR_STP_INSTANCE") == holding():
+                    h.pop("SAI_VLAN_ATTR_STP_INSTANCE", None)
+            dbs["ASIC_DB"].pop(A + "STP:" + str(holding()), None)
+            hold[0] = None
+            dbs["STATE_DB"].get("STP_TABLE|GLOBAL", {}).pop("hold_instance", None)
+        at(clock[0] + 0.01, release)
+
+
+def hold_on():
+    hold[0] = new_oid("STP")
+    dbs["ASIC_DB"][A + "STP:" + hold[0]] = {}
+    dbs["STATE_DB"].setdefault("STP_TABLE|GLOBAL", {})["hold_instance"] = hold[0]
+    dbs["CONFIG_DB"]["STP_EXTERNAL|GLOBAL"] = {"hold": "enabled"}
+    cfg_hold[0] = True
+
+
 l2d.put = lambda table, key, pairs: table.set(key, pairs)
+def fake_run(args, *a, **k):
+    """`bridge link set dev <p> state <n>` (stp_down) sets the kernel's state."""
+    if args[:3] == ["/usr/sbin/bridge", "link", "set"] and "state" in args:
+        kernel[args[args.index("dev") + 1]] = int(args[args.index("state") + 1])
+    return types.SimpleNamespace(stdout="", stderr="", returncode=0)
+
+
+l2d.run = fake_run
 l2d.bridge_ports = lambda: sorted(brif)
 l2d.in_bridge = lambda p: p in brif
 l2d.kstate = lambda p: kernel.get(p) if p in brif else None
@@ -238,7 +309,7 @@ l2d.kstate = lambda p: kernel.get(p) if p in brif else None
 # a scenario adds.
 members = {}
 
-open_t, closed_t = {}, {}
+open_t, closed_t, default_t = {}, {}, {}
 
 
 def chip_forwards(vid, port):
@@ -246,6 +317,8 @@ def chip_forwards(vid, port):
     st = dbs["ASIC_DB"][A + "VLAN:" + voi].get("SAI_VLAN_ATTR_STP_INSTANCE")
     if not st or st == default:
         return True
+    if st == holding():
+        return False  # no STP port in the holding instance: Disable
     k = stp_port(port, st)
     return bool(k) and dbs["ASIC_DB"][A + "STP_PORT:" + k].get("SAI_STP_PORT_ATTR_STATE") == "SAI_STP_PORT_STATE_FORWARDING"
 
@@ -254,6 +327,10 @@ def sample(dt):
     for vid, ps in members.items():
         if vlan_oid(vid) is None:
             continue
+        st = dbs["ASIC_DB"][A + "VLAN:" + vlan_oid(vid)].get("SAI_VLAN_ATTR_STP_INSTANCE")
+        for p in ps:
+            if not st or st == default:
+                default_t[(vid, p)] = default_t.get((vid, p), 0.0) + dt
         for p in ps:
             if p not in link:
                 continue
@@ -275,7 +352,12 @@ def make_vlan(vid):
     """`config vlan add`: CONFIG_DB now, the chip's VLAN (default instance)
     0.1 s later, as vlanmgrd and portsorch do."""
     dbs["CONFIG_DB"]["VLAN|Vlan%d" % vid] = {"vlanid": str(vid)}
-    at(clock[0] + 0.1, lambda: dbs["ASIC_DB"].__setitem__(A + "VLAN:" + new_oid("VLAN"), {"SAI_VLAN_ATTR_VLAN_ID": str(vid)}))
+    def made():
+        h = {"SAI_VLAN_ATTR_VLAN_ID": str(vid)}
+        if holding():
+            h["SAI_VLAN_ATTR_STP_INSTANCE"] = holding()
+        dbs["ASIC_DB"][A + "VLAN:" + new_oid("VLAN")] = h
+    at(clock[0] + 0.1, made)
     orch()
 
 
@@ -295,6 +377,8 @@ db.vlan_tbl_pst = Producer("VLAN_TABLE")
 db.port_raw, db.vlan_raw, db.flush_raw = Raw("STP_PORT_STATE_TABLE"), Raw("STP_VLAN_INSTANCE_TABLE"), \
     Raw("STP_FASTAGEING_FLUSH_TABLE")
 db.st_port = Raw("DUI_STP_PORT_TABLE")
+db.st_bridge = Producer("DUI_STP_TABLE")
+db.hold_cfg = HoldRow()
 db.copp, db.copp_group = Producer("COPP_TRAP"), Producer("COPP_GROUP")
 mapped_at = {}
 start = [T0]
@@ -353,15 +437,19 @@ if scenario in ("runtime-old", "runtime-new"):
     add_member(3002, CAGE)
     add_member(3002, UPLINK)
     run_until(clock[0] + 6)
-elif scenario in ("boot", "late"):
+elif scenario in ("boot", "late", "boot-hold", "boot-nohold", "absent-hold", "absent-nohold", "stpoff-hold"):
     # The chip as orchagent leaves it at a boot or a swss restart: the VLANs
     # and their members made, no STP instance, no STP port, no link; a fresh
     # mstpd holds every port discarding.
     for k in [k for k in dbs["ASIC_DB"] if k.startswith((A + "STP_PORT:", A + "STP:"))]:
         if not k.endswith(default):
             del dbs["ASIC_DB"][k]
+    if scenario.endswith("-hold"):
+        hold_on()
     for h in asic("VLAN").values():
         h.pop("SAI_VLAN_ATTR_STP_INSTANCE", None)
+        if holding():
+            h["SAI_VLAN_ATTR_STP_INSTANCE"] = holding()  # born held
     for k in [k for k in dbs["APPL_DB"] if k.startswith("STP_")]:
         del dbs["APPL_DB"][k]
     inst.clear()
@@ -380,14 +468,19 @@ elif scenario in ("boot", "late"):
     real_wr = l2d.wr
     l2d.wr = lambda path, value: real_wr(path, "2" if path.endswith("stp_state") and value == "1" else value)
     d.mstp = types.SimpleNamespace(start=lambda: True, has_bridge=lambda: True, bridge=lambda: {}, ports=lambda: [],
-                                   ctl=lambda *a: True, running=lambda: True)
+                                   ctl=lambda *a: True, running=lambda: True, stop=lambda: None)
     if scenario == "late":
         hold_states[0] = clock[0] + 15
     start[0] = clock[0]
-    d.stp_on = d.stp_up()
-    print("STP_ON %s" % d.stp_on)
-    nxt[0] = 0.0
-    up = 4.73 if scenario == "boot" else 3.0
+    if scenario in ("boot-hold", "boot-nohold", "absent-hold", "absent-nohold", "stpoff-hold"):
+        # members exist before l2d runs, as orchagent makes them at a boot
+        members.setdefault(4094, set()).update({UPLINK, CAGE})
+    absent = scenario.startswith("absent")
+    if not absent:
+        d.stp_on = d.stp_up()
+        print("STP_ON %s" % d.stp_on)
+    nxt[0] = 0.0 if not absent else 1e18
+    up = 4.73 if scenario != "late" else 3.0
 
     def linked():
         # The uplink is the root port: forwarding at the root's first BPDU.
@@ -397,7 +490,24 @@ elif scenario in ("boot", "late"):
         set_kernel(CAGE, 4)
         members.setdefault(4094, set()).update({UPLINK, CAGE})
     at(T0 + up, linked)
-    run_until(T0 + 20)
+    if absent:
+        def installed():  # the bridge's first apply installs l2d and starts it
+            d.stp_on = d.stp_up()
+            nxt[0] = 0.0
+        at(T0 + 240, installed)
+        run_until(T0 + 260)
+    else:
+        run_until(T0 + 20)
+    if scenario == "stpoff-hold":
+        d.stp_down("teardown")
+        nxt[0] = 1e18  # spanning tree off: no more passes map anything
+        run_until(clock[0] + 2)
+        for vid in sorted(int(h["SAI_VLAN_ATTR_VLAN_ID"]) for h in asic("VLAN").values()
+                          if "SAI_VLAN_ATTR_VLAN_ID" in h and holding() and
+                          h.get("SAI_VLAN_ATTR_STP_INSTANCE") == holding()):
+            print("HELD %d" % vid)
+        if cfg_hold[0]:
+            print("HOLDROW")
 
 for vid in sorted(mapped_at):
     print("MAPPED %d %.2f" % (vid, mapped_at[vid]))
@@ -407,6 +517,9 @@ for (vid, p), t in sorted(open_t.items()):
 for (vid, p), t in sorted(closed_t.items()):
     if t > 0.005:
         print("CLOSED %d %s %.2f" % (vid, p, t))
+for (vid, p), t in sorted(default_t.items()):
+    if t > 0.005:
+        print("DEFAULT %d %s %.2f" % (vid, p, t))
 for msg in logs:
     if "instance" in msg.lower():
         print("LOG " + msg)

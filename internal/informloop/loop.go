@@ -1065,7 +1065,7 @@ func (l *Loop) desiredDevice(text string) devicemodel.DeviceDesired {
 		Timezone:     cfg.Timezone,
 	}
 	if cfg.Dot1X != nil {
-		d.Dot1X = &devicemodel.Dot1X{Enabled: cfg.Dot1X.Enabled}
+		d.Dot1X = &devicemodel.Dot1X{Enabled: cfg.Dot1X.Enabled, DynVLAN: cfg.Dot1X.DynVLAN, FallbackVLAN: cfg.Dot1X.GuestVLAN}
 		for _, s := range cfg.Dot1X.Servers {
 			d.Dot1X.Servers = append(d.Dot1X.Servers, devicemodel.RADIUSServer{Addr: s.IP, Port: s.Port, Secret: s.Secret})
 		}

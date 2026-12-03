@@ -207,6 +207,13 @@ two of them upstream's own fixes carried unchanged:
 | sonic-l2mcd 0017-0018 | a VLAN numbered 2048 or higher is no longer taken for a tunnel port when one of its ports stops, which left a dead port entry per link-down and an ERR line per entry with every forwarded query (0017, the DX010's Vlan4094, 2026-11-16); `l2mcd_ctl`'s dump lines held to their buffer (0018). Built into `igmp-202511.20261116-6c8eb1cf7` (§3.3) | jasper-hou-micas/sonic-l2mcd-micas #14 (0017), #15 (0018) ([`sonic.md`](sonic.md) §8.18) |
 | sonic-l2mcd 0019 | snooping held to spanning tree: l2mcd reads each port's kernel bridge port state (the AF_BRIDGE link messages on its netlink socket, and a dump at start), drops IGMP/MLD from a port that is not forwarding before parsing it, sends nothing out of one, takes a port that stops forwarding out of its groups and router-port entries (APPL_DB, so the chip's L2MC members, too), and makes no static member there until it forwards. Without it, a port l2d holds blocking became a router port and a group member, and l2mcd forwarded IGMP into and out of it: a neighbour without STP that has two links to the switch got its own queries and reports back (the DX010, 2026-11-25). A bridge without STP forwards on every port, so snooping without l2d is unchanged. Not yet in an image; built as a package for the running image, not installed | -- ([`sonic.md`](sonic.md) §11.43; fuzz-harness and VS tests in the kit) |
 
+**A VLAN held until spanning tree places it** -- two patches, ours:
+
+| Patch | What | Upstream |
+|---|---|---|
+| sonic-swss 0006 | while CONFIG_DB `STP_EXTERNAL\|GLOBAL` `hold` = `enabled`, StpOrch makes an STP instance with no STP port at its start and publishes it (STATE_DB `STP_TABLE\|GLOBAL` `hold_instance`); `PortsOrch::addVlan` puts each new VLAN in it before it can have a member; a VLAN whose mapping goes returns to it; removing the row releases every held VLAN to the default instance. Stock orchagent makes every VLAN in the default instance, which forwards on every port, so a switch whose disunified-l2d is absent or late forwards every VLAN unguarded: a new image's first boot looped the LAN for five minutes that way (2026-12-03). The driver writes the row while l2d runs spanning tree, on any image (inert without the patch). Without the row nothing changes. With the mock tests `StpHoldTest`. Proven on the lab VS and on the DX010's first boot of the image with it (2026-12-03, §11.45.5); a storm at the release of the ports is still open there | -- ([`sonic.md`](sonic.md) §11.45) |
+| sonic-swss 0007 | StpOrch reads the default STP instance on its own when the SAI refuses it together with the maximum. Not needed on the DX010 (its SAI answers both); on the VS no VLAN ever left its instance without it | -- ([`sonic.md`](sonic.md) §11.45.2) |
+
 **Building 202511 with those in** -- not features, fixes the build itself
 needed:
 
@@ -243,10 +250,16 @@ The install uses the kit's `sonic-upgrade.sh`, which SONiC's own
 
 - `arm <image> <sha256>` installs the image beside the running one, keeps
   the running one as GRUB's default, carries the SSH host keys, the login
-  user's `authorized_keys`, the static `mstpd`/`mstpctl` binaries and (for
-  an on-switch bridge) the installed `.deb` into the new image's overlay,
-  and boots the new image **once** under a 20-minute dead-man timer; if
-  nothing confirms, the switch is back on the old image after the timer.
+  user's `authorized_keys`, the static `mstpd`/`mstpctl` binaries, the
+  driver's own files (disunified-l2d, its unit and hook, `/etc/sonic/disunified`,
+  hostapd, the fan die helper: since 2026-12-03, [`sonic.md`](sonic.md) §11.45,
+  so spanning tree starts from systemd on the first boot) and (for an
+  on-switch bridge) the installed `.deb` into the new image's overlay, and
+  boots the new image **once** under a 20-minute dead-man timer; if nothing
+  confirms, the switch is back on the old image after the timer. **Use the
+  script of the branch you install from**: an older `arm` does not carry l2d,
+  and the first boot then runs without spanning tree until the bridge's
+  first apply.
 - `confirm`, run on the new image once it is checked, makes it the default
   and disarms the timer.
 - **Installing deletes every image but the running one and the new one.**

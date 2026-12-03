@@ -254,19 +254,28 @@ def vlan_stp(name):
     instance disunified-l2d maps it into), {"stp": "default"} while it is in
     the switch's default one (ASIC_DB's COLDVIDS: the objects the SAI made
     at start), which forwards on every port whatever spanning tree holds
-    (docs/drivers/sonic.md 11.44)."""
+    (docs/drivers/sonic.md 11.44), and {"stp": "held"} while it is in the
+    holding instance an image with the kit's sonic-swss 0006 makes (STATE_DB
+    STP_TABLE|GLOBAL hold_instance), where no port forwards (11.45)."""
     s(name)
     try:
         cold = DB.get_all("ASIC_DB", "COLDVIDS")
     except Exception:
         cold = {}
+    try:
+        hold = (DB.get_all("STATE_DB", "STP_TABLE|GLOBAL") or {}).get("hold_instance", "")
+    except Exception:
+        hold = ""
     out = {}
     for k in table("ASIC_DB", ["ASIC_STATE:SAI_OBJECT_TYPE_VLAN:*"]).items():
         f = k[1]
         vid = f.get("SAI_VLAN_ATTR_VLAN_ID", "")
         if vid:
             inst = f.get("SAI_VLAN_ATTR_STP_INSTANCE", "")
-            out["Vlan" + vid] = {"stp": "own" if inst and inst not in cold else "default"}
+            if hold and inst == hold:
+                out["Vlan" + vid] = {"stp": "held"}
+            else:
+                out["Vlan" + vid] = {"stp": "own" if inst and inst not in cold else "default"}
     dump(out)
 
 
@@ -508,6 +517,8 @@ try:
     if os.access("/usr/local/sbin/hostapd", os.X_OK):
         _l2["hostapd"] = subprocess.run(["/usr/local/sbin/hostapd", "-v"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                         timeout=5).stdout.decode().strip().split("\n")[0]
+    # a build that reads a RADIUS-assigned VLAN (11.26.16): the marker the build installs beside it
+    _l2["hostapd_vlan"] = bool(_l2["hostapd"]) and os.path.exists("/usr/local/lib/disunified/hostapd.vlan")
     # whether the RADIUS secrets file exists (its content is root's and never read here)
     _l2["dot1x_secret"] = os.path.exists("/etc/sonic/disunified/dot1x-radius")
     _l2["hostapd_build"] = "running" if _unit("is-active", "disunified-hostapd-build") == "active" else ""
@@ -538,6 +549,21 @@ try:
             _l2["conf"] = json.load(_f)
     except Exception:
         pass
+    # The VLAN hold (11.45): CONFIG_DB STP_EXTERNAL|GLOBAL hold as running and
+    # as saved, and the holding instance orchagent publishes (only an image
+    # with the kit's sonic-swss 0006 does, and only while the hold is on).
+    _h = {"running": "", "saved": "", "instance": ""}
+    try:
+        _h["running"] = (DB.get_all("CONFIG_DB", "STP_EXTERNAL|GLOBAL") or {}).get("hold", "")
+        _h["instance"] = (DB.get_all("STATE_DB", "STP_TABLE|GLOBAL") or {}).get("hold_instance", "")
+    except Exception:
+        pass
+    try:
+        with open("/etc/sonic/config_db.json") as _f:
+            _h["saved"] = str(((json.load(_f).get("STP_EXTERNAL") or {}).get("GLOBAL") or {}).get("hold", ""))
+    except Exception:
+        pass
+    _l2["hold"] = _h
     sys.stdout.write(json.dumps(_l2, sort_keys=True) + "\n")
 except Exception:
     sys.stdout.write("error\n")

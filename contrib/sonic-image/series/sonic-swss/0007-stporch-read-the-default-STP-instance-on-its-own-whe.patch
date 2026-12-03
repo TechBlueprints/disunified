@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Clint Goudie-Nice <clint-goudie-nice@example.net>
+Date: Wed, 2 Dec 2026 20:43:11 -0700
+Subject: [PATCH] stporch: read the default STP instance on its own when the
+ SAI refuses it with the maximum
+
+StpOrch's constructor asks for SAI_SWITCH_ATTR_DEFAULT_STP_INST_ID and
+SAI_SWITCH_ATTR_MAX_STP_INSTANCE in one get_switch_attribute call and keeps
+neither if the call fails ("StpOrch initialization failure"). m_defaultStpId
+is then never set, and removeVlanFromStpInstance() sets
+SAI_VLAN_ATTR_STP_INSTANCE to whatever the member held: the SAI refuses it
+(SAI_STATUS_INVALID_PARAMETER), the STP_VLAN_INSTANCE_TABLE DEL is retried
+on every pass, and the VLAN stays in its own instance for good. On the
+virtual switch built from this series the pair is refused at every start,
+so a VLAN whose mapping an external spanning tree removes never leaves its
+instance there.
+
+m_defaultStpId now starts as SAI_NULL_OBJECT_ID, and when the pair fails
+the default instance is asked for alone; the maximum stays unset as before
+(STATE_DB STP_TABLE|GLOBAL max_stp_inst is not written). A SAI that answers
+the pair is unaffected.
+
+Test: StpHoldTest.DefaultInstanceReadAlone, with a switch stub that refuses
+the pair and answers the default instance alone.
+---
+ orchagent/stporch.cpp           | 15 +++++++++++++++
+ orchagent/stporch.h             |  2 +-
+ tests/mock_tests/stporch_ut.cpp | 30 ++++++++++++++++++++++++++++++
+ 3 files changed, 46 insertions(+), 1 deletion(-)
+
+diff --git a/orchagent/stporch.cpp b/orchagent/stporch.cpp
+index cc8f6d6..9feecf0 100644
+--- a/orchagent/stporch.cpp
++++ b/orchagent/stporch.cpp
+@@ -40,6 +40,21 @@ StpOrch::StpOrch(DBConnector * db, DBConnector * stateDb, vector<string> &tableN
+         updateMaxStpInstance(attrs[1].value.u32);
+         ret = true;
+     }
++    else
++    {
++        /*
++         * A SAI that answers the pair with a failure may still know the
++         * default instance on its own; without it every VLAN leaving its
++         * instance is refused (removeVlanFromStpInstance sets it).
++         */
++        attr.id = SAI_SWITCH_ATTR_DEFAULT_STP_INST_ID;
++        if (sai_switch_api->get_switch_attribute(gSwitchId, 1, &attr) == SAI_STATUS_SUCCESS)
++        {
++            m_defaultStpId = attr.value.oid;
++            SWSS_LOG_NOTICE("StpOrch default STP instance oid:%" PRIx64 " (read alone: the SAI refused it with the maximum, status %d)",
++                    m_defaultStpId, status);
++        }
++    }
+ 
+     SWSS_LOG_NOTICE("StpOrch initialization %s", (ret == true)?"success":"failure");
+ 
+diff --git a/orchagent/stporch.h b/orchagent/stporch.h
+index 78fefd4..411da1c 100644
+--- a/orchagent/stporch.h
++++ b/orchagent/stporch.h
+@@ -55,7 +55,7 @@ public:
+ private:
+     unique_ptr<Table> m_stpTable;
+     std::map<sai_uint16_t, sai_object_id_t> m_stpInstToOid;//Mapping from STP instance id to corresponding object id
+-    sai_object_id_t m_defaultStpId;
++    sai_object_id_t m_defaultStpId = SAI_NULL_OBJECT_ID;
+     std::map<sai_uint16_t, StpInstEntry> m_vlanAliasToStpInstanceMap;
+ 
+     sai_uint16_t m_maxStpInstance;
+diff --git a/tests/mock_tests/stporch_ut.cpp b/tests/mock_tests/stporch_ut.cpp
+index 59fc536..8a9aa9c 100644
+--- a/tests/mock_tests/stporch_ut.cpp
++++ b/tests/mock_tests/stporch_ut.cpp
+@@ -337,6 +337,19 @@ namespace stporch_test
+         return SAI_STATUS_SUCCESS;
+     }
+ 
++    /* a SAI that refuses the default instance and the maximum together, and
++     * answers the default instance alone */
++    sai_status_t _ut_switch_attribute_default_alone(_In_ sai_object_id_t switch_id, _In_ uint32_t attr_count,
++                                                    _Inout_ sai_attribute_t *attr_list)
++    {
++        if (attr_count != 1 || attr_list[0].id != SAI_SWITCH_ATTR_DEFAULT_STP_INST_ID)
++        {
++            return SAI_STATUS_FAILURE;
++        }
++        attr_list[0].value.oid = kDefaultStp;
++        return SAI_STATUS_SUCCESS;
++    }
++
+     class StpHoldTest : public StpOrchTest
+     {
+     protected:
+@@ -612,4 +625,21 @@ namespace stporch_test
+         ASSERT_NE(vlan, SAI_NULL_OBJECT_ID);
+         ASSERT_EQ(g_stpSets.back(), make_pair(vlan, kHoldStp));
+     }
++
++    /* The default instance read alone when the SAI refuses it with the
++     * maximum: a VLAN leaving its instance goes there, not to an unset oid. */
++    TEST_F(StpHoldTest, DefaultInstanceReadAlone)
++    {
++        ut_sai_switch_api.get_switch_attribute = _ut_switch_attribute_default_alone;
++        restartStpOrch();
++        ASSERT_EQ(gStpOrch->m_defaultStpId, kDefaultStp);
++
++        vlanTask("Vlan2000", SET_COMMAND);
++        EXPECT_CALL(mock_stp, create_stp(_, _, _, _))
++            .WillOnce(::testing::DoAll(::testing::SetArgPointee<0>(kOwnStp), Return(SAI_STATUS_SUCCESS)));
++        ASSERT_TRUE(gStpOrch->addVlanToStpInstance("Vlan2000", 2000));
++        EXPECT_CALL(mock_stp, remove_stp(kOwnStp)).WillOnce(Return(SAI_STATUS_SUCCESS));
++        ASSERT_TRUE(gStpOrch->removeVlanFromStpInstance("Vlan2000", 0));
++        ASSERT_EQ(g_stpSets.back().second, kDefaultStp);
++    }
+ }

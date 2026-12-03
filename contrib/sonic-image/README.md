@@ -34,6 +34,7 @@ The why, the validation plan and the hard unknowns are in
 | `build.sh` | the unattended build (preflight, prepare, fail-fast packages, vs image, broadcom images, manifest and checksums) |
 | `series/` | the patches, one directory per repository, each with a `series` file; `series/BASES` pins the commit each applies to; `series/CONFLICTS.md` is the rebase record |
 | `drafts/` | patches written but not yet in a `series` file, so `build.sh` never applies them: `sonic-buildimage/0015` (the DX010's module insert and remove events, `docs/drivers/sonic.md` §11.39), not built; the series has its own 0015, 0016 (2026-11-26) and 0017 (2026-11-27), so it takes the next free number (0018 or later) when it joins |
+| `vs-stp-hold/` | (on a VS with the bridge's deb) the VLAN hold of sonic-swss 0006: a Redis MONITOR kept to the VLAN and STP writes, a run-time VLAN, spanning tree off/on/off through the bridge's stored push, a MONITOR from an armed image's first boot, and the parser that reduces them (its README) |
 | `vs-stp-test.sh` | (on the VS, after the image's l2mcd is swapped for the one under test) IGMP across a port spanning tree holds: a neighbour namespace without STP with two legs into Ethernet8 and Ethernet12, a host behind Ethernet16, the kernel bridge in user-space STP mode with Ethernet12 blocking; receive, send, leave and STP-off checks (`docs/drivers/sonic.md` §11.43). Without a VS guest, the build host runs the VS image itself: `kvm` in a privileged bookworm slave container with `--network host`, user-mode networking with `restrict=on` and `hostfwd=tcp:127.0.0.1:2222-:22` (a `docker -p` publish of qemu's forward times out at the SSH banner), and a key put in admin's `authorized_keys` over the serial socket. The VS host has no `bridge(8)`, and systemd refuses a fourth swss restart in quick succession |
 | `dry-run.sh` | (in the Claude desktop app's Terminal panel, run it as `env -u GIT_CONFIG_PARAMETERS ./dry-run.sh`: the panel sets `safe.bareRepository=explicit`, which refuses the script's bare object stores) every check that does not need the build host (the series applies, templates render, YANG parses, rules resolve, CLI compiles); it passed on 2026-11-01 (`dry-run.log`) and again on 2026-11-07 with sonic-buildimage 0013 (the Mac's work clones of sonic-swss and sonic-l2mcd lag the series, so that run fetched those two from upstream; it needs bash 4+, e.g. Homebrew's) |
 
@@ -63,6 +64,8 @@ The why, the validation plan and the hard unknowns are in
 | | 0003 | orchagent's outer `SRC_MAC`/`DST_MAC` matches (`<mac>` or `<mac>/<mask>`) and a built-in `L2` table type (PORT/LAG; `SRC_MAC`, `DST_MAC`, `ETHER_TYPE`, `OUTER_VLAN_ID`), with `AclOrchTest.L2Acl_Mac_Matches`: a reduced port of sonic-net/sonic-swss#2554 (open since 2022) for UniFi's switch MAC ACL rules (disunified `docs/drivers/sonic.md` §11.7.8). The package build does not run the mock tests; run them in the slave container |
 | | 0004 | `l2mcorch`'s count of a port's L2MC group members kept to the SAI members on its bridge port (a port that was a group member and a multicast router port at once kept a count with no member left after its link dropped), and a port's members dropped with its VLAN membership and before its bridge port changes: `removeBridgePort` refused on that count after setting the bridge port admin down, and the next VLAN added reused it, so a native-VLAN move left the port learning nothing until a swss restart (disunified `docs/drivers/sonic.md` §8.15). `L2mcOrchTest`'s four cases fail without it; with it the whole mock suite (607 tests) passes in the slave container |
 | | 0005 | a LAG's L2MC group members taken out of the chip before its members change (added, status, removed) and made again after: the legacy-TH SAI fixes a LAG member's egress ports to the members distributing when it is made, and refuses its removal ITEM_NOT_FOUND once another has started distributing; `RemoveL2mcEntry` removes the members before the entry, so a refused one no longer leaves a record of an entry the chip has lost (on the DX010 the uplink's seven reserved groups, out of the chip until a reboot, and 159 `rv:-7` lines; disunified `docs/drivers/sonic.md` §8.16). `L2mcOrchTest`'s three new cases fail without it; with it the whole mock suite (610 tests) passes in the slave container |
+| | 0006 | a VLAN held until an external spanning tree maps it: while CONFIG_DB `STP_EXTERNAL\|GLOBAL` `hold` = `enabled`, StpOrch makes an STP instance with no STP port at its start (published as STATE_DB `STP_TABLE\|GLOBAL` `hold_instance`), `PortsOrch::addVlan` puts each new VLAN in it before it can have a member, a VLAN whose mapping goes returns to it, and the row's removal releases every held VLAN to the default instance first; without the row nothing changes. The mock tests `StpHoldTest`. A breakout asks about the row (no YANG model): the driver takes it out for the breakout (disunified `docs/drivers/sonic.md` §11.45) |
+| | 0007 | StpOrch reads the default STP instance on its own when the SAI refuses it together with the maximum (the VS does; without it no VLAN ever leaves its own instance there, and 0006's release cannot be shown). The mock test `StpHoldTest.DefaultInstanceReadAlone` |
 | sonic-sairedis | 0001 | syncd polls a port that cannot read one counter of its start-up batch with the counters it can read: the batch's set is the first port's (the legacy-TH SAI answers no stats capability query) and is read per port in one call (no bulk stats), so a cage split before swss starts had lanes with no counters at all, the 25G lanes lacking `SAI_PORT_STAT_IF_IN_FEC_SYMBOL_ERRORS` (disunified `docs/drivers/sonic.md` §11.41). Compiled in the slave container; its unit test (`FlexCounter.bulkAddPortLackingOneCounterOfItsBatch`) not yet run. Not yet in an image |
 | sonic-swss-common | 0001 | the `schema.h` table names from sonic-net/sonic-swss-common#1093 |
 | | 0002 | upstream `1431c3d`: DefaultValueProvider on libyang 3 (libyang 1 fallback kept) |
@@ -227,7 +230,19 @@ kernel and GRUB included: 2-2.5 h on a 16-core build VM (2026-11-16 and 2026-12-
 build runs its own test suite. Its `grub_cmd_sleep` test times a sleep, and it
 failed the 2026-12-02 image stage after 95 min while other test runs had the VM
 at load 16. The same `RESUME=1` on an idle VM passed. Run nothing else heavy on
-the build VM during an image stage.
+the build VM during an image stage (it failed again on 2026-12-03 beside a swss
+mock-test build). A tree built from the same prepared tree has the same GRUB
+packages: copying another tree's `target/debs/trixie/grub*.deb` in before make
+reaches them skips the test.
+
+**A changed package on a built tree, without `configure`** (2026-12-03, swss
+0006/0007): move aside the package's `.deb` and the platform's `.bin`s, apply
+the patch in `src/`, and run `BUILD_NUMBER=<n> make SONIC_BUILD_JOBS=8
+target/sonic-broadcom.bin` in the tree. That rebuilt only swss, the dockers
+that install it and the three images: 70 minutes, against 2-2.5 h for
+`RESUME=1 ./build.sh broadcom`, whose `configure` step brings the kernel and
+GRUB back in. `build.sh`'s collect does not run: copy the `.bin` to `$OUT`
+with its checksum and a MANIFEST line yourself.
 
 To check what went into an image, unpack the `.bin`. It is a shell header, then a
 tar after the `exit_marker` line (`sed -e '1,/^exit_marker$/d'`), holding
@@ -279,7 +294,11 @@ plan in `docs/drivers/sonic.md` §8 and its rules for live work (§11.3):
   reboots back unless `confirm` runs first. It carries the SSH host keys, admin's
   authorized_keys and password, and -- when the bridge built them there -- the
   static `mstpd`/`mstpctl`, so spanning tree needs no rebuild (docker, DNS,
-  internet) in the window. `confirm`, `rollback`, `status`. To arm an image that an
+  internet) in the window, and since 2026-12-03 the disunified driver's own
+  files (disunified-l2d with its unit, hook and `/etc/sonic/disunified`, the
+  802.1X hostapd, the fan die helper), so the first boot runs spanning tree
+  from systemd as an ordinary reboot does; it prints what it carried
+  (disunified `docs/drivers/sonic.md` §11.45). `confirm` leaves them. `confirm`, `rollback`, `status`. To arm an image that an
   earlier arm installed, `sonic-installer remove -y <image>` first (arm refuses and
   says so): re-arming it in place would boot the config it migrated then. The
   202511 vs image takes 6.8 GB installed plus the installer while it installs (`/tmp`

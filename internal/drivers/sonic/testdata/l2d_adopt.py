@@ -160,6 +160,12 @@ class FakeDB(object):
     def asic_stp_ports(self):
         return {}  # no interface outside Bridge holds a chip STP port here
 
+    def hold_instance(self):  # an image without sonic-swss 0006 (11.45)
+        return ""
+
+    def hold_on(self):
+        return False
+
     def stp_objects(self):
         return {"default"} | {"inst%d" % v for v in vids}  # no instance without a VLAN here
 

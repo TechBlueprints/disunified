@@ -56,6 +56,18 @@ func TestFlexXGFile(t *testing.T) {
 	}
 }
 
+// The 802.1X capture's file (2026-12-01): its claim reaches Capabilities, so
+// the controller offers 802.1X Control for the stub.
+func TestDot1XFile(t *testing.T) {
+	d := open(t, filepath.Join(fixtures, "usl8a-dot1x.yaml"), nil)
+	if _, err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c := d.Capabilities(); !c.Dot1X || !c.STP || c.LACP {
+		t.Errorf("capabilities = %+v", c)
+	}
+}
+
 // The 2x50G file: two lanes, two empty ports (not present, down, no speed);
 // the 75000 file: port 1 reports the summed speed as it is.
 func TestOtherFiles(t *testing.T) {
