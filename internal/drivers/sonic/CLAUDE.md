@@ -1734,7 +1734,9 @@ was restarted.
   package in the minute a sibling held the switch's.
   It covers anything the deployed bridge or another session's test would
   see: a stopped or replaced bridge, a split cage, a hand-made CONFIG_DB
-  row, an l2d run by hand. Read-only commands need no lock. **Take it
+  row, an l2d run by hand; and any write for an install (an image copied
+  to `/host`, a deb): take it before the write, not an hour earlier as a
+  read (2026-12-03: an image went in under a sibling's install lock). Read-only commands need no lock. **Take it
   with noclobber** (`set -C; echo '<who, what>' > /tmp/dui-dx010.lock`),
   so that a held lock refuses the write. A plain `>` replaced a held lock
   on 2026-11-15, while a test's tables were still bound to Ethernet0.

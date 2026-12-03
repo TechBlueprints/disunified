@@ -230,7 +230,19 @@ kernel and GRUB included: 2-2.5 h on a 16-core build VM (2026-11-16 and 2026-12-
 build runs its own test suite. Its `grub_cmd_sleep` test times a sleep, and it
 failed the 2026-12-02 image stage after 95 min while other test runs had the VM
 at load 16. The same `RESUME=1` on an idle VM passed. Run nothing else heavy on
-the build VM during an image stage.
+the build VM during an image stage (it failed again on 2026-12-03 beside a swss
+mock-test build). A tree built from the same prepared tree has the same GRUB
+packages: copying another tree's `target/debs/trixie/grub*.deb` in before make
+reaches them skips the test.
+
+**A changed package on a built tree, without `configure`** (2026-12-03, swss
+0006/0007): move aside the package's `.deb` and the platform's `.bin`s, apply
+the patch in `src/`, and run `BUILD_NUMBER=<n> make SONIC_BUILD_JOBS=8
+target/sonic-broadcom.bin` in the tree. That rebuilt only swss, the dockers
+that install it and the three images: 70 minutes, against 2-2.5 h for
+`RESUME=1 ./build.sh broadcom`, whose `configure` step brings the kernel and
+GRUB back in. `build.sh`'s collect does not run: copy the `.bin` to `$OUT`
+with its checksum and a MANIFEST line yourself.
 
 To check what went into an image, unpack the `.bin`. It is a shell header, then a
 tar after the `exit_marker` line (`sed -e '1,/^exit_marker$/d'`), holding
