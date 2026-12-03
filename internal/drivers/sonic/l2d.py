@@ -562,8 +562,11 @@ def stp_port(name):
 
 
 def linked(port):
-    """The port's netdev has link (its oper state follows the chip's)."""
-    return rd("%s/%s/operstate" % (SYS, port)) == "up"
+    """The port's netdev has carrier (orchagent sets it from the chip's
+    link; a team's from teamd's selection). Not operstate alone: the lab
+    VS's ports read "unknown" with carrier. An admin-down port's carrier
+    cannot be read: not linked."""
+    return rd("%s/%s/carrier" % (SYS, port)) == "1" and rd("%s/%s/operstate" % (SYS, port)) in ("up", "unknown")
 
 
 def set_kstate(port, state):
@@ -1046,7 +1049,8 @@ class L2d(object):
         if now >= g["note"]:
             g["note"] = now + GATE_NOTE
             log("spanning tree: still waiting for the chip after %.0f s: %s" %
-                (waited, "; ".join(missing[:12]) or "a quiet %.0f s" % GATE_QUIET), syslog.LOG_WARNING)
+                (waited, "; ".join(missing[:12]) or "complete, not yet unchanged for %.0f s" % GATE_QUIET),
+                syslog.LOG_WARNING)
         return False
 
     def chip_check(self):
@@ -1182,7 +1186,8 @@ class L2d(object):
         changed = self.write_state(port, state, vids)
         if s == 4 and self.started and port not in self.first_fwd:
             self.first_fwd.add(port)
-            log("%s: first forwarding in the chip %.2f s after mstpd started" % (port, time.time() - self.started))
+            if not self.oper_edge(port):  # the evidence is about the ports between switches
+                log("%s: first forwarding in the chip %.2f s after mstpd started" % (port, time.time() - self.started))
         return changed
 
     def release_held(self):

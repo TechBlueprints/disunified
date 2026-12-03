@@ -12954,52 +12954,267 @@ changed nothing. `arm` had carried l2d, its unit and enable link, the
 `bridge-stp` hook, mstpd, mstpctl, the die-temperature helper and
 `/etc/sonic/disunified` into the new overlay unchanged.
 
-**Open: the links are silent while held, and the LAN still stormed for
-about 20-30 s when spanning tree released the ports.** The switch is one
-corner of a triangle of three switches, and while it is away the neighbour
-whose port toward it is normally the alternate port forwards on it. The
-sequence at this boot:
+**The release: the LAN stormed for about 30 s, and MAC moves went on for
+about a minute more (corrected 2026-12-03 from the first version of this
+section, which said "20-30 s" and "the links are silent while held").**
+The switch is one corner of a ring of three switches: a neighbour reaches it
+over a single port and, through a core switch that passes BPDUs and runs no
+spanning tree, over an aggregate. While the switch is away the neighbour
+forwards on both.
 
-- 08:44:15 the links came up. mstpd (started 08:44:16) took each port into
-  the bridge and started its timers, about 08:44:16-19, while every VLAN
-  was held.
-- 08:44:34 l2d mapped the VLANs: from here the chip follows mstpd.
-- 08:44:36-37 the edge ports forwarded. 08:44:39.33 an aggregate to a
-  fourth switch went learning and forwarding at once, as on that
-  neighbour's agreement.
-- 08:44:38.33 the triangle's two ports went learning, 08:44:40.33
-  forwarding: 20 s and 22 s after mstpd took them, the standard's timers
-  for a designated port that gets no agreement. That is 6 s after the
-  mapping.
-- From 08:44:40 the switch logged MAC moves between ports (until about
-  08:46:15) and topology changes (until 08:45:12). Since boot, one port of
-  the triangle had received 539 million frames, the aggregate to the third
-  switch had sent 539 million and received 201 million, and about 151
-  million had been flooded out of every other port. The rates were normal
-  at the next read; the length is an estimate from those counts.
+*Clocks.* The switch's clock was 10.26 s fast at this boot (chronyd, three
+minutes in: "System clock wrong by -10.258823 seconds"). Its journal and its
+SAI recording share that clock, so they agree with each other; every time
+below is the switch's, and each is 10.26 s late against a neighbour's log.
 
-So the hold did its part (nothing forwarded before spanning tree decided),
-and the loop came after it: when the root's ports went forwarding, the
-neighbour still had both of its ports of the triangle forwarding and had
-answered the root's proposal on neither, though another neighbour answered
-within five seconds of the mapping. **Not known:** whether a BPDU passes,
-in either direction, a port whose VLANs are all in the holding instance (a
-port with no STP port in an instance is disabled there, §11.44.1; the VS's
-kernel bridge cannot show what the chip does with a trapped or a
-CPU-sent frame on such a port); and when the neighbour first saw a BPDU
-from the switch (its log was not read). What is certain is that mstpd's
-forward-delay timers ran through the 16 s of the hold, so only 6 s of them
-were left when the chip began to follow mstpd.
+*What the recording and the journal show (the switch's clock, UTC):*
 
-Candidates, none built: (1) l2d hands a port to mstpd only at the mapping,
-or restarts mstpd's port there, so the timers run on a port that can send
-and receive; (2) the hold keeps every port present and blocking in the
-holding instance instead of absent, if a blocking port passes BPDUs where
-an absent one does not; (3) the data ports stay admin-down until l2d has
-mapped. Until one is built and shown, **a reboot of a switch that is the
-root of a triangle is expected to repeat the storm**: the same exposure as
-before 0006 at the moment of release, in place of minutes of an open
-default instance.
+| Time | Event |
+|---|---|
+| 08:44:16.15-.46 | both aggregates' five LAG members created with `SAI_LAG_MEMBER_ATTR_INGRESS_DISABLE` and `EGRESS_DISABLE` true |
+| 08:44:16.35 | l2d's mstpd takes Bridge (no port has link yet) |
+| 08:44:18.3-19.4 | the links come up in the kernel (each when orchagent took the chip's link notification, from 14.96); mstpd starts each port's timers then |
+| 08:44:18.8, 21.7 | l2d asks for the VLANs' mapping; the recording shows nothing of StpOrch's until 33.97, and the mapping at 33.97-34.28 |
+| 08:44:38.40 | the single port's bridge port, made by StpOrch (`addStpPort`, for l2d's state) ahead of portsorch; its VLAN members at 39.04 |
+| 08:44:39.06-.16 | every LAG member enabled (ingress, then egress) |
+| 08:44:39.33 | one aggregate learning and forwarding at once: its neighbour's agreement, 0.2 s after its members were enabled |
+| 08:44:38.33, 40.33 | the single port and the aggregate to the core learning, then forwarding: MaxAge (20 s) and HelloTime (2 s) after their links (mstp.c: `fdWhile` starts at `Max_Age`; `forwardDelay = sendRSTP ? HelloTime : FwdDelay`); 1.2-1.3 s after the chip first held them complete |
+
+*What left and what crossed.* BPDUs did leave the single port while the
+switch's chip had no bridge port for it and every VLAN was held: the
+neighbour logged the start of a re-root towards that port 0.1 s after mstpd
+had it. A frame the CPU sends to a port leaves it whatever the port's
+bridging state. The aggregates are another matter. The neighbour's own costs
+are 800 for the single port and 266 for the path through the core, so it
+keeps the core path as its root port whenever it hears the root there, as it
+does in steady state. At this boot it logged the single port forwarding and
+then the core path forwarding 2-3 s after the switch opened, and the switch's
+mstpd counted 25, 6, 4 and 0 BPDUs received since boot on its four
+inter-switch ports. **Inferred, not proven**: no BPDU crossed an aggregate in
+either direction while its members were disabled in the chip, so for 20 of
+mstpd's 22 s the neighbour heard the root on the single port only. The 0.2 s
+between the members' enabling and the other aggregate's agreement supports
+it. Whether the chip passes a CPU-sent or a trapped BPDU on a disabled LAG
+member is not something the lab VS can answer (its data plane is the kernel).
+
+*The storm.* The heavy part lasted about 30 s by the neighbours' logs (the
+core's looped-frame lines, a host's gateway back after it), from when the
+switch's ports went forwarding. The chip's FDB events (`fdb_event` in the
+recording) show MAC addresses moving between the switch's two ring ports
+from 08:44:40 to 08:46:14 (the switch's clock), about a minute after the
+heavy part. What ended the moves is not explained: the neighbour's syslog
+stopped arriving during the storm.
+
+**The defect on our side**, whatever the neighbours did: spanning tree ran on
+the kernel's clock, not the chip's. mstpd's listening time was spent while
+the chip could not carry BPDUs on the aggregates nor forward on any port, and
+its verdict reached each port about a second after the chip held it. §11.46
+is the fix: mstpd starts only once the chip holds what every linked port
+needs, and a non-edge port opens in the chip only once its objects have been
+there a settle time. Until it is shown on a reboot of the DX010, **a reboot
+of a switch that closes such a ring is expected to repeat the storm**; the
+site's register says how the ring is opened for one.
+
+### 11.46 Spanning tree starts when the chip is ready (the release gate, 2026-12-03)
+
+**The fault (§11.45.5).** mstpd ran on the kernel's clock: it took Bridge
+when l2d started, and each port's timers ran from the port's kernel link-up.
+At a boot orchagent can be 20 s behind the kernel: on 2026-12-03 the
+aggregates' LAG members were created ingress- and egress-disabled at 16.15
+and enabled at 39.06-39.16, the mapping went in at 33.97, and the single
+port's VLAN members at 39.04 (the switch's clock). mstpd spent its 20 s of
+MaxAge while the chip could carry no BPDU on the aggregates, and its
+verdict reached each port about a second after the chip held it. The fix is
+in l2d alone: no image change, no CONFIG_DB change, no new option.
+
+#### 11.46.1 What l2d does
+
+**The gate.** Where mstpd does not hold Bridge when spanning tree is to be
+on, l2d starts it in two steps:
+
+1. Bridge into user-space STP mode (the hook), every switched port with
+   learning or forwarding set to blocking over netlink (`RTM_SETLINK`, as
+   mstpd sets states; no `bridge(8)` needed). No mstpd holds the bridge, so
+   the kernel opens nothing: a port that links later comes up blocking.
+   vlanmgrd's `dummy` keeps forwarding, so the Bridge keeps carrier (§6.4.1).
+   Every bridge port orchagent knows gets a blocking state in every VLAN's
+   instance, then the VLANs are mapped (StpOrch's order, §11.44.1: states
+   before the VLAN). STATE_DB `DUI_STP_TABLE|Bridge` says `enabled yes`,
+   `mstpd waiting for the chip`.
+2. Every `FAST` (0.2 s) l2d reads ASIC_DB and starts mstpd and gives it the
+   bridge once the chip holds, for every bridge port with carrier: its
+   bridge port, its VLAN members for each VLAN CONFIG_DB gives it, and for
+   an aggregate every member teamd has enabled (APPL_DB `LAG_MEMBER_TABLE`
+   `status enabled`, queued or taken) as a LAG member with
+   `SAI_LAG_MEMBER_ATTR_INGRESS_DISABLE` and `EGRESS_DISABLE` not true; and
+   globally every CONFIG_DB VLAN in an instance of its own (not the holding
+   one), a state written for every port in every VLAN with the chip holding
+   that many STP ports, and the STP trap (`SAI_HOSTIF_TRAP_TYPE_STP`) --
+   with that whole picture (linked ports, complete ports, each object
+   class's count) unchanged for `GATE_QUIET` (2 s), so a port whose objects
+   are still arriving is not missed. mstpd then takes the bridge with every
+   linked port at once: its first BPDUs and its timers start there.
+
+A port or aggregate without carrier is not waited for. Anything not found
+(no SAI object name in COUNTERS_DB, no teamd status) is missing.
+
+**The deadline.** After `GATE_MAX` (120 s) l2d logs at ERR what is missing,
+per port, and starts mstpd anyway, so the complete ports come back
+(management is in-band); the settle guard keeps the incomplete ones
+blocking in the chip.
+
+**The settle guard.** After the start, a learning or forwarding state of a
+port mstpd does not report as an operational edge port reaches the chip
+only once that port's chip objects (as above, an aggregate's members
+included) have been complete for `SETTLE` (6 s, three hellos); until then
+the port blocks in the chip and is listed as held. l2d keeps each bridge
+port's "complete since" from its reads of ASIC_DB (every pass, at most once
+a second; every `HELD_POLL`, 0.5 s, while a port is held), for ports with
+and without link, so a port that links after its objects have long been
+there is not delayed. It covers a port that links at run time, a breakout
+lane, an aggregate whose members are enabled late, and the first seconds
+after the gate. A port the chip already has learning or forwarding in one of
+its VLANs (what this l2d wrote, else what APPL_DB holds from the l2d before
+a restart) is no opening: a member re-joining a forwarding aggregate does
+not close it. A blocking or disabled state goes at once, and an edge port's
+forwarding too (`mstpctl showportdetail`'s `oper-edge-port`; an unknown
+answer is not edge). Fail-closed throughout: an unknown is "not ready".
+
+**Unchanged.** A restart of l2d that finds mstpd running with Bridge in
+user-space mode (the deb's update: "mstpd kept") adopts it as before: no
+gate, nothing set, every port's state written as the kernel has it at the
+first pass, and ports complete at that first look count as settled. The
+hold's rules (§11.45) are as they were: `stp_down` removes the
+`STP_EXTERNAL|GLOBAL` row before it unmaps, the dead-man and
+`release_hold` are untouched; a BPDU-guard hold outlives the gate.
+
+**Which paths go through the gate:**
+
+| Path | Gate |
+|---|---|
+| A boot (mstpd not running, Bridge `stp_state` 0) | yes |
+| A first enable from the controller on a running switch | yes: the objects are there, so mstpd starts after the quiet period; non-edge ports open at most 4 s after it (the guard counts from the gate's first look) |
+| swss restarted: `sync()`'s "Bridge was recreated" (mstpd running, the new Bridge not in it) | yes |
+| Bridge recreated again during the gate | the gate starts over |
+| mstpd died (Bridge still in user-space mode) | yes: every port blocking until the chip check and the quiet period pass, then a fresh mstpd |
+| An l2d restart with mstpd holding Bridge | no (adopted) |
+| Spanning tree turned off during the gate | `stp_down` as before |
+| A VLAN made at run time (`map_vlans` from `sync_stp`) | not the gate's: the driver's `stpMapWait` (§11.44.3) |
+
+**The driver.** Nothing changes in it. On a first enable its confirmation
+(`confirmL2`) reads `DUI_STP_TABLE|Bridge` `mstpd` and retries every 5 s up
+to ten times: the gate's "waiting for the chip" reads as not yet running,
+and the dead-man (180 s) stays armed until mstpd runs and the switch
+answers.
+
+#### 11.46.2 The log, for the next boot
+
+```
+spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+spanning tree: still waiting for the chip after 30 s: PortChannel1: Ethernet24,Ethernet20 not enabled in the chip; the BPDU trap; VLANs 4094 not in their own STP instance
+spanning tree: the chip complete after 31.8 s (31 linked ports; 31 bridge ports, 31 VLAN members, 2 aggregate members enabled, 31 STP ports, 1 VLANs in their own instance, the BPDU trap; the last to arrive: the BPDU trap, 29.7 s in): starting mstpd
+spanning tree on: rstp, priority 4096
+PortChannel1: learning held back, blocking in the chip: its chip objects complete only 2.1 s
+BPDUs 0 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet8 2/3 Designated forwarding; PortChannel1 ...
+PortChannel1: forwarding passed to the chip after 3.9 s held
+PortChannel1: first forwarding in the chip 3.94 s after mstpd started
+BPDUs 10 s after mstpd started ...
+BPDUs 30 s after mstpd started ...
+```
+
+(lab VS, run after-2.) At the deadline: `spanning tree: the chip not
+complete after 120 s (...); missing: <port>: <what>; starting mstpd anyway`
+at ERR. The BPDU lines are mstpd's own counts (`num-rx-bpdu`/`num-tx-bpdu`)
+for each non-edge linked port: on hardware they say whether BPDUs crossed
+each inter-switch port after the start, which the 2026-12-03 boot could only
+answer since boot (25, 6, 4, 0). "First forwarding" is logged once per
+non-edge port per start.
+
+#### 11.46.3 Tests
+
+**The DX010's boot as a fixture.** `contrib/sonic-image/vs-stp-hold/stp-boot-objects.py`
+reduces the 2026-12-03 SAI recording and journal to the chip's spanning-tree
+objects in order (bridge ports, VLANs, VLAN members, LAGs, LAG members with
+their disable flags, STP instances and ports, the STP trap), each port's
+link and each port's mstpd transitions, ports relabelled, no MAC or name:
+`docs/fixtures/sonic-igmp-202511.20261203-0d916cddb/stp-boot-objects-20261203.json`.
+`internal/drivers/sonic/testdata/l2d_gate.py` replays it into a model of
+ASIC_DB, orchagent (StpOrch takes l2d's writes from the moment the real one
+first took one, at its recorded rate, and makes a missing bridge port as
+`addStpPort` does), the kernel and mstpd (each port as it behaved at that
+boot: edge, agreement 0.27 s after its BPDUs can cross, or MaxAge +
+HelloTime), and runs l2d as `main()` does. `l2d_gate_test.go`:
+
+| Scenario | Result |
+|---|---|
+| boot | l2d starts 18.98 s after the switch create; the chip complete at 42.41 (the mapping last); mstpd at 44.50; the agreed aggregate forwards in the kernel at 44.78 and in the chip at 47.87 (complete 41.91 + 6); edge ports at once (2.0-2.9 s after the start); the others at 64.5/66.5 |
+| the gate removed | mstpd at 18.98, 23.4 s before the chip: fails |
+| the guard removed | the agreed aggregate opens at 44.78, 2.9 s after its members: fails |
+| deadline (one aggregate's members never enabled) | ERR at 139.07 naming its three members; mstpd starts; that aggregate never opens though mstpd forwards it at 159; the rest open |
+| restart with mstpd running | nothing started, set or changed; forwarding ports written forwarding at the first pass |
+| swss restart | "Bridge was recreated"; the gate again; mstpd 2.0 s after the rebuilt chip |
+
+The model also runs main's l2d (not a test, it needs git): mstpd at 18.98,
+the single port learning at 41.25 and the core aggregate at 41.68 (the real
+boot: 41.06 for both, mstpd's tick), the other aggregate at 42.13 on
+agreement (real: 42.06), each in the chip within 0.5 s, before or just after
+its objects.
+
+**The lab VS** (`contrib/sonic-image/vs-stp-hold/gate-rig.sh`, its header
+says how; the VS image `igmp-202511.20261203-0d916cddb` with 0006 and 0007,
+the hold row saved). A neighbour bridge with two legs to the switch: a
+single port (Ethernet8, its cost 800) and a two-member LACP aggregate
+(PortChannel1 = Ethernet20 + Ethernet24 against an 802.3ad bond, its cost
+266), auto edge off on all four, the switch the root (4096). At each boot
+the rig stops orchagent once the LAG members are in ASIC_DB and continues it
+`stop_secs` later, and models the chip's LAG member: while either member is
+disabled in ASIC_DB, BPDUs are dropped at the ingress of the member links on
+both sides (the 2026-12-03 inference, §11.45.5). `gate-report.py` reduces a
+run; its outputs are
+`docs/fixtures/sonic-vs-igmp-202511.20261203-0d916cddb/gate-*.txt`. Times
+are seconds after the switch create.
+
+| Run | l2d | orchagent held | mstpd took Bridge | chip complete | first switch BPDU on the neighbour's legs | the chip opened | all four ports forwarding (a loop) | the neighbour at the end |
+|---|---|---|---|---|---|---|---|---|
+| before-3 | main | 20 s | 8.07 | 22.84 | single 8.08, aggregate 23.90 | single 0.06 s after its objects, aggregate 1.07 s after | never | single leg blocking |
+| before-4 | main | 35 s | 7.86 | 37.71 | single 7.86, aggregate 39.53 | 0.12 s and 0.06 s after | **29.53-39.53** | single leg blocking |
+| after-3 | gate | 20 s | 25.06 (+2.18) | 22.88 | 25.06 and 25.07 | 6.24 s and 6.18 s after | never | single leg blocking |
+| after-2 | gate | 35 s | 39.76 (+2.05) | 37.71 | 39.76 and 39.77 | 6.15 s and 6.09 s after | never | single leg blocking |
+| after-4 (the committed l2d) | gate | 35 s | 39.94 (+2.15) | 37.79 | 39.95 and 39.96 | 6.13 s and 6.02 s after | never | single leg blocking |
+
+In before-4 mstpd's MaxAge expired on the aggregate at 27.5 while it could
+carry no BPDU; the neighbour, hearing the root on its single leg only, had
+forwarded on both legs by its own timers at 22.5; the loop lasted until the
+next hello crossed the aggregate after the members were enabled. Under the
+gate the neighbour's legs forward by their own timers too while the switch
+waits, but the switch's ports block, and at the start both legs hear the
+root within 10 ms: the neighbour takes the aggregate as its root port and
+blocks the single leg at once.
+
+On the same VS: `systemctl restart disunified-l2d` with mstpd running
+(after-2): "spanning tree on ... (mstpd adopted)"; APPL_DB's states, the
+kernel's and ASIC_DB's STP ports identical before and after (hashed). A
+swss restart: "Bridge was recreated", the gate, the chip complete 3.4 s
+after l2d saw the new Bridge, both test ports held 3.6 s, and the same
+end state.
+
+**What the VS cannot show.** Its data plane is the kernel bridge: ASIC_DB's
+LAG member flags, bridge ports and STP ports change nothing there, so the
+rig's drop is a model of the inference, not the chip. Whether the DX010's
+chip passes a CPU-sent or a trapped BPDU on a LAG member that is ingress-
+or egress-disabled, or on a port with no bridge port, is not answered here.
+The neighbour shares the switch's mstpd (a bridge in another network
+namespace cannot be in user-space mode on this kernel), so a proposal is
+agreed within milliseconds, faster than across a wire. The settle guard
+costs about 4 s of blocking on ports mstpd agreed at once (3.6-3.9 s held
+here); on hardware the agreement and the chip's readiness are separate
+facts, so 6 s stays until a reboot of the DX010 says otherwise.
+
+**Waits for the hardware.** A reboot of the DX010 with this l2d: the gate's
+lines (how long, the last class), the BPDU counts at +0/+10/+30 s on the
+inter-switch ports (non-zero receive counts on the aggregates are the
+answer to §11.45.5's inference), the held ports, and the neighbours' logs
+against the switch's clock (subtract its offset first).
 
 ## 12. The bridge on the switch itself (2026-11-02)
 

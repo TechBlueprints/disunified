@@ -1,0 +1,16 @@
+run before-4 (seconds after the switch create at 08:16:18.494, the recording's clock)
+    -8.86  watch: watch: orchagent held 35 s once the LAG members are in ASIC_DB; chip model on
+    -8.81  watch: chip model: BPDUs dropped on the aggregate
+     1.51  watch: orchagent stopped (SIGSTOP)
+    36.56  watch: orchagent continued (SIGCONT)
+    37.67  watch: chip model: BPDUs pass on the aggregate
+chip complete: Ethernet8 37.58, PortChannel1 37.64; Vlan4094 mapped with STP ports and the trap 37.71
+mstpd took Bridge: 7.86 (29.86 s BEFORE the chip was complete)
+first switch BPDU on nbra: 7.86 (the chip model dropping)
+first switch BPDU on bond1: 39.53
+Ethernet8: kernel learning/forwarding 7.88, chip 37.70; chip objects complete 37.58 (chip open 0.12 s after complete)
+PortChannel1: kernel learning/forwarding 27.54, chip 37.70; chip objects complete 37.64 (chip open 0.06 s after complete)
+all four forwarding in the kernel (a loop): 29.53-39.53
+end: Ethernet8 forwarding, PortChannel1 forwarding, nbra blocking, bond1 forwarding
+     7.89  l2d: spanning tree on: rstp, priority 4096
+    37.71  l2d: Vlan4094 in STP instance 4094 (31 ports)

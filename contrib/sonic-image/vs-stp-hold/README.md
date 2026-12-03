@@ -30,3 +30,19 @@ mstpd and mstpctl are copied in as the static binaries a switch built (the drive
   default, held or own -- and how long it had a member in the default instance.
 
 The reduced timelines are `docs/fixtures/sonic-vs-igmp-202511.20261203-0d916cddb/stp-hold-*.txt`.
+
+The release gate (docs/drivers/sonic.md §11.46):
+
+- `gate-rig.sh setup | arm <label> [stop_secs] [nochip] | collect <label> | teardown` (on the VS):
+  a neighbour bridge with a single leg (Ethernet8) and an LACP leg (PortChannel1 = Ethernet20 +
+  Ethernet24 against a bond) to the switch, both run by one mstpd; at each armed boot orchagent is
+  stopped once the LAG members are in ASIC_DB and continued `stop_secs` later, and BPDUs are dropped
+  at the member links' ingress while ASIC_DB has a member disabled (a model of the chip, see the
+  script's header). `setup` stops the bridge for the runs (it would undo the PortChannel and reinstall
+  its own l2d); put the l2d under test at `/usr/local/sbin/disunified-l2d` before `arm`.
+- `gate-report.py <run dir>` (on the Mac): the chip's completion, mstpd's start, the first BPDU on
+  each leg, each port's opening in the kernel and the chip, and any instant with all four ports
+  forwarding. Outputs: `docs/fixtures/sonic-vs-igmp-202511.20261203-0d916cddb/gate-*.txt`.
+- `stp-boot-objects.py <sairedis.rec[.gz]> journal=<journal> utc_offset=<h>` (on the Mac): a boot
+  reduced to the chip's spanning-tree objects in order, ports relabelled, for
+  `internal/drivers/sonic/testdata/l2d_gate.py`.
