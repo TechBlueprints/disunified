@@ -420,9 +420,13 @@ whenever l2d runs spanning tree (inert on an image without the patch), and
 `sonic-upgrade.sh` carries l2d into a new image. **Proven on the lab VS**
 (a run-time VLAN, a swss restart, an ordinary reboot, `config reload`,
 spanning tree off/on/off through the bridge, a new image's first boot with
-and without l2d carried); **not yet on hardware**: the chip's STG of a held
-VLAN and the install boot need the DX010 and a reboot it carries the LAN
-through. With the row, `config interface breakout` asks for confirmation
+and without l2d carried) **and on the DX010's first boot of the image with
+it** (orchagent's SAI recording: no VLAN with a member in the default
+instance at any moment). **Open**: the links are silent while held and
+mstpd's timers run through the hold, so the LAN still stormed for 20-30 s
+when the root's ports were released (§11.45.5; a PR needs the neighbour's
+view of that boot or a fix that starts the timers at the mapping); the
+chip's STG of a held VLAN was not read. With the row, `config interface breakout` asks for confirmation
 (a table with no YANG model): the driver's breakout takes the row out and
 puts it back; a breakout typed by hand asks.
 

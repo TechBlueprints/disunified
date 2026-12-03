@@ -12800,8 +12800,8 @@ While CONFIG_DB `STP_EXTERNAL|GLOBAL` holds `hold` = `enabled`:
   in the holding instance right after `create_vlan`, before the VLAN can
   have a member. It sets `SAI_VLAN_ATTR_STP_INSTANCE` with
   `set_vlan_attribute`, the call `addVlanToStpInstance` already makes and
-  the DX010's SAI already takes, rather than as a create attribute (the plan's
-  form), which the legacy-TH SAI has never been seen to take. A VLAN the
+  the DX010's SAI already takes, rather than as a create attribute,
+  which the legacy-TH SAI has never been seen to take. A VLAN the
   chip refuses to hold is removed again and made on the next pass, never
   left forwarding.
 - **`removeVlanFromStpInstance`** (`stporch.cpp` 165) returns a VLAN to the
@@ -12824,8 +12824,8 @@ tables without a model. **A breakout is the exception**: `config interface
 breakout` asks "Do you wish to Continue?" for any table without a model
 (sonic-utilities `config/main.py`, `breakout_warnUser_extraTables`), and the
 driver's `</dev/null` answers it with an abort (tested on the VS against that
-function). The plan had assumed the breakout's validation would pass; it
-does not, so the driver's breakout batch takes the row out right before the
+function). The breakout's validation does not pass with the row, so the
+driver's breakout batch takes the row out right before the
 breakout and puts it back right after, as it does `learn_mode` (§11.12).
 With 0006 that releases any VLAN still held to the default instance for the
 breakout's few seconds (none once l2d has mapped them) and makes a new
@@ -12912,18 +12912,94 @@ read as mapped the held-VLAN wait test fails; without the breakout's
 take-out the breakout test fails (the fixture models the prompt); the old
 l2d.py leaves both VLANs held and the row in place in the STP-off simulation.
 
-#### 11.45.5 What only the hardware can show
+#### 11.45.5 On the DX010 (2026-12-03)
 
-- The chip's STG of a held VLAN (`bcmcmd "stg stp <n>"`: no port `Forward`),
-  and that the legacy-TH SAI takes `SAI_VLAN_ATTR_STP_INSTANCE` on a VLAN
-  with no member (the set orchagent's `addVlanToStpInstance` already makes
-  on VLANs with members).
-- That LACP forms and BPDUs flow once l2d has written the states. LACPDUs
-  and BPDUs are trapped to the CPU; whether a trapped frame passes a
-  disabled port is not needed by the design (l2d maps within a pass of the
-  VLAN), only noted.
-- The install boot itself: a reboot (Clint's yes), under the switch lock,
-  with a ping and the controller's alert log watched.
+The image with 0006 and 0007 (`igmp-202511.20261203-0d916cddb`) was
+installed the same night with Clint's OK: the bridge built from this branch
+first (the row written and saved, inert on the old image), then
+`sonic-upgrade.sh arm`, one reboot under the dead-man timer, `confirm`
+after the checks. The switch was away for four minutes.
+
+**The first boot, from orchagent's SAI recording.**
+`contrib/sonic-image/vs-stp-hold/stp-boot-order.py` reads
+`/var/log/swss/sairedis.rec` and prints, for the last boot in it, where
+each VLAN sat from its creation on; its output for this boot is
+`docs/fixtures/sonic-igmp-202511.20261203-0d916cddb/stp-boot-order-20261203.txt`
+(times UTC):
+
+| Time | Event |
+|---|---|
+| 08:43:57.27 | switch create |
+| 08:44:03.34 | the holding instance, with no VLAN yet |
+| 08:44:13.70, 08:44:14.96 | first port admin up, first link |
+| 08:44:16.47-.80 | the 13 VLANs created; each set to the holding instance 7-47 ms after its create, before its first member (the earliest member 08:44:16.82) |
+| 08:44:16 | l2d's first line (its unit started by systemd with swss, carried by `arm`) |
+| 08:44:33.97-34.28 | l2d's mapping: 13 instances, every STP port created blocking, each VLAN moved from the holding instance to its own |
+| 08:44:36.57 | the first STP port set forwarding in the chip |
+
+No VLAN member was created while its VLAN was in the default instance, and
+no VLAN with a member was in the default instance at any moment of the
+boot. The legacy-TH SAI took `SAI_VLAN_ATTR_STP_INSTANCE` on a VLAN with no
+member thirteen times without an error, and orchagent logged none. The
+chip's STG of a held VLAN (`bcmcmd "stg stp <n>"`) was not read: the hold
+lasted 18 s of a boot.
+
+After the boot: both aggregates up with every member selected, the switch
+the root with every up port designated, 13 VLANs in their own instances,
+the row running and saved, `hold_instance` published, CONFIG_DB equal to
+the one saved before the install across its 41 tables. One difference came
+and went: the image's first boot wrote `NTP|global` `src_intf=eth0`, and
+the bridge's first apply removed it and saved. The bridge's first reconcile
+changed nothing. `arm` had carried l2d, its unit and enable link, the
+`bridge-stp` hook, mstpd, mstpctl, the die-temperature helper and
+`/etc/sonic/disunified` into the new overlay unchanged.
+
+**Open: the links are silent while held, and the LAN still stormed for
+about 20-30 s when spanning tree released the ports.** The switch is one
+corner of a triangle of three switches, and while it is away the neighbour
+whose port toward it is normally the alternate port forwards on it. The
+sequence at this boot:
+
+- 08:44:15 the links came up. mstpd (started 08:44:16) took each port into
+  the bridge and started its timers, about 08:44:16-19, while every VLAN
+  was held.
+- 08:44:34 l2d mapped the VLANs: from here the chip follows mstpd.
+- 08:44:36-37 the edge ports forwarded. 08:44:39.33 an aggregate to a
+  fourth switch went learning and forwarding at once, as on that
+  neighbour's agreement.
+- 08:44:38.33 the triangle's two ports went learning, 08:44:40.33
+  forwarding: 20 s and 22 s after mstpd took them, the standard's timers
+  for a designated port that gets no agreement. That is 6 s after the
+  mapping.
+- From 08:44:40 the switch logged MAC moves between ports (until about
+  08:46:15) and topology changes (until 08:45:12). Since boot, one port of
+  the triangle had received 539 million frames, the aggregate to the third
+  switch had sent 539 million and received 201 million, and about 151
+  million had been flooded out of every other port. The rates were normal
+  at the next read; the length is an estimate from those counts.
+
+So the hold did its part (nothing forwarded before spanning tree decided),
+and the loop came after it: when the root's ports went forwarding, the
+neighbour still had both of its ports of the triangle forwarding and had
+answered the root's proposal on neither, though another neighbour answered
+within five seconds of the mapping. **Not known:** whether a BPDU passes,
+in either direction, a port whose VLANs are all in the holding instance (a
+port with no STP port in an instance is disabled there, §11.44.1; the VS's
+kernel bridge cannot show what the chip does with a trapped or a
+CPU-sent frame on such a port); and when the neighbour first saw a BPDU
+from the switch (its log was not read). What is certain is that mstpd's
+forward-delay timers ran through the 16 s of the hold, so only 6 s of them
+were left when the chip began to follow mstpd.
+
+Candidates, none built: (1) l2d hands a port to mstpd only at the mapping,
+or restarts mstpd's port there, so the timers run on a port that can send
+and receive; (2) the hold keeps every port present and blocking in the
+holding instance instead of absent, if a blocking port passes BPDUs where
+an absent one does not; (3) the data ports stay admin-down until l2d has
+mapped. Until one is built and shown, **a reboot of a switch that is the
+root of a triangle is expected to repeat the storm**: the same exposure as
+before 0006 at the moment of release, in place of minutes of an open
+default instance.
 
 ## 12. The bridge on the switch itself (2026-11-02)
 

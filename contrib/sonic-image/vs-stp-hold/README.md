@@ -21,6 +21,11 @@ mstpd and mstpctl are copied in as the static binaries a switch built (the drive
   disunified`): it deletes a VLAN no push names.
 - `bootmon.sh <label>` (after `sonic-upgrade.sh arm`): a MONITOR that starts with the armed
   image's first boot, in `/host/hold-boot-<label>.monitor`. A test piece, not the upgrade's.
+- `stp-boot-order.py <sairedis.rec[.gz]>... [hold=<oid>]` (on the Mac, on a copy of a switch's
+  `/var/log/swss/sairedis.rec`): the same question from orchagent's SAI recording, for the last
+  boot in it -- each VLAN's instance history with times, the first link and the first forwarding
+  STP port, and whether a VLAN with a member was ever in the default instance. No MONITOR needed,
+  so it reads a boot after the fact (the DX010's, §11.45.5).
 - `parse_hold.py <monitor> [label]` (on the Mac): each VLAN's instance over the capture --
   default, held or own -- and how long it had a member in the default instance.
 

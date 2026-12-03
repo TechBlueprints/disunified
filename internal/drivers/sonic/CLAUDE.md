@@ -1180,7 +1180,9 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     (`start-limit-hit`; `systemctl reset-failed swss`).
 - **A VLAN is held until l2d places it (kit sonic-swss 0006, `l2.go`
   `holdSteps`, `docs/drivers/sonic.md` §11.45, 2026-12-03; proven on the lab
-  VS, not yet in an image on the DX010).** CONFIG_DB `STP_EXTERNAL|GLOBAL`
+  VS and on the DX010's first boot of that image, §11.45.5; the links are
+  silent while held and mstpd's timers run through the hold, so the LAN
+  still stormed 20-30 s at the release: open).** CONFIG_DB `STP_EXTERNAL|GLOBAL`
   `hold=enabled`, written and saved while l2d runs spanning tree (inert on an
   image without 0006), removed, running and saved, before l2d lets the VLANs
   go; l2d removes it itself in `stp_down` and the dead-man. STATE_DB
