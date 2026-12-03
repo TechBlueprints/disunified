@@ -12665,6 +12665,11 @@ links at 3 s holds the uplink for 12 s.
 
 #### 11.44.4 What remains, and the image patch that would close it
 
+Built since: kit sonic-swss 0006 holds a VLAN in an STP instance with no
+port until l2d maps it, and the upgrade script carries l2d into a new image
+(§11.45, after a new image's first boot ran without spanning tree). The
+paragraph below is the idea as it stood on 2026-11-26.
+
 Between portsorch creating a VLAN member and l2d's mapping, the member is
 in the default instance. On the VS that took 31 ms after a swss restart.
 The member exists only after `allPortsReady`, and the links come up
@@ -12732,6 +12737,193 @@ It went onto the DX010 on 2026-11-26 in a deb built from this branch,
 main and the then-unmerged lane-order branch, and has been in every DX010
 build since. Merged into main 2026-11-29, so a deb built from main carries
 it.
+
+### 11.45 A new image's first boot without spanning tree, and a VLAN held until it is placed (2026-12-03)
+
+**What happened.** Installing a new image on the DX010 looped the LAN for
+about five minutes. The switch is the LAN's STP root. On the new image's
+first boot its ports came up and its LACP aggregate formed, but
+disunified-l2d was not there: l2d (the script, its unit, the kernel's
+`bridge-stp` hook, `l2.json`) lives in an image's writable overlay, and
+`sonic-upgrade.sh arm` carried mstpd and mstpctl but not l2d. The bridge
+put l2d back at its first apply, four minutes after the ports came up, and
+l2d mapped the VLANs eight seconds later. Until then every VLAN sat in the
+chip's default STP instance (§11.44.1: every port forwarding) and the
+switch sent no BPDU. A neighbour's alternate port toward it, which forwards
+while the switch is away, was already forwarding, so the loop carried
+traffic from the first frame. `/etc/sonic/old_config/disunified/l2.json`
+existed after that boot, the live one did not: the first boot's config
+migration moves the old image's `/etc/sonic` aside and copies back only the
+files it names.
+
+Two faults:
+
+- **l2d was missing on a first boot.** On an ordinary reboot l2d is in the
+  overlay and enabled, and §11.44's l2d maps at its first pass.
+- **Nothing in the chip holds a port while l2d is absent, late or dead.**
+  Stock orchagent puts every new VLAN in the default instance (§11.44.4's
+  patch idea, not built until now).
+
+#### 11.45.1 The upgrade carries the driver's files
+
+`sonic-upgrade.sh arm` copies into the new image's overlay whatever of the
+driver's own files exist on the running image (`carry_driver_files`; the
+list is the one `l2.go` and `fan_die.go` install, named in the script):
+l2d, the `bridge-stp` hook, l2d's unit and its `systemctl enable` link,
+`/etc/sonic/disunified/` (l2.json and the 802.1X RADIUS secrets, modes and
+owners kept), hostapd, hostapd_cli and its VLAN marker, and the fan die
+helper with its unit and link. It prints what it carried and warns when l2d
+goes without mstpd; `confirm` leaves them and reports l2d's state. Not
+carried: the fancontrol table the driver writes (its next apply writes it
+against the new image's own fancontrol), the routed networks' DHCP server
+files and the OSPF file (each rewritten by its apply).
+
+Files placed in the overlay's `/etc/sonic` survive the first boot: the
+first-boot step (`rc.local`) moves `/host/old_config` to
+`/etc/sonic/old_config` beside what is there, and `config-setup` copies
+back only its own list (`do_config_migration`: `config_db.json`, `frr`,
+`snmp.yml` and a few more), so `/etc/sonic/disunified` stays. On the VS
+(§11.45.4, test 1) `l2.json` was there after each first boot, l2d started
+from systemd with swss and mapped Vlan4094 before the bridge had finished
+starting, and the bridge's first reconcile installed nothing.
+
+#### 11.45.2 The hold (kit sonic-swss 0006)
+
+While CONFIG_DB `STP_EXTERNAL|GLOBAL` holds `hold` = `enabled`:
+
+- **StpOrch reads the row at its construction**, before PortsOrch makes the
+  first VLAN, and makes one *holding* STP instance with no STP port in it.
+  A port with no STP port in an instance is disabled there (§11.44.1), so
+  nothing forwards in a VLAN held in it. Its oid is published as STATE_DB
+  `STP_TABLE|GLOBAL` `hold_instance`.
+- **`PortsOrch::addVlan`** (202511 `portsorch.cpp` 7381) puts each new VLAN
+  in the holding instance right after `create_vlan`, before the VLAN can
+  have a member. It sets `SAI_VLAN_ATTR_STP_INSTANCE` with
+  `set_vlan_attribute`, the call `addVlanToStpInstance` already makes and
+  the DX010's SAI already takes, rather than as a create attribute (the plan's
+  form), which the legacy-TH SAI has never been seen to take. A VLAN the
+  chip refuses to hold is removed again and made on the next pass, never
+  left forwarding.
+- **`removeVlanFromStpInstance`** (`stporch.cpp` 165) returns a VLAN to the
+  holding instance, not the default one.
+- **StpOrch subscribes to the row.** A SET at run time makes the holding
+  instance; VLANs that exist stay where they are (l2d maps them as before).
+  A DEL, or any value but `enabled`, moves every held VLAN to the default
+  instance, then removes the holding instance and its STATE_DB field; a
+  refusal keeps the DEL queued with the VLANs held. The row's consumer is
+  served ahead of StpOrch's `allPortsReady` check.
+- **Without the row** nothing changes. StpOrch's constructor takes the
+  CONFIG_DB connector as a new last argument defaulting to none (no hold),
+  so the stpd container's path and the mock tests' constructions are as
+  before.
+
+The row is a table of its own with no YANG model. On the VS it stayed
+through `config save` and `config reload` (and every reboot and first boot
+below), and sonic-yang validated the config with it, listing it among the
+tables without a model. **A breakout is the exception**: `config interface
+breakout` asks "Do you wish to Continue?" for any table without a model
+(sonic-utilities `config/main.py`, `breakout_warnUser_extraTables`), and the
+driver's `</dev/null` answers it with an abort (tested on the VS against that
+function). The plan had assumed the breakout's validation would pass; it
+does not, so the driver's breakout batch takes the row out right before the
+breakout and puts it back right after, as it does `learn_mode` (§11.12).
+With 0006 that releases any VLAN still held to the default instance for the
+breakout's few seconds (none once l2d has mapped them) and makes a new
+holding instance after. A YANG model in sonic-yang-models would remove the
+step; it is not built.
+
+**Kit sonic-swss 0007.** StpOrch asks for the default instance and the
+maximum number of instances in one call and keeps neither when it fails
+("StpOrch initialization failure"). The VS refuses that pair at every start
+(status -15), so `m_defaultStpId` was never set and every VLAN leaving its
+instance was refused (`SAI_STATUS_INVALID_PARAMETER`, retried on every
+pass): on the VS, stock or patched, l2d's spanning tree off never released a
+VLAN (560 refusals in one afternoon). 0007 starts the oid as null and asks
+for the default instance alone when the pair fails; the VS answers that.
+The DX010's SAI answers the pair (its STATE_DB has `max_stp_inst`), so
+0007 changes nothing there. Without it, 0006's release cannot be shown on
+the VS.
+
+#### 11.45.3 l2d and the driver
+
+Both work on an image with and without 0006.
+
+- **The driver** (`l2.go` `holdSteps`) writes the row and saves it whenever
+  l2d runs spanning tree, on any image (inert without the patch), after
+  l2d's start in the same batch. It removes the row, running and saved,
+  **before** l2d's new config and reload whenever l2d is not to run
+  spanning tree: the controller turns it off, the dead-man undid it, mstpd
+  is not there yet (a first boot without the mstpd binaries: its build
+  needs the network the hold would keep down), or `options.l2d: off`. The
+  wait in between (`holdGone`) is for orchagent's release.
+- **l2d** removes the row before it unmaps anything (`stp_down`: the
+  controller, `--teardown`, the dead-man), so its unmapping never puts a VLAN
+  into the holding instance with nothing left to place it; the dead-man also
+  saves, so a reboot does not hold the VLANs with spanning tree off. With its
+  spanning tree off it removes a row it finds (a boot whose saved row the
+  driver has not removed yet). The holding instance is not an orphan to
+  `repair_orphans` (the simulation caught that: it counted it as one), and
+  `unmap_instance` waits for a mapping that is not the holding instance (the
+  transient VLAN is born held).
+- **Read side.** collect.py's `asic_vlan_stp` reports a held VLAN as `held`,
+  not `own`, so a port batch still waits for l2d's mapping (`stpMapWait`,
+  which also leaves the holding instance out); the l2d section reports the
+  row, running and saved, and the published instance.
+
+**With the hold on and l2d absent the switch forwards nothing**, in-band
+management included. The on-switch bridge recovers by itself: it applies
+its stored push at start without the controller (on the VS its controller
+never answers at all), installs l2d, and l2d maps the VLANs. On the VS
+(test 2, l2d taken out of the new overlay) the deb came back with the first
+boot, the bridge resumed its stored push 34 s into the boot and installed
+l2d at 36 s, and l2d mapped Vlan4094 1.1 s later, after 14.8 s held. On the
+DX010 the bridge's first apply came four minutes after the ports on
+2026-12-03; with the hold that would be four minutes with nothing forwarded
+(the closed side, which Clint prefers), which is why the upgrade's carry
+(§11.45.1) matters as much as the hold.
+
+#### 11.45.4 Tests on the lab VS
+
+The VS (`contrib/sonic-image/vs-stp-hold/`, the kit's VS under KVM on the
+build VM) ran the bridge on itself from a deb of this branch, its stored
+push a captured DX010 push, its controller never answering. Its data plane
+is the kernel bridge, so it shows ASIC_DB's order, not Broadcom's STGs. The
+reduced timelines: `docs/fixtures/sonic-vs-igmp-202511.20261101-de9675d44/stp-hold-20261203.txt`
+(the image of 2026-11-01 with orchagent swapped in the swss container) and
+`docs/fixtures/sonic-vs-igmp-202511.20261203-0d916cddb/stp-hold-firstboot-20261203.txt`
+(first boots of the image built with 0006 and 0007, and of the one before).
+"In default" is how long a VLAN had a member while in the default
+instance; the VS has no link on any port.
+
+| # | Test | Result |
+|---|---|---|
+| 1 | A new image's first boot through `arm`, l2d carried | l2d started from systemd with swss and mapped Vlan4094 before the bridge had finished starting; the bridge's first reconcile changed nothing. Onto the image without 0006: 0.89 s in default. Onto the image with 0006 (the DX010's next install): held 1 ms after creation, its member joined held, mapped 0.52 s later: 0 s in default |
+| 2 | First boot with 0006 and the row, l2d not carried | the holding instance 7 s before Vlan4094; Vlan4094 held from creation for 14.8 s until the bridge had installed l2d: 0 s in default; the bridge recovered without a controller |
+| 3 | An ordinary reboot and a swss restart with 0006 | reboot: the holding instance 6.6 s before Vlan4094, held 9 ms after creation, mapped 0.32 s after its first member: 0 s in default. swss restart: 0 s (the image's own orchagent on the same VS: 2.4 s and 5.9 s) |
+| 4 | Spanning tree off, on, off through the driver | off: the row out (running and saved), the holding instance gone, then l2d's unmap to the default instance; on: l2d maps, then the row and a new holding instance; off again the same. Nothing left held. With 0006 alone the VS refused l2d's unmap (no default instance, hence 0007), and when the hold came back the retried unmap held the VLAN for 1.6 s until l2d mapped it again |
+| 5 | A VLAN made and removed at run time; the release; `config reload`; a breakout | run-time, the worst order: held 16 ms after creation, its member joined held, mapped, held again on unmapping, removed: 0 s in default (the image's own orchagent: 1.48 s). The release: removing the row moved a held VLAN to the default instance in 1 ms, then removed the holding instance; a held VLAN removed cleanly. `config reload`: the row kept, Vlan4094 born held, 0 s. A breakout: not run (the VS has no `platform.json`); its YANG step was run against the CLI's own function and stops for the row; the driver's take-out is fixture-tested |
+| 6 | The new driver and l2d on the image without 0006; the old l2d on the image with 0006 and no row | without 0006: the row written and saved, inert (no `hold_instance`), 1.48 s and 2.4 s in default as before; the old l2d (47107fc) with 0006 and no row: no holding instance, 0.24 s in default at run time: today's behaviour |
+| 7 | `go vet`, `go test`, the l2d simulation, `check-site-info.sh` | pass. The simulation: a boot with the hold (nothing in default), l2d absent for 240 s (OPEN 235 s on the blocking cage without the hold, none with it), spanning tree off with the row (nothing left held) |
+
+`go vet ./...` and `go test ./...` pass; the swss mock suite passes in the
+build host's bookworm slave (617 tests, `StpHoldTest`'s seven among them).
+Mutations: without `holdSteps` the driver tests fail; with the held state
+read as mapped the held-VLAN wait test fails; without the breakout's
+take-out the breakout test fails (the fixture models the prompt); the old
+l2d.py leaves both VLANs held and the row in place in the STP-off simulation.
+
+#### 11.45.5 What only the hardware can show
+
+- The chip's STG of a held VLAN (`bcmcmd "stg stp <n>"`: no port `Forward`),
+  and that the legacy-TH SAI takes `SAI_VLAN_ATTR_STP_INSTANCE` on a VLAN
+  with no member (the set orchagent's `addVlanToStpInstance` already makes
+  on VLANs with members).
+- That LACP forms and BPDUs flow once l2d has written the states. LACPDUs
+  and BPDUs are trapped to the CPU; whether a trapped frame passes a
+  disabled port is not needed by the design (l2d maps within a pass of the
+  VLAN), only noted.
+- The install boot itself: a reboot (Clint's yes), under the switch lock,
+  with a ping and the controller's alert log watched.
 
 ## 12. The bridge on the switch itself (2026-11-02)
 

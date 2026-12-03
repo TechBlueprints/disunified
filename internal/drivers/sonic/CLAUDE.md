@@ -1178,6 +1178,31 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     §11.44.4).
   - **The VS refuses a third swss restart within minutes**
     (`start-limit-hit`; `systemctl reset-failed swss`).
+- **A VLAN is held until l2d places it (kit sonic-swss 0006, `l2.go`
+  `holdSteps`, `docs/drivers/sonic.md` §11.45, 2026-12-03; proven on the lab
+  VS, not yet in an image on the DX010).** CONFIG_DB `STP_EXTERNAL|GLOBAL`
+  `hold=enabled`, written and saved while l2d runs spanning tree (inert on an
+  image without 0006), removed, running and saved, before l2d lets the VLANs
+  go; l2d removes it itself in `stp_down` and the dead-man. STATE_DB
+  `STP_TABLE|GLOBAL` `hold_instance` is the holding oid: a VLAN there is
+  `held` in collect.py, not mapped, and not an orphan. `sonic-upgrade.sh arm`
+  carries l2d into a new image since the same day. Facts that cost time:
+  - **Any CONFIG_DB table with no YANG model stops `config interface
+    breakout`** at "Do you wish to Continue?" (`breakout_warnUser_extraTables`),
+    which the batch's `</dev/null` aborts. The breakout batch takes the row
+    out and puts it back; never add another YANG-less table without the same.
+  - **The VS's StpOrch never has the default instance** ("StpOrch
+    initialization failure": the VS refuses it asked with the maximum), so a
+    VLAN never leaves its own instance there (`SAI_STATUS_INVALID_PARAMETER`,
+    retried forever), stock or patched; kit sonic-swss 0007 reads it alone.
+    The DX010 answers both (`max_stp_inst 510`).
+  - **Swap a binary in a running container with `mv`, not `cp`** ("Text file
+    busy" leaves the old one, and the run looks like a test of the new).
+  - **The running bridge deletes a VLAN no push names**: stop it before
+    making test VLANs by hand.
+  - **A ProducerStateTable SET shows in a MONITOR as `HSET _<TABLE>:<key>`, a
+    DEL as `SADD <TABLE>_DEL_SET <key>`**; the consumer's own `DEL
+    _<TABLE>:<key>` after each is not a removal.
 - **A deleted VLAN's STP instance can come back with no VLAN (`l2d.py`
   `forget_vlan`, `repair_orphans`, `unmap_instance`; `docs/drivers/sonic.md`
   §11.35, 2026-11-15).** portsorch's `removeVlan` removes the instance and

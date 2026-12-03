@@ -409,6 +409,23 @@ DX010's single cable cannot give. With
 `FEATURE|stp` the PVST path (`config spanning-tree`) is untested with the
 daemon.
 
+**A VLAN is held until spanning tree places it** (2026-12-03,
+[`drivers/sonic.md`](drivers/sonic.md) §11.45). Stock orchagent makes every
+VLAN in the switch's default STP instance, which forwards on every port, so
+a switch whose l2d is absent or late (a new image's first boot looped the
+LAN that way for five minutes) forwards every VLAN unguarded. The image
+kit's sonic-swss 0006 makes each VLAN in an STP instance with no port while
+CONFIG_DB `STP_EXTERNAL|GLOBAL` says `hold=enabled`, which the driver writes
+whenever l2d runs spanning tree (inert on an image without the patch), and
+`sonic-upgrade.sh` carries l2d into a new image. **Proven on the lab VS**
+(a run-time VLAN, a swss restart, an ordinary reboot, `config reload`,
+spanning tree off/on/off through the bridge, a new image's first boot with
+and without l2d carried); **not yet on hardware**: the chip's STG of a held
+VLAN and the install boot need the DX010 and a reboot it carries the LAN
+through. With the row, `config interface breakout` asks for confirmation
+(a table with no YANG model): the driver's breakout takes the row out and
+puts it back; a breakout typed by hand asks.
+
 ### DHCP snooping and switch ACL rules
 
 UniFi's Rogue DHCP Server Detection with each network's trusted servers, and

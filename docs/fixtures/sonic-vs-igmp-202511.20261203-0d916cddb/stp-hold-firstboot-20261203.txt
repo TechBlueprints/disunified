@@ -1,0 +1,108 @@
+# The lab VS, 2026-12-03: a new image's first boot through contrib/sonic-image/sonic-upgrade.sh
+# arm (d180ee9), with vs-stp-hold/firstboot.sh and bootmon.sh. The bridge from deb
+# 0.0.0+20261203.845d617 on the switch itself, its stored push a captured DX010 push, no
+# controller; the deb comes back with the new image (rc.local's first boot); every port untagged in
+# Vlan4094; the hold row (CONFIG_DB STP_EXTERNAL|GLOBAL hold=enabled) in the saved config_db.json
+# the first boot migrates. Images: igmp-202511.20261203-0d916cddb (this directory: the kit with
+# sonic-swss 0006 and 0007) and igmp-202511.20261101-de9675d44 (the kit before them).
+# For each boot: the journal's lines in the boot's order (orchagent's from syslog), the VS's own
+# MAC as [mac] and its hostname as host, then parse_hold.py over a Redis MONITOR started as soon
+# as the database container answered. The VS has no link on any port. docs/drivers/sonic.md 11.45.
+
+## Test 2: onto 20261203 (0006+0007); l2d, its hook, unit and /etc/sonic/disunified taken back out of the new overlay after arm (mstpd stays), as on 2026-12-03; armed 08:17:04Z, reboot 08:17:05Z
+2026-12-03T08:17:46.502322+00:00 host rc.local[813]: First boot detected. Performing first boot tasks...
+2026-12-03T08:17:47.477533+00:00 host rc.local[910]: Setting up disunified (0.0.0+20261203.845d617) ...
+2026-12-03T08:17:53.686784+00:00 host systemd[1]: Started swss.service - switch state service.
+2026-12-03T08:17:57.096028+00:00 host systemd[1]: Started disunified.service - disunified bridge: this device as an adopted UniFi switch.
+2026 Dec  3 08:18:02.017508 host NOTICE swss#orchagent: :- startHold: Holding STP instance oid:1000000000002a: new VLANs are held until an external spanning tree maps them
+2026 Dec  3 08:18:09.083879 host NOTICE swss#orchagent: :- addVlan: VLAN Vlan4094 held until an external spanning tree maps it
+2026-12-03T08:18:15.207867+00:00 host disunified[3618]: 2026/12/03 08:18:15.207767 sonic: the switch has finished starting (18s after the first collect)
+2026-12-03T08:18:20.758781+00:00 host disunified[3618]: [vs] 2026/12/03 08:18:20.758736 [mac] resuming adopted state from /host/disunified/state/vs/device.json (cfgversion 0000000000000001, gcm=true)
+2026-12-03T08:18:22.797310+00:00 host disunified[3618]: 2026/12/03 08:18:22.797267 sonic apply l2: install disunified-l2d; config: spanning tree rstp priority 32768, loop protection off, MAC locking off, 802.1X off; first enable under a 3m0s
+2026-12-03T08:18:23.615886+00:00 host systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+2026-12-03T08:18:23.745266+00:00 host disunified-l2d[6557]: started
+2026-12-03T08:18:23.775085+00:00 host disunified-l2d[6557]: spanning tree on: rstp, priority 32768
+2026-12-03T08:18:23.904404+00:00 host disunified-l2d[6557]: Vlan4094 in STP instance 4094 (32 ports)
+2026-12-03T08:18:28.690158+00:00 host disunified[3618]: 2026/12/03 08:18:28.690158 sonic apply l2: spanning tree up, the switch reaches 127.0.0.1:22; dead-man timer cancelled
+2026-12-03T08:18:28.690841+00:00 host disunified[3618]: [vs] 2026/12/03 08:18:28.690841 [mac] reconciled system_cfg 0000000000000001: 0 of 32 ports changed
+
+   +0.001 s  CONFIG_DB STP_EXTERNAL|GLOBAL HSET hold enabled
+  +10.277 s  ASIC_DB STP object oid:0x10000000000003 created
+  +10.304 s  ASIC_DB STP object oid:0x10000000000003 created
+  +10.474 s  STATE_DB hold_instance removed
+  +10.476 s  ASIC_DB STP object oid:0x1000000000002a created
+  +10.476 s  STATE_DB hold_instance oid:0x1000000000002a (orchagent: the holding instance)
+  +17.541 s  ASIC_DB Vlan4094 created (default)
+  +17.542 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> held
+  +17.571 s  ASIC_DB Vlan4094 first member (VLAN held)
+  +32.253 s  ASIC_DB STP object oid:0x10000000000611 created
+  +32.363 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +32.364 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +32.365 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+  +32.366 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+Vlan4094 member in default: 0.000 s
+
+## Test 1: onto de9675d44 (no 0006), everything arm carries left in place; reboot 08:23:14Z (journal in local time, -07:00)
+2026-12-03T01:23:54.184823-07:00 host rc.local[809]: + echo First boot detected. Performing first boot tasks...
+2026-12-03T01:23:54.184823-07:00 host rc.local[809]: First boot detected. Performing first boot tasks...
+2026-12-03T01:23:55.101279-07:00 host rc.local[905]: Setting up disunified (0.0.0+20261203.845d617) ...
+2026-12-03T01:24:01.495577-07:00 host systemd[1]: Started swss.service - switch state service.
+2026-12-03T01:24:01.502109-07:00 host systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+2026-12-03T01:24:04.902542-07:00 host systemd[1]: Started disunified.service - disunified bridge: this device as an adopted UniFi switch.
+2026-12-03T01:24:04.920784-07:00 host disunified[3664]: 2026/12/03 08:24:04.920697 disunified 0.0.0+20261203.845d617 starting
+2026-12-03T01:24:06.580420-07:00 host disunified[3664]: 2026/12/03 08:24:06.579951 sonic: the switch is still starting: APPL_DB has no PORT_TABLE:PortInitDone (swss has not fi
+2026-12-03T01:24:12.078885-07:00 host disunified[3664]: 2026/12/03 08:24:12.078827 sonic: the switch is still starting: CONFIG_DB puts 192.0.2.1 on Vlan4094 and the kernel doe
+2026-12-03T01:24:17.814720-07:00 host disunified-l2d[2245]: started
+2026-12-03T01:24:17.848902-07:00 host disunified-l2d[2245]: spanning tree on: rstp, priority 32768
+2026-12-03T01:24:17.997142-07:00 host disunified-l2d[2245]: Vlan4094 in STP instance 4094 (21 ports)
+2026-12-03T01:24:23.257391-07:00 host disunified[3664]: 2026/12/03 08:24:23.257336 sonic: the switch has finished starting (18s after the first collect)
+2026-12-03T01:24:28.788403-07:00 host disunified[3664]: [vs] 2026/12/03 08:24:28.788348 resuming adopted state from /host/disunified/state/vs/device.json (cfgversion 000000000
+2026-12-03T01:24:31.487376-07:00 host disunified[3664]: [vs] 2026/12/03 08:24:31.487323 [mac] reconciled system_cfg 0000000000000001: 0 of 32 ports changed
+2026-12-03T01:25:48.952439-07:00 host disunified[3664]: [vs] 2026/12/03 08:25:48.952343 [mac] reconciled system_cfg 0000000000000001: 31 of 32 ports changed
+
+   +0.001 s  CONFIG_DB STP_EXTERNAL|GLOBAL HSET hold enabled
+  +10.750 s  ASIC_DB STP object oid:0x10000000000003 created
+  +10.759 s  ASIC_DB STP object oid:0x10000000000003 created
+  +18.035 s  ASIC_DB Vlan4094 created (default)
+  +18.077 s  ASIC_DB Vlan4094 first member (VLAN default)
+  +18.837 s  ASIC_DB STP object oid:0x100000000005fb created
+  +18.945 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +18.947 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +18.967 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+Vlan4094 member in default: 0.890 s
+
+## Test 1 with the hold: onto 20261203 (0006+0007), everything carried (the DX010's next install); reboot 08:29:52Z (journal in local time, -07:00)
+2026-12-03T01:30:33.969238-07:00 host rc.local[816]: + echo First boot detected. Performing first boot tasks...
+2026-12-03T01:30:33.969238-07:00 host rc.local[816]: First boot detected. Performing first boot tasks...
+2026-12-03T01:30:34.902912-07:00 host rc.local[909]: Setting up disunified (0.0.0+20261203.845d617) ...
+2026-12-03T01:30:40.941318-07:00 host systemd[1]: Started swss.service - switch state service.
+2026-12-03T01:30:40.948842-07:00 host systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+2026-12-03T01:30:44.176601-07:00 host systemd[1]: Started disunified.service - disunified bridge: this device as an adopted UniFi switch.
+2026-12-03T01:30:44.214797-07:00 host disunified[3489]: 2026/12/03 08:30:44.214705 disunified 0.0.0+20261203.845d617 starting
+2026-12-03T01:30:45.613076-07:00 host disunified[3489]: 2026/12/03 08:30:45.612609 sonic: the switch is still starting: APPL_DB has no PORT_TABLE:PortInitD
+2026-12-03T01:30:51.123703-07:00 host disunified[3489]: 2026/12/03 08:30:51.123652 sonic: the switch is still starting: CONFIG_DB puts 192.0.2.1 on Vlan409
+2026-12-03T01:30:56.343681-07:00 host disunified-l2d[2198]: started
+2026-12-03T01:30:56.405533-07:00 host disunified-l2d[2198]: spanning tree on: rstp, priority 32768
+2026-12-03T01:30:56.596057-07:00 host disunified-l2d[2198]: Vlan4094 in STP instance 4094 (11 ports)
+2026-12-03T01:31:02.410182-07:00 host disunified[3489]: 2026/12/03 08:31:02.410093 sonic: the switch has finished starting (18s after the first collect)
+2026-12-03T01:31:08.096378-07:00 host disunified[3489]: [vs] 2026/12/03 08:31:08.096330 resuming adopted state from /host/disunified/state/vs/device.json (
+2026-12-03T01:31:10.233129-07:00 host disunified[3489]: [vs] 2026/12/03 08:31:10.232962 [mac] reconciled system_cfg 0000000000000001: 0 of 32
+2026-12-03T01:32:27.601743-07:00 host disunified[3489]: [vs] 2026/12/03 08:32:27.601651 [mac] reconciled system_cfg 0000000000000001: 31 of 3
+2026 Dec  3 08:30:48.921673 host NOTICE swss#orchagent: :- startHold: Holding STP instance oid:1000000000002a: new VLANs are held until
+2026 Dec  3 08:30:56.024418 host NOTICE swss#orchagent: :- addVlan: VLAN Vlan4094 held until an external spanning tree maps it
+
+   +0.001 s  CONFIG_DB STP_EXTERNAL|GLOBAL HSET hold enabled
+   +9.931 s  ASIC_DB STP object oid:0x10000000000003 created
+   +9.955 s  ASIC_DB STP object oid:0x10000000000003 created
+  +10.081 s  STATE_DB hold_instance removed
+  +10.083 s  ASIC_DB STP object oid:0x1000000000002a created
+  +10.083 s  STATE_DB hold_instance oid:0x1000000000002a (orchagent: the holding instance)
+  +17.184 s  ASIC_DB Vlan4094 created (default)
+  +17.185 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> held
+  +17.237 s  ASIC_DB Vlan4094 first member (VLAN held)
+  +17.600 s  ASIC_DB STP object oid:0x100000000005e6 created
+  +17.757 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +17.758 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +17.761 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+Vlan4094 member in default: 0.000 s
+
