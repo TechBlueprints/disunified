@@ -13056,7 +13056,16 @@ on, l2d starts it in two steps:
    linked port at once: its first BPDUs and its timers start there.
 
 A port or aggregate without carrier is not waited for. Anything not found
-(no SAI object name in COUNTERS_DB, no teamd status) is missing.
+(no SAI object name in COUNTERS_DB, no teamd status) is missing. A port is
+held to what orchagent was asked for it: CONFIG_DB's VLANs, except an
+802.1X port l2d has placed in its hosts' VLANs (§11.26.15), which CONFIG_DB
+keeps in the hold VLAN alone: that port is held to Dot1xGuard's finished
+placement, and reads incomplete while a move is under way. Held to
+CONFIG_DB alone, a placed port would never read complete (the gate would
+wait the 120 s with every port blocking, the guard would hold the port for
+good), and a move in flight would read complete. A move's first step, which
+waits for its VLANs to be in their own instance (§11.44), waits during the
+gate too.
 
 **The deadline.** After `GATE_MAX` (120 s) l2d logs at ERR what is missing,
 per port, and starts mstpd anyway, so the complete ports come back
@@ -13083,7 +13092,11 @@ answer is not edge). Fail-closed throughout: an unknown is "not ready".
 **Unchanged.** A restart of l2d that finds mstpd running with Bridge in
 user-space mode (the deb's update: "mstpd kept") adopts it as before: no
 gate, nothing set, every port's state written as the kernel has it at the
-first pass, and ports complete at that first look count as settled. The
+first pass. At the end of that first pass (802.1X's placement read by then)
+l2d makes the gate's chip check once and logs it, `spanning tree adopted:
+the chip check finds N linked ports, every one complete (...)` or what is
+missing, at WARNING; the ports complete then count as settled. So the deb's
+install alone shows the gate's criterion on the real switch. The
 hold's rules (§11.45) are as they were: `stp_down` removes the
 `STP_EXTERNAL|GLOBAL` row before it unmaps, the dead-man and
 `release_hold` are untouched; a BPDU-guard hold outlives the gate.
@@ -13151,7 +13164,8 @@ HelloTime), and runs l2d as `main()` does. `l2d_gate_test.go`:
 | the gate removed | mstpd at 18.98, 23.4 s before the chip: fails |
 | the guard removed | the agreed aggregate opens at 44.78, 2.9 s after its members: fails |
 | deadline (one aggregate's members never enabled) | ERR at 139.07 naming its three members; mstpd starts; that aggregate never opens though mstpd forwards it at 159; the rest open |
-| restart with mstpd running | nothing started, set or changed; forwarding ports written forwarding at the first pass |
+| restart with mstpd running | nothing started, set or changed; forwarding ports written forwarding at the first pass; the chip check logged: 9 linked ports, every one complete |
+| an 802.1X port (the §11.26.15 harness, `TestL2dGateDot1XPlacedPort`) | complete in the hold VLAN; under way while its move runs; complete once placed in VLAN 200 (held to CONFIG_DB alone: VLAN 4093's member missing, the mutation, fails); complete back in the hold VLAN. A move's first step during the gate waits for VLAN 200's mapping (without the gate in the condition it does not: fails) |
 | swss restart | "Bridge was recreated"; the gate again; mstpd 2.0 s after the rebuilt chip |
 
 The model also runs main's l2d (not a test, it needs git): mstpd at 18.98,

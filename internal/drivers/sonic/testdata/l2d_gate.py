@@ -384,7 +384,7 @@ l2d.run = lambda *a, **k: types.SimpleNamespace(stdout="", stderr="", returncode
 CONF = {"stp": {"enabled": True, "version": "rstp", "priority": 4096, "ports": {}},
         "loop_guard": {"enabled": False, "threshold": 10, "interval": 5, "hold": 150, "ports": set()},
         "dhcp_rate": None, "mac_lock": {"ports": {}}, "dot1x": {}}
-l2d.load_conf = lambda: CONF
+l2d.load_conf = lambda raw=None: CONF
 
 
 class Mstpd(object):

@@ -497,9 +497,14 @@ class Chip(object):
                 out.append(m)
         return out
 
-    def missing(self, port):
+    def missing(self, port, expect=None):
         """What the chip lacks for the port: [] once it holds its bridge port,
-        its VLAN members, and an aggregate's selected members enabled."""
+        its VLAN members, and an aggregate's selected members enabled. The
+        VLANs are CONFIG_DB's, or `expect` where l2d itself moved the port
+        (dot1x_expect: an 802.1X port placed in its hosts' VLANs; MOVING
+        while the move is under way, never complete)."""
+        if expect is MOVING:
+            return ["an 802.1X VLAN move under way"]
         oid = self.oid.get(port)
         if not oid:
             return ["no SAI object"]
@@ -507,7 +512,7 @@ class Chip(object):
         bp = self.bp.get(oid)
         if not bp:
             out.append("no bridge port")
-        vids = sorted(self.cfg_vids.get(port, ()))
+        vids = sorted(self.cfg_vids.get(port, ()) if expect is None else expect)
         absent = [v for v in vids if not bp or (self.vlan.get(v), bp) not in self.members]
         if absent:
             out.append("VLAN members %s missing" % ",".join("%d" % v for v in absent))
@@ -530,6 +535,24 @@ class Chip(object):
             ("VLANs in their own instance", len(self.own)),
             ("the BPDU trap", int(self.trap)),
         ))
+
+
+MOVING = "moving"  # dot1x_expect: a move under way
+
+
+def dot1x_expect(guard, port):
+    """The VLANs orchagent was asked to put an 802.1X port in where l2d moved
+    it (11.26.15: CONFIG_DB keeps it in the hold VLAN alone while APPL_DB
+    has it in its hosts' VLANs): the placement Dot1xGuard last finished,
+    MOVING while a move is under way, None for a port it has not placed
+    (CONFIG_DB's VLANs then, so a boot cannot look complete before vlanmgrd
+    has written them)."""
+    if port in (getattr(guard, "moves", None) or {}):
+        return MOVING
+    placed = (getattr(guard, "placed", None) or {}).get(port)
+    if placed is None:
+        return None
+    return frozenset(v for v, _ in placed)
 
 
 def bridge_ports():
@@ -924,6 +947,7 @@ class L2d(object):
         self.chip_read = 0.0  # time of the last Chip read
         self.held = {}  # port whose learning/forwarding the settle guard holds -> since
         self.adopted_pass = False  # the first pass after adopting a running mstpd: no guard
+        self.adopt_check = False  # the chip check to log once after adopting (11.46)
         self.ifindex = 0
         self.ports = {}  # bridge port known to orchagent -> last kernel state seen
         # bridge port -> changes of its kernel state (disabled, blocking,
@@ -1063,7 +1087,7 @@ class L2d(object):
         now = self.chip_read = time.time()
         missing = []
         for p in list(self.ports):
-            m = chip.missing(p)
+            m = self.port_missing(chip, p)
             if m:
                 self.complete_since.pop(p, None)
                 self.chip_missing[p] = ", ".join(m)
@@ -1095,6 +1119,11 @@ class L2d(object):
         ready = tuple(p for p in up if p in self.ports and p not in self.chip_missing)
         return not missing, missing, (tuple(up), ready, tuple(counts.values())), counts
 
+    def port_missing(self, chip, port):
+        """What the chip lacks for the port, held to what orchagent was asked
+        for it: CONFIG_DB's VLANs, or 802.1X's placement where l2d moved it."""
+        return chip.missing(port, dot1x_expect(self.dot1x, port))
+
     def stp_start(self, adopted):
         """mstpd takes Bridge: adopted as it runs (an l2d restart) or started
         now, every port at once, when the gate opens."""
@@ -1120,6 +1149,7 @@ class L2d(object):
         # the settle guard lets it.
         if adopted:
             self.adopted_pass = True
+            self.adopt_check = True
             self.started = 0.0
             self.evidence = []
         else:
@@ -1381,13 +1411,7 @@ class L2d(object):
         if not gated and time.time() - self.chip_read >= 1.0:
             # the settle guard's view of each port (11.46), kept current
             self.chip_check()
-        if self.adopted_pass:
-            # Adopted: the chip has had the ports since before the restart.
-            # A port complete at this first look counts as settled.
-            self.adopted_pass = False
-            now = time.time()
-            for p, t in list(self.complete_since.items()):
-                self.complete_since[p] = min(t, now - SETTLE)
+        self.adopted_pass = False
         # A VLAN CONFIG_DB has and the chip has not yet: orchagent makes it
         # within moments of vlanmgrd, and it is mapped at the first look
         # after that (11.44).
@@ -2126,6 +2150,24 @@ class L2d(object):
         self.dhcp.configure(self.conf["dhcp_rate"])
         for d in self.detectors:
             d.sync(self.conf)
+        if self.adopt_check and self.stp_on:
+            self.adopted_chip()
+
+    def adopted_chip(self):
+        """Once after adopting a running mstpd, at the end of the first pass
+        (802.1X's placement read by then): the chip check the gate would make,
+        logged, and every port complete now counted as settled (the chip has
+        had it since before the restart)."""
+        self.adopt_check = False
+        complete, missing, sig, counts = self.chip_check()
+        now = time.time()
+        for p, t in list(self.complete_since.items()):
+            self.complete_since[p] = min(t, now - SETTLE)
+        summary = ", ".join("%d %s" % (n, c) if c != "the BPDU trap" else (c if n else "no BPDU trap")
+                            for c, n in counts.items())
+        log("spanning tree adopted: the chip check finds %d linked ports, %s (%s)" % (
+            len(sig[0]), "every one complete" if complete else "missing: " + "; ".join(missing[:12]), summary),
+            syslog.LOG_INFO if complete else syslog.LOG_WARNING)
 
     def main(self):
         syslog.openlog("disunified-l2d", syslog.LOG_PID, syslog.LOG_DAEMON)
@@ -3735,7 +3777,8 @@ class Dot1xGuard(object):
                 # in the chip first (11.44): a VLAN still in the default
                 # instance forwards on every port.
                 need = {self.anchor} | {v for v, _ in target}
-                if getattr(self.l2d, "stp_on", False) and not need <= getattr(self.l2d, "mapped", need):
+                stp = getattr(self.l2d, "stp_on", False) or getattr(self.l2d, "gate", None) is not None
+                if stp and not need <= getattr(self.l2d, "mapped", need):
                     break
                 if anchor not in self.appl_place(port):
                     put(self.db.vlan_member_pst, "Vlan%d:%s" % (self.anchor, port), [("tagging_mode", "tagged")])

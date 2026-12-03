@@ -220,6 +220,9 @@ func TestL2dGateNotOnARestartWithMstpdRunning(t *testing.T) {
 	if m[4] == "0" || m[5] == "0" {
 		t.Errorf("the restart wrote no forwarding state (the chip's states must be written as they are): %s", m[0])
 	}
+	if !strings.Contains(out, "spanning tree adopted: the chip check finds 9 linked ports, every one complete (") {
+		t.Errorf("no chip check logged after the adoption:\n%s", out)
+	}
 	for _, bad := range []string{"CHANGED ", "held back", "every port blocking"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("%q after a restart with mstpd running:\n%s", bad, out)

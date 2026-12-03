@@ -1215,7 +1215,10 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   every STP port and the STP trap, unchanged for 2 s (120 s at most, then
   ERR). A non-edge port's learning or forwarding reaches the chip only once
   its objects have been complete 6 s. A restart that finds mstpd holding
-  Bridge is untouched. Facts that cost time:
+  Bridge is untouched (it logs the chip check once). Facts that cost time:
+  - **Hold a port to what orchagent was asked, not to CONFIG_DB**: a placed
+    802.1X port is in its hosts' VLANs through APPL_DB while CONFIG_DB keeps
+    it in the hold VLAN alone (`dot1x_expect`).
   - **The DX010's boot clock can be seconds off**: 10.26 s fast on
     2026-12-03 until chrony stepped it three minutes in (chronyd: "System
     clock wrong by"). The switch's journal and its SAI recording share the
