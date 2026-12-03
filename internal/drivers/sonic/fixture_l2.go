@@ -95,6 +95,27 @@ func (f *FixtureRunner) applyL2(script string) error {
 				return fmt.Errorf("Unit disunified-l2d.service not found")
 			}
 			in.Service = "active"
+		case line == holdSet:
+			if in.Hold == nil {
+				return fmt.Errorf("disunified-l2: the capture has no hold state")
+			}
+			in.Hold.Running = "enabled"
+			if f.HoldPatch {
+				in.Hold.Instance = "oid:0x100000000099f"
+			}
+		case line == holdDel:
+			if in.Hold == nil {
+				return fmt.Errorf("disunified-l2: the capture has no hold state")
+			}
+			in.Hold.Running, in.Hold.Instance = "", ""
+		case line == holdGone:
+			if in.Hold != nil && in.Hold.Instance != "" {
+				return fmt.Errorf("disunified-l2: the holding instance outlived its row")
+			}
+		case line == configSave:
+			if in.Hold != nil {
+				in.Hold.Saved = in.Hold.Running
+			}
 		case line == "sudo systemctl reload disunified-l2d":
 			if in.Service != "active" {
 				return fmt.Errorf("disunified-l2d.service is not active, cannot reload")

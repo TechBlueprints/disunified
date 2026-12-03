@@ -108,3 +108,52 @@ func TestNewVLANWindowClosesInTheDriversOrder(t *testing.T) {
 		t.Errorf("Vlan3002 mapped at %.2f s (%v)\n%s", v, ok, out)
 	}
 }
+
+// The holding instance (§11.45, an image with the kit's sonic-swss 0006 and
+// the hold row): orchagent makes each VLAN in an instance with no STP port.
+// At a boot no member sits in the default instance at any moment, l2d maps
+// from the holding instance at its first pass as from the default one, and
+// it does not take the holding instance for an orphan to remove.
+func TestL2dHoldAtBoot(t *testing.T) {
+	out := runL2dVlanMap(t, "boot-hold")
+	noOpen(t, out)
+	m := vlanMapTimes(out)
+	for _, k := range []string{"MAPPED 4094", "MAPPED 3001"} {
+		if v, ok := m[k]; !ok || v > 0.5 {
+			t.Errorf("%s: %v (%v), want at the first pass\n%s", k, v, ok, out)
+		}
+	}
+	if strings.Contains(out, "\nDEFAULT ") {
+		t.Errorf("a member sat in the default instance with the hold on:\n%s", out)
+	}
+	if strings.Contains(out, "no VLAN uses") {
+		t.Errorf("l2d took the holding instance for an orphan:\n%s", out)
+	}
+}
+
+// The 2026-12-03 first boot: l2d is not there until the bridge installs it
+// (240 s); the links come up at 4.73 s. Without the hold the chip forwards
+// the VLAN on the blocking cage the whole time; with it nothing forwards
+// (the uplink is CLOSED: the cost) until l2d maps the VLANs.
+func TestL2dAbsentAtBoot(t *testing.T) {
+	no := vlanMapTimes(runL2dVlanMap(t, "absent-nohold"))
+	if v := no["OPEN 4094 Ethernet112"]; v < 200 {
+		t.Errorf("the model lost the 2026-12-03 window: Vlan4094 open on the cage %.2f s", v)
+	}
+	out := runL2dVlanMap(t, "absent-hold")
+	noOpen(t, out)
+	if v, ok := vlanMapTimes(out)["MAPPED 4094"]; !ok || v < 240 || v > 241 {
+		t.Errorf("Vlan4094 mapped at %v (%v), want once l2d starts at 240 s\n%s", v, ok, out)
+	}
+}
+
+// Spanning tree off while the hold row is there (the dead-man,
+// --teardown): l2d removes the row before it unmaps, so the VLANs go to the
+// default instance and none is left held. An l2d without the release leaves
+// every VLAN held with no spanning tree to place it.
+func TestL2dSpanningTreeOffReleasesTheHold(t *testing.T) {
+	out := runL2dVlanMap(t, "stpoff-hold")
+	if strings.Contains(out, "HELD ") || strings.Contains(out, "HOLDROW") {
+		t.Errorf("VLANs left held with spanning tree off:\n%s", out)
+	}
+}

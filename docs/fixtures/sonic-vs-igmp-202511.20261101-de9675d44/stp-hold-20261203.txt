@@ -1,0 +1,218 @@
+# The lab VS (the image kit's igmp-202511.20261101-de9675d44 under KVM on the build VM), 2026-12-03:
+# disunified-l2d and the bridge from this branch installed as the driver installs them (the bridge
+# on the switch, `transport: local`, its stored push a captured DX010 push, no controller), the
+# DX010's own static mstpd, every port untagged in Vlan4094. orchagent in the swss container as
+# named per run: "stock" the image's own, "0006" and "0006+0007" the kit's sonic-swss patches built
+# in the build host's bookworm slave against the 2026-12-02 tree's packages and copied in.
+# A Redis MONITOR of the database container (contrib/sonic-image/vs-stp-hold/mon.sh), reduced by
+# parse_hold.py: each VLAN's STP instance in ASIC_DB (default / held / own), its first member, the
+# hold row, the holding instance orchagent publishes, l2d's mappings. "member in default" is how
+# long the VLAN had a member while in the switch's default instance (which forwards on every port).
+# Times in seconds after the capture's first line. docs/drivers/sonic.md 11.45.
+#
+# The VS's StpOrch never gets the default instance from the SAI (it asks for it with the maximum,
+# which the VS refuses: "StpOrch initialization failure"), so without 0007 every move of a VLAN to
+# the default instance is refused there (SAI_STATUS_INVALID_PARAMETER, retried on every pass).
+
+## t6a-runtime: stock orchagent, row present (inert): a VLAN made and given a member at once, the worst order (runtime.sh)
+   +0.054 s  ASIC_DB Vlan3002 created (default)
+   +0.690 s  ASIC_DB Vlan3002 first member (VLAN default)
+   +2.058 s  ASIC_DB STP object oid:0x10000000000674 created
+   +2.170 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3002 stp_instance 3002 (l2d)
+   +2.173 s  ASIC_DB Vlan3002 SAI_VLAN_ATTR_STP_INSTANCE -> own
+   +4.883 s  ASIC_DB Vlan3002 removed
+  +10.367 s  ASIC_DB Vlan3002 created (default)
+  +10.416 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3002 stp_instance 3002 (l2d)
+  +10.418 s  ASIC_DB Vlan3002 SAI_VLAN_ATTR_STP_INSTANCE -> own
+  +10.469 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3002 removed (l2d)
+Vlan3002 member in default: 1.483 s
+
+## t6a-swss: stock orchagent: systemctl restart swss
+  +54.650 s  ASIC_DB STP object oid:0x10000000000003 created
+  +54.678 s  ASIC_DB STP object oid:0x10000000000003 created
+  +71.445 s  ASIC_DB Vlan4094 created (default)
+  +71.546 s  ASIC_DB Vlan4094 first member (VLAN default)
+  +73.692 s  ASIC_DB STP object oid:0x1000000000060f created
+  +73.824 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +73.839 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +73.941 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+Vlan4094 member in default: 2.395 s
+
+## t3-swss: stock orchagent again (the copy of 0006 failed: text file busy): systemctl restart swss
+  +51.722 s  ASIC_DB STP object oid:0x10000000000003 created
+  +52.006 s  ASIC_DB STP object oid:0x10000000000003 created
+  +61.425 s  ASIC_DB Vlan4094 created (default)
+  +61.475 s  ASIC_DB Vlan4094 first member (VLAN default)
+  +63.670 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +63.671 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +63.953 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +66.006 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +67.262 s  ASIC_DB STP object oid:0x100000000005fb created
+  +67.348 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+Vlan4094 member in default: 5.872 s
+
+## t3-swss-hold: 0006, row present: systemctl restart swss
+  +57.123 s  ASIC_DB STP object oid:0x10000000000003 created
+  +57.155 s  ASIC_DB STP object oid:0x10000000000003 created
+  +58.130 s  STATE_DB hold_instance removed
+  +58.167 s  ASIC_DB STP object oid:0x1000000000002a created
+  +58.168 s  STATE_DB hold_instance oid:0x1000000000002a (orchagent: the holding instance)
+  +66.687 s  ASIC_DB Vlan4094 created (default)
+  +66.695 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> held
+  +66.708 s  ASIC_DB Vlan4094 first member (VLAN held)
+  +68.796 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +68.797 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +69.313 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +71.547 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +73.853 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +76.194 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +78.319 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +80.057 s  ASIC_DB STP object oid:0x100000000005fe created
+  +80.109 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+Vlan4094 member in default: 0.000 s
+
+## t5-runtime-hold: 0006, row present: a VLAN made and given a member at once (runtime.sh; the capture's start state added from the previous run)
+   +0.000 s  STATE_DB hold_instance oid:0x10000000000656 (at the start)
+   +0.566 s  ASIC_DB Vlan3002 created (default)
+   +0.582 s  ASIC_DB Vlan3002 SAI_VLAN_ATTR_STP_INSTANCE -> held
+   +1.810 s  ASIC_DB Vlan3002 first member (VLAN held)
+   +2.523 s  ASIC_DB STP object oid:0x1000000000067a created
+   +3.064 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3002 stp_instance 3002 (l2d)
+   +3.070 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3002 stp_instance 3002 (l2d)
+   +3.086 s  ASIC_DB Vlan3002 SAI_VLAN_ATTR_STP_INSTANCE -> own
+   +3.208 s  ASIC_DB Vlan3002 SAI_VLAN_ATTR_STP_INSTANCE -> own
+   +9.626 s  ASIC_DB Vlan3002 SAI_VLAN_ATTR_STP_INSTANCE -> held
+  +10.395 s  ASIC_DB STP object oid:0x1000000000067a removed
+  +10.420 s  ASIC_DB Vlan3002 removed
+Vlan3002 member in default: 0.000 s
+
+## t5-reload: 0006, row present: config reload -y
+   +0.000 s  STATE_DB hold_instance oid:0x10000000000656 (at the start)
+  +24.171 s  CONFIG_DB STP_EXTERNAL|GLOBAL HSET hold enabled
+  +43.563 s  ASIC_DB STP object oid:0x10000000000003 created
+  +44.191 s  ASIC_DB STP object oid:0x10000000000003 created
+  +44.958 s  STATE_DB hold_instance removed
+  +44.972 s  ASIC_DB STP object oid:0x1000000000002a created
+  +44.972 s  STATE_DB hold_instance oid:0x1000000000002a (orchagent: the holding instance)
+  +55.539 s  ASIC_DB Vlan4094 created (default)
+  +55.546 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> held
+  +55.575 s  ASIC_DB Vlan4094 first member (VLAN held)
+  +57.907 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +57.908 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +58.172 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +60.492 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +63.013 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +65.158 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +67.471 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +68.478 s  ASIC_DB STP object oid:0x10000000000610 created
+  +68.643 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+Vlan4094 member in default: 0.000 s
+
+## t4-0006: 0006 alone: spanning tree off, on, off through the bridge (stp-push.sh). Without 0007 l2d's unmap at STP off is refused on the VS (above) until the hold comes back, which then takes the VLAN (+81.625) until l2d maps it
+   +0.000 s  STATE_DB hold_instance oid:0x1000000000002a (at the start)
+   +0.000 s  ASIC_DB Vlan4094 there at the start (own)
+  +29.194 s  CONFIG_DB STP_EXTERNAL|GLOBAL DEL 
+  +29.219 s  ASIC_DB STP object oid:0x1000000000002a removed
+  +29.219 s  STATE_DB hold_instance removed
+  +31.103 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 removed (l2d)
+  +81.598 s  CONFIG_DB STP_EXTERNAL|GLOBAL HSET hold enabled
+  +81.622 s  ASIC_DB STP object oid:0x10000000000633 created
+  +81.623 s  STATE_DB hold_instance oid:0x10000000000633 (orchagent: the holding instance)
+  +81.625 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> held
+  +82.038 s  ASIC_DB STP object oid:0x100000000005fe removed
+  +82.106 s  ASIC_DB STP object oid:0x10000000000634 created
+  +83.226 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +83.227 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +83.231 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+  +83.238 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+ +136.533 s  CONFIG_DB STP_EXTERNAL|GLOBAL DEL 
+ +136.546 s  ASIC_DB STP object oid:0x10000000000633 removed
+ +136.556 s  STATE_DB hold_instance removed
+ +138.843 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 removed (l2d)
+
+## t6b-runtime: 0006, row absent, l2d as the DX010 runs it (47107fc): a VLAN made and given a member at once
+   +1.400 s  ASIC_DB Vlan3002 created (default)
+   +2.218 s  ASIC_DB Vlan3002 first member (VLAN default)
+   +2.334 s  ASIC_DB STP object oid:0x10000000000634 created
+   +2.453 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3002 stp_instance 3002 (l2d)
+   +2.456 s  ASIC_DB Vlan3002 SAI_VLAN_ATTR_STP_INSTANCE -> own
+   +9.134 s  ASIC_DB Vlan3002 removed
+Vlan3002 member in default: 0.238 s
+
+## t6b-swss: 0006, row absent, the same old l2d: systemctl restart swss
+   +1.519 s  ASIC_DB Vlan3002 created (default)
+   +1.569 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3002 stp_instance 3002 (l2d)
+   +1.571 s  ASIC_DB Vlan3002 SAI_VLAN_ATTR_STP_INSTANCE -> own
+   +1.622 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan3002 removed (l2d)
+   +6.636 s  ASIC_DB Vlan3002 removed
+  +37.281 s  ASIC_DB STP object oid:0x10000000000003 created
+  +37.319 s  ASIC_DB STP object oid:0x10000000000003 created
+  +37.495 s  STATE_DB hold_instance removed
+  +44.682 s  ASIC_DB Vlan4094 created (default)
+  +44.686 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +44.686 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +44.692 s  ASIC_DB STP object oid:0x100000000005cf created
+  +44.696 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+  +44.738 s  ASIC_DB Vlan4094 first member (VLAN own)
+Vlan4094 member in default: 0.000 s
+
+## t5-release: 0006+0007, l2d and the bridge stopped: Vlan3003 made (held), the row deleted (released to the default instance), the row back, Vlan3004 made (held) and removed, Vlan3003 removed
+   +0.000 s  STATE_DB hold_instance oid:0x1000000000002a (at the start)
+   +1.282 s  ASIC_DB Vlan3003 created (default)
+   +1.283 s  ASIC_DB Vlan3003 SAI_VLAN_ATTR_STP_INSTANCE -> held
+   +1.608 s  ASIC_DB Vlan3003 first member (VLAN held)
+   +4.666 s  CONFIG_DB STP_EXTERNAL|GLOBAL DEL 
+   +4.667 s  ASIC_DB Vlan3003 SAI_VLAN_ATTR_STP_INSTANCE -> default
+   +4.668 s  ASIC_DB STP object oid:0x1000000000002a removed
+   +4.669 s  STATE_DB hold_instance removed
+   +7.675 s  CONFIG_DB STP_EXTERNAL|GLOBAL HSET hold enabled
+   +7.677 s  ASIC_DB STP object oid:0x10000000000634 created
+   +7.677 s  STATE_DB hold_instance oid:0x10000000000634 (orchagent: the holding instance)
+   +9.927 s  ASIC_DB Vlan3004 created (default)
+   +9.928 s  ASIC_DB Vlan3004 SAI_VLAN_ATTR_STP_INSTANCE -> held
+  +10.237 s  ASIC_DB Vlan3004 first member (VLAN held)
+  +12.914 s  ASIC_DB Vlan3004 removed
+  +15.539 s  ASIC_DB Vlan3003 removed
+Vlan3003 member in default: 10.520 s
+Vlan3004 member in default: 0.000 s
+
+## t3-reboot: 0006+0007, row present: an ordinary reboot (the MONITOR from the database container's start)
+   +0.001 s  CONFIG_DB STP_EXTERNAL|GLOBAL HSET hold enabled
+   +9.196 s  ASIC_DB STP object oid:0x10000000000003 created
+   +9.214 s  ASIC_DB STP object oid:0x10000000000003 created
+   +9.381 s  STATE_DB hold_instance removed
+   +9.383 s  ASIC_DB STP object oid:0x1000000000002a created
+   +9.383 s  STATE_DB hold_instance oid:0x1000000000002a (orchagent: the holding instance)
+  +16.011 s  ASIC_DB Vlan4094 created (default)
+  +16.020 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> held
+  +16.079 s  ASIC_DB Vlan4094 first member (VLAN held)
+  +16.348 s  ASIC_DB STP object oid:0x100000000005df created
+  +16.395 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +16.395 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +16.398 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+Vlan4094 member in default: 0.000 s
+
+## t4-0007: 0006+0007: spanning tree off, on, off through the bridge (stp-push.sh)
+   +0.000 s  STATE_DB hold_instance oid:0x1000000000002a (at the start)
+   +0.000 s  ASIC_DB Vlan4094 there at the start (own)
+   +9.255 s  CONFIG_DB STP_EXTERNAL|GLOBAL DEL 
+   +9.258 s  ASIC_DB STP object oid:0x1000000000002a removed
+   +9.258 s  STATE_DB hold_instance removed
+   +9.846 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 removed (l2d)
+   +9.848 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> default
+   +9.901 s  ASIC_DB STP object oid:0x100000000005df removed
+  +33.462 s  CONFIG_DB STP_EXTERNAL|GLOBAL HSET hold enabled
+  +33.465 s  ASIC_DB STP object oid:0x10000000000632 created
+  +33.465 s  STATE_DB hold_instance oid:0x10000000000632 (orchagent: the holding instance)
+  +33.547 s  ASIC_DB STP object oid:0x10000000000634 created
+  +33.664 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +33.664 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 stp_instance 4094 (l2d)
+  +33.666 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+  +33.668 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> own
+  +63.323 s  CONFIG_DB STP_EXTERNAL|GLOBAL DEL 
+  +63.326 s  STATE_DB hold_instance removed
+  +63.327 s  ASIC_DB STP object oid:0x10000000000632 removed
+  +63.921 s  APPL_DB STP_VLAN_INSTANCE_TABLE:Vlan4094 removed (l2d)
+  +63.923 s  ASIC_DB Vlan4094 SAI_VLAN_ATTR_STP_INSTANCE -> default
+  +63.964 s  ASIC_DB STP object oid:0x10000000000634 removed
+

@@ -209,7 +209,93 @@ type l2Inst struct {
 	Docker      bool    `json:"docker"`
 	STPState    string  `json:"stp_state"`
 	Conf        *l2Conf `json:"conf"`
-	present     bool    // the section was in the capture
+	// Hold is the VLAN hold (§11.45); nil in a capture from before it.
+	Hold    *l2Hold `json:"hold"`
+	present bool    // the section was in the capture
+}
+
+// l2Hold is CONFIG_DB STP_EXTERNAL|GLOBAL's hold, running and saved, and the
+// holding instance orchagent publishes (STATE_DB STP_TABLE|GLOBAL
+// hold_instance): only an image with the kit's sonic-swss 0006 does, and only
+// while the hold is on. On an image without the patch the row is inert.
+type l2Hold struct {
+	Running  string `json:"running"`
+	Saved    string `json:"saved"`
+	Instance string `json:"instance"`
+}
+
+func (h *l2Hold) present() bool { return h != nil && (h.Running == "enabled" || h.Saved == "enabled") }
+func (h *l2Hold) complete() bool {
+	return h != nil && h.Running == "enabled" && h.Saved == "enabled"
+}
+
+// The VLAN hold (docs/drivers/sonic.md §11.45). While disunified-l2d runs
+// spanning tree, CONFIG_DB says so, and an image with sonic-swss 0006 creates
+// every VLAN in an STP instance where no port forwards until l2d maps it, and
+// returns an unmapped VLAN there rather than to the default instance, where
+// every port forwards. It is in the saved config, so orchagent has it before
+// its first VLAN at a boot. It goes (running and saved) before l2d lets the
+// VLANs go when spanning tree goes off, or they would stay held with nothing
+// to place them: orchagent moves every held VLAN to the default instance
+// when the row goes.
+const (
+	holdSet    = "sudo sonic-db-cli CONFIG_DB HSET 'STP_EXTERNAL|GLOBAL' hold enabled >/dev/null"
+	holdDel    = "sudo sonic-db-cli CONFIG_DB DEL 'STP_EXTERNAL|GLOBAL' >/dev/null"
+	holdGone   = "for i in $(seq 50); do [ -z \"$(sonic-db-cli STATE_DB HGET 'STP_TABLE|GLOBAL' hold_instance)\" ] && break; sleep 0.1; done"
+	configSave = "sudo config save -y >/dev/null"
+	// A port batch's breakout takes the running row out and puts it back
+	// (breakout.go): the batch ends in its own save.
+	holdOutCommand  = "sonic-db-cli CONFIG_DB del 'STP_EXTERNAL|GLOBAL'"
+	holdBackCommand = "sonic-db-cli CONFIG_DB hset 'STP_EXTERNAL|GLOBAL' hold enabled"
+)
+
+// holdSteps are the batch's writes for the hold: pre before l2d's config and
+// restart (the removal, so l2d never lets a VLAN go into the holding
+// instance), post after them (the write, once l2d runs to place the VLANs).
+// Nothing for a capture without the section.
+func holdSteps(h *l2Hold, on bool) (pre, post []string) {
+	if h == nil {
+		return nil, nil
+	}
+	switch {
+	case on && !h.complete():
+		if h.Running != "enabled" {
+			post = append(post, holdSet)
+		}
+		post = append(post, configSave)
+	case !on && h.present():
+		if h.Running == "enabled" {
+			pre = append(pre, holdDel)
+			if h.Instance != "" {
+				pre = append(pre, holdGone)
+			}
+		}
+		pre = append(pre, configSave)
+	}
+	return pre, post
+}
+
+// releaseHold removes the hold alone, where l2d is not to run spanning tree
+// and the rest of applyL2 has nothing to write.
+func (c *Collector) releaseHold(ctx context.Context, in l2Inst, why string) (int, error) {
+	pre, _ := holdSteps(in.Hold, false)
+	if len(pre) == 0 {
+		return 0, nil
+	}
+	c.Log.Printf("sonic apply l2: VLAN hold off (%s)", why)
+	if _, err := c.run(ctx, l2Command, "set -e\n"+strings.Join(pre, "\n")+"\n"); err != nil {
+		return 0, fmt.Errorf("sonic apply l2: remove the VLAN hold: %w", err)
+	}
+	c.mu.Lock()
+	if c.state != nil && c.state.l2.Hold != nil {
+		next := c.state.clone()
+		h := *next.l2.Hold
+		h.Running, h.Saved, h.Instance = "", "", ""
+		next.l2.Hold = &h
+		c.state = next
+	}
+	c.mu.Unlock()
+	return 1, nil
 }
 
 func parseL2Inst(body string) l2Inst {
@@ -532,6 +618,9 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 			}
 			c.warnOnce("l2 cannot", "sonic: spanning tree, BPDU guard, loop protection or MAC locking requested, but this image has no STP daemon (no FEATURE|stp) and %s; not written (a MAC Address Filter is still enforced, its violations go uncounted)", why)
 		}
+		if in.present {
+			return c.releaseHold(ctx, in, "disunified-l2d cannot run here")
+		}
 		return 0, nil
 	}
 	if !w.stpSet || !w.portsSet {
@@ -540,7 +629,7 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 	want := w.conf()
 	need := want.STP.Enabled || want.LoopGuard.Enabled || w.storm || want.MacLock != nil || want.Dot1X != nil
 	if !need && in.Conf == nil {
-		return 0, nil // nothing wanted, nothing installed
+		return c.releaseHold(ctx, in, "nothing for disunified-l2d to run") // nothing wanted, nothing installed
 	}
 	if in.Conf != nil && in.Conf.Deadman != "" {
 		if in.Conf.Deadman != w.deadmanSeen {
@@ -578,7 +667,11 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 			started = 1
 		}
 		if !want.LoopGuard.Enabled && !w.storm && want.MacLock == nil && want.Dot1X == nil && in.Conf == nil {
-			return started, nil // installed once mstpd is there
+			// installed once mstpd is there; until then no VLAN may be held
+			// (a new image's first boot without the mstpd binaries: the
+			// build needs the network the hold would keep down)
+			n, err := c.releaseHold(ctx, in, "no mstpd yet")
+			return started + n, err
 		}
 	}
 	// A RADIUS-assigned VLAN needs a hostapd that reads it (§11.26.16): one
@@ -614,7 +707,8 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 		}
 	}
 
-	var steps []string
+	holdPre, holdPost := holdSteps(in.Hold, want.STP.Enabled)
+	steps := append([]string(nil), holdPre...)
 	files := []struct{ path, mode, body string }{
 		{l2dPath, "0755", l2dScript},
 		{bridgeSTP, "0755", bridgeSTPScript},
@@ -668,10 +762,25 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 	case confChanged || secretChanged:
 		steps = append(steps, "sudo systemctl reload disunified-l2d")
 	}
+	steps = append(steps, holdPost...)
 	if len(steps) == 0 {
 		return started, nil
 	}
-	c.Log.Printf("sonic apply l2: %s", l2Summary(in, want, confChanged || secretChanged, arm))
+	hold := ""
+	switch {
+	case len(holdPost) > 0:
+		hold = "VLAN hold on"
+	case len(holdPre) > 0:
+		hold = "VLAN hold off"
+	}
+	summary := hold
+	if len(steps) > len(holdPre)+len(holdPost) {
+		summary = l2Summary(in, want, confChanged || secretChanged, arm)
+		if hold != "" {
+			summary += "; " + hold
+		}
+	}
+	c.Log.Printf("sonic apply l2: %s", summary)
 	if _, err := c.run(ctx, l2Command, "set -e\n"+strings.Join(steps, "\n")+"\n"); err != nil {
 		return 0, fmt.Errorf("sonic apply l2: %w", err)
 	}
@@ -692,6 +801,15 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 		}
 		if arm {
 			next.l2.Deadman = "active"
+		}
+		if next.l2.Hold != nil && (len(holdPre) > 0 || len(holdPost) > 0) {
+			h := *next.l2.Hold
+			if len(holdPost) > 0 {
+				h.Running, h.Saved = "enabled", "enabled"
+			} else {
+				h.Running, h.Saved, h.Instance = "", "", ""
+			}
+			next.l2.Hold = &h
 		}
 		c.state = next
 	}

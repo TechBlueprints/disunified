@@ -61,7 +61,10 @@ const stpMapWaitLimit = 20
 // stpMapWaitScript waits until the chip holds each VLAN of sys.argv[2:] in
 // an STP instance of its own -- ASIC_DB's SAI_VLAN_ATTR_STP_INSTANCE set and
 // not one of the objects the SAI made at start (COLDVIDS, the default
-// instance among them) -- or l2d's spanning tree is off (STATE_DB
+// instance among them) nor the holding instance an image with sonic-swss
+// 0006 publishes (STATE_DB STP_TABLE|GLOBAL hold_instance, §11.45; a held
+// VLAN forwards nothing, but it is not mapped either) -- or l2d's spanning
+// tree is off (STATE_DB
 // DUI_STP_TABLE|Bridge, l2d's own; absent where l2d never ran). Exits 1
 // with the reason after sys.argv[1] seconds. Read-only; stdin is not read.
 const stpMapWaitScript = `import sys, time
@@ -75,11 +78,12 @@ while True:
     if db.get(db.STATE_DB, "DUI_STP_TABLE|Bridge", "enabled") != "yes":
         sys.exit(0)
     cold = db.get_all(db.ASIC_DB, "COLDVIDS") or {}
+    hold = db.get(db.STATE_DB, "STP_TABLE|GLOBAL", "hold_instance")
     own = set()
     for k in db.keys(db.ASIC_DB, "ASIC_STATE:SAI_OBJECT_TYPE_VLAN:*") or []:
         h = db.get_all(db.ASIC_DB, k) or {}
         inst = h.get("SAI_VLAN_ATTR_STP_INSTANCE")
-        if inst and inst not in cold:
+        if inst and inst not in cold and inst != hold:
             own.add(h.get("SAI_VLAN_ATTR_VLAN_ID"))
     left = [v for v in vids if v not in own]
     if not left:

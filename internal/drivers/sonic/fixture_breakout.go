@@ -57,6 +57,12 @@ func (f *FixtureRunner) breakout(args []string) error {
 	if !ok {
 		return fmt.Errorf("[ERROR] %s is not a Parent port. So, Breakout Mode is not available on this port", parent)
 	}
+	// A CONFIG_DB table with no YANG model stops the breakout at its
+	// "Do you wish to Continue?" (breakout_warnUser_extraTables), which
+	// stdin's /dev/null aborts: the VLAN hold's row (§11.45, seen on the VS).
+	if in := f.l2Inst(); in.Hold != nil && in.Hold.Running == "enabled" {
+		return fmt.Errorf("Below Config can not be verified, It may cause harm to the system\n {}\nDo you wish to Continue? [y/N]: Aborted!\nFailed in breakout_warnUser_extraTables. Error: ")
+	}
 	// sonic-yang validates the whole CONFIG_DB before the change (§11.8):
 	// §10.6's MGMT_INTERFACE|eth0 without a MGMT_PORT row is a dangling
 	// leafref, and the breakout fails whatever the cage.

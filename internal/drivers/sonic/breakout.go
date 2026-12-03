@@ -446,6 +446,18 @@ func (pl *plan) breakoutTo(d devicemodel.PortDesired, idx, speed int, target brk
 		pl.note("port %d: eth0 has an address (MGMT_INTERFACE) and no MGMT_PORT row, which the breakout's config validation needs; adding the row", d.Index)
 		write(d.Index, "sonic-db-cli CONFIG_DB hset 'MGMT_PORT|eth0' alias eth0 admin_status up", func(s *swState) { s.mgmtPortMissing = false })
 	}
+	// The VLAN hold (CONFIG_DB STP_EXTERNAL|GLOBAL, l2.go, §11.45) is a
+	// table with no YANG model, and the breakout stops for any such table
+	// at a "Do you wish to Continue?" that /dev/null answers with an abort
+	// (sonic-utilities config/main.py breakout_warnUser_extraTables, seen on
+	// the VS): it leaves CONFIG_DB for the breakout and comes back after it.
+	// Meanwhile an image with sonic-swss 0006 releases any VLAN it still
+	// holds to the default instance (none once l2d has mapped them) and
+	// makes the holding instance again on the way back.
+	holdOut := pl.sim.l2.Hold != nil && pl.sim.l2.Hold.Running == "enabled"
+	if holdOut {
+		write(d.Index, holdOutCommand, nil)
+	}
 	// learn_mode is not in sonic-port.yang or sonic-portchannel.yang, so
 	// port security's rows would fail the same whole-config check: they
 	// leave CONFIG_DB for the breakout and come back after it. The ASIC
@@ -474,6 +486,9 @@ func (pl *plan) breakoutTo(d devicemodel.PortDesired, idx, speed int, target brk
 	pl.l2mcUnbind(d.Index, pl.sim.cagePorts(idx), write)
 	write(d.Index, breakoutCommand(parent, mode), func(s *swState) { s.applyBreakout(par, pp, idx, children, mode) })
 	pl.layout[d.Index] = true
+	if holdOut {
+		write(d.Index, holdBackCommand, nil)
+	}
 	for _, h := range held {
 		if h.lane != "" && pl.sim.port[h.lane] == nil {
 			continue // a lane the breakout replaced; its children get theirs below

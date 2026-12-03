@@ -134,6 +134,18 @@ MAP_WAIT = 2.0
 STP_RETIRED = "/run/disunified-l2d/stp-retired"
 STP_REPAIR = "/run/disunified-l2d/stp-repair"  # the id an unmap is under way for
 RETIRE_SETTLE = 4.0  # seconds after a VLAN went before its id is unmapped
+# The holding instance (sonic-swss 0006 in the image kit, docs/drivers/sonic.md
+# 11.45): while CONFIG_DB STP_EXTERNAL|GLOBAL hold=enabled, orchagent creates
+# every VLAN in an STP instance with no STP port (no port forwards there) and
+# returns a VLAN to it, not to the default instance, when its mapping goes.
+# STATE_DB STP_TABLE|GLOBAL hold_instance is that instance's oid; absent on an
+# image without the patch or with the hold off. The driver writes the row
+# while l2d runs spanning tree; l2d removes it whenever spanning tree goes off
+# here (the controller, the dead-man, --teardown) before it lets the VLANs
+# go, or they would be held with nothing to place them.
+HOLD_TABLE = "STP_EXTERNAL"
+HOLD_KEY = "GLOBAL"
+HOLD_WAIT = 5.0  # seconds for orchagent to release the held VLANs
 RETIRE_HOLD = 60.0  # seconds an id is kept while the chip shows no instance no VLAN uses
 # BPDUs to the CPU while mstpd runs: copporch maps trap id "stp" to
 # SAI_HOSTIF_TRAP_TYPE_STP; the image's copp_cfg.json has no stp entry, and
@@ -284,6 +296,7 @@ class DB(object):
         self.st_bpdu = sw.Table(self.state, "DUI_BPDU_GUARD_TABLE")
         self.st_recover = sw.Table(self.state, "DUI_PORT_RECOVERY")
         self.copp = sw.Table(self.cfg, "COPP_TRAP")
+        self.hold_cfg = sw.Table(self.cfg, HOLD_TABLE)
         self.copp_group = sw.Table(self.cfg, "COPP_GROUP")
 
     @staticmethod
@@ -323,6 +336,15 @@ class DB(object):
             if h.get("SAI_VLAN_ATTR_VLAN_ID") == str(vid):
                 return h
         return None
+
+    def hold_on(self):
+        """CONFIG_DB asks orchagent to hold unmapped VLANs."""
+        return self.hgetall(self.cfg, "%s|%s" % (HOLD_TABLE, HOLD_KEY)).get("hold") == "enabled"
+
+    def hold_instance(self):
+        """The holding instance's oid as orchagent published it; "" for none
+        (the hold off, or an image without the patch)."""
+        return self.hgetall(self.state, "STP_TABLE|GLOBAL").get("hold_instance", "")
 
     def stp_objects(self):
         """ASIC_DB's STP objects (oids): the switch's default one and one per
@@ -1059,9 +1081,11 @@ class L2d(object):
         STP objects less the switch's default one and one per VLAN that has
         an instance of ours (StpOrch makes it at the first state written,
         before the VLAN is mapped). Low, never high, while StpOrch has not
-        yet made the instance of a VLAN just written."""
+        yet made the instance of a VLAN just written. The holding instance
+        an image with sonic-swss 0006 publishes is orchagent's own, not an
+        orphan (11.45)."""
         live = {v for (_, v) in self.written if v in vids} | (self.mapped & vids)
-        return len(self.db.stp_objects()) - 1 - len(live)
+        return len(self.db.stp_objects() - {self.db.hold_instance()}) - 1 - len(live)
 
     def repair_orphans(self, vids):
         """STP instances no VLAN uses (11.35). StpOrch removes an instance only
@@ -1155,7 +1179,11 @@ class L2d(object):
             self.unmap_finish()
             return False
         put(self.db.vlan_pst, key, [("stp_instance", str(vid))])
-        oid = self.wait(lambda: (self.db.asic_vlan(vid) or {}).get("SAI_VLAN_ATTR_STP_INSTANCE"))
+        # Where the hold is on (11.45) the transient VLAN is born in the
+        # holding instance: that is not the mapping this waits for.
+        hold = self.db.hold_instance()
+        oid = self.wait(lambda: (lambda o: o if o and o != hold else None)(
+            (self.db.asic_vlan(vid) or {}).get("SAI_VLAN_ATTR_STP_INSTANCE")))
         if oid:
             self.db.vlan_pst._del(key)
             if not self.wait(lambda: oid not in self.db.stp_objects()):
@@ -1273,8 +1301,27 @@ class L2d(object):
         put(self.db.copp_group, COPP_GROUP_NAME, copp_group())
         put(self.db.copp, "stp", COPP_STP)
 
+    def release_hold(self, why):
+        """CONFIG_DB's hold row removed (11.45): orchagent moves every held
+        VLAN to the default instance and drops the holding instance, so a
+        VLAN this lets go of is not left held with no spanning tree to place
+        it. Waits up to HOLD_WAIT for orchagent to have done it. The saved
+        row is the driver's to remove (and deadman()'s)."""
+        if not self.db.hold_on():
+            return
+        self.db.hold_cfg._del(HOLD_KEY)
+        deadline = time.time() + HOLD_WAIT
+        while self.db.hold_instance() and time.time() < deadline:
+            time.sleep(0.05)
+        if self.db.hold_instance():
+            log("VLAN hold removed (%s): orchagent still publishes its holding instance after %.0f s" %
+                (why, HOLD_WAIT), syslog.LOG_WARNING)
+        else:
+            log("VLAN hold removed (%s)" % why)
+
     def stp_down(self, why):
         """Every VLAN back to the default instance; the kernel forwards on every port."""
+        self.release_hold(why)
         for k in self.db.keys(self.db.appl, "STP_VLAN_INSTANCE_TABLE:*"):
             self.db.vlan_pst._del(k.split(":", 1)[1])
         deadline = time.time() + 10
@@ -1605,6 +1652,10 @@ class L2d(object):
             self.stp_on = self.stp_up()
         elif not want and (self.stp_on or rd("%s/%s/bridge/stp_state" % (SYS, BRIDGE)) == "2"):
             self.stp_down("disabled by the controller")
+        elif not want and self.db.hold_on():
+            # Held VLANs with spanning tree off here (a boot with a saved row
+            # the driver has not removed yet): nothing would ever place them.
+            self.release_hold("spanning tree is off")
         elif self.stp_on and os.path.isdir("%s/%s/brif" % (SYS, BRIDGE)) and \
                 rd("%s/%s/bridge/stp_state" % (SYS, BRIDGE)) != "2":
             # swss recreated Bridge (a restart of swss, a config reload): the
@@ -4225,6 +4276,15 @@ def format_seen(seen):
     return ",".join("%s=%.1f" % (m, seen[m]) for m in sorted(seen))
 
 
+def saved_hold():
+    """The saved config holds VLANs at the next boot (11.45)."""
+    try:
+        with open("/etc/sonic/config_db.json") as f:
+            return ((json.load(f).get(HOLD_TABLE) or {}).get(HOLD_KEY) or {}).get("hold") == "enabled"
+    except (OSError, ValueError):
+        return False
+
+
 def teardown():
     syslog.openlog("disunified-l2d", syslog.LOG_PID, syslog.LOG_DAEMON)
     d = L2d()
@@ -4243,6 +4303,10 @@ def deadman():
     spanning tree back before the controller turns it off and on."""
     run(["systemctl", "stop", "disunified-l2d"])
     teardown()
+    if saved_hold() and not DB().hold_on():
+        # stp_down removed the running row; the saved one goes too, or the next
+        # boot would hold every VLAN with spanning tree off (11.45)
+        run(["config", "save", "-y"])
     try:
         with open(CONF) as f:
             c = json.load(f)
