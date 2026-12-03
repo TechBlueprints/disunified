@@ -54,6 +54,10 @@ const (
 	// in l2.json (which collect.py reads as the login user).
 	hostapdBuildIn  = "/var/lib/disunified/hostapd-build"
 	dot1xSecretPath = "/etc/sonic/disunified/dot1x-radius"
+	// l2dConfTaken is the sha256 of the l2.json the running l2d last
+	// finished a pass with (l2d.py CONF_TAKEN, tmpfs, readable by all;
+	// §11.26.17).
+	l2dConfTaken = "/run/disunified-l2d/conf"
 
 	l2Command           = "bash -s -- disunified-l2"
 	mstpdBuildCommand   = "bash -s -- disunified-mstpd-build"
@@ -737,15 +741,15 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 		steps = append(steps, installFile(dot1xSecretPath, "0600", w.dot1xSecrets()))
 	}
 	// No port controlled: the secrets go from the switch too (seen live
-	// 2026-11-15: the file outlived 802.1X going off, §11.26.6).
+	// 2026-11-15: the file outlived 802.1X going off, §11.26.6) -- after
+	// l2d has the config without 802.1X (below).
 	secretGone := secretSHA == "" && (w.secretWritten != "" || (in.Dot1XSecret != nil && *in.Dot1XSecret))
-	if secretGone {
-		steps = append(steps, "sudo rm -f "+dot1xSecretPath)
-	}
 	confChanged := in.Conf == nil || !reflect.DeepEqual(*in.Conf, want)
+	confBody := ""
 	if confChanged {
 		b, _ := json.MarshalIndent(want, "", "  ")
-		steps = append(steps, installFile(l2ConfPath, "0644", string(b)+"\n"))
+		confBody = string(b) + "\n"
+		steps = append(steps, installFile(l2ConfPath, "0644", confBody))
 	}
 	// A first enable runs under a dead-man timer that tears STP down again
 	// unless a fresh connection cancels it (§11.3).
@@ -756,11 +760,26 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 			"sudo systemctl stop disunified-l2d-deadman.timer >/dev/null 2>&1 || true",
 			fmt.Sprintf("sudo systemd-run --quiet --unit=disunified-l2d-deadman --on-active=%d /usr/bin/python3 %s --deadman", int(l2DeadmanAfter.Seconds()), l2dPath))
 	}
+	reloaded := false
 	switch {
 	case !running || unitChanged || in.Files[l2dPath] != sha(l2dScript):
 		steps = append(steps, "sudo systemctl restart disunified-l2d")
 	case confChanged || secretChanged:
 		steps = append(steps, "sudo systemctl reload disunified-l2d")
+		reloaded = true
+	}
+	if secretGone {
+		// The secrets go only once l2d is done with the config that still
+		// had 802.1X: a running l2d reads them at every pass, and one that
+		// still had the old config logged "no RADIUS secret" once at every
+		// switch-off (seen live 2026-11-15 and 2026-12-02; §11.26.17). A
+		// restarted l2d reads the new config first; a reloaded one names it
+		// in l2dConfTaken once a pass with it is over. Removing them opens
+		// no port, so after 5 s they go anyway.
+		if reloaded && confChanged {
+			steps = append(steps, confTakenWait(sha(confBody)))
+		}
+		steps = append(steps, "sudo rm -f "+dot1xSecretPath)
 	}
 	steps = append(steps, holdPost...)
 	if len(steps) == 0 {
@@ -908,6 +927,12 @@ func l2Summary(in l2Inst, want l2Conf, confChanged, arm bool) string {
 		parts = append(parts, "update disunified-l2d")
 	}
 	return strings.Join(parts, "; ")
+}
+
+// confTakenWait waits, at most 5 s, until the running l2d names the config
+// whose sha256 is digest as the one it last finished a pass with.
+func confTakenWait(digest string) string {
+	return fmt.Sprintf(`for i in $(seq 50); do [ "$(cat %s 2>/dev/null)" = %s ] && break; sleep 0.1; done`, l2dConfTaken, digest)
 }
 
 // installFile writes body to path through a temporary file (base64 on the

@@ -24,7 +24,10 @@ const dot1xFixture = "../../../docs/fixtures/sonic-igmp-202511.20261115-6c8eb1cf
 // forgets what it learnt; a restart adopts the running hostapd and keeps the
 // admission without removing it first; the last host's logoff closes the
 // port (learn mode, flush, chain) and reaches STATE_DB; an unwatched port
-// loses its authenticator, chain and trap, and keeps its count.
+// loses its authenticator, chain and trap, and its row with its count once
+// its host is gone, so a port controlled again counts from zero; a restart
+// finds the row of a port no longer controlled and removes it, and keeps
+// the count of one still controlled (§11.26.17).
 func TestL2dDot1X(t *testing.T) {
 	py, err := exec.LookPath("python3")
 	if err != nil {
@@ -142,8 +145,17 @@ func TestL2dDot1X(t *testing.T) {
 	}
 	u := "unwatched"
 	if !has(u, "KILL hostapd Ethernet120") || !has(u, "STATE chain null") || !has(u, "STATE input []") ||
-		!has(u, "STATE copp null") || !has(u, "STATE hostapd []") ||
-		!has(u, `STATE row {"authorized": "", "failures": "1", "last_failed_mac": "02:00:00:00:00:01", "mab": "", "mode": ""}`) {
-		t.Errorf("unwatched: authenticator, chain and trap gone, the count kept:\n%s", show(u))
+		!has(u, "STATE copp null") || !has(u, "STATE hostapd []") || !has(u, "STATE row null") {
+		t.Errorf("unwatched: authenticator, chain and trap gone, and the row (§11.26.17):\n%s", show(u))
+	}
+	if b := "controlled again"; !has(b, `STATE row {"authorized": "", "failures": "0", "last_failed_mac": "", "mab": "", "mode": "auto"}`) {
+		t.Errorf("%s: the port counts from zero, never its old count back (a false anomaly 128):\n%s", b, show(b))
+	}
+	if s := "restart, still controlled"; !has(s, `STATE row {"authorized": "", "failures": "2", "last_failed_mac": "02:00:00:00:00:01", "mab": "", "mode": "auto"}`) ||
+		strings.Contains(show(s), "DEL DUI_DOT1X_TABLE") {
+		t.Errorf("%s: the count carried over the restart:\n%s", s, show(s))
+	}
+	if s := "restart, no longer controlled"; !has(s, "DEL DUI_DOT1X_TABLE|Ethernet120") || !has(s, "STATE row null") {
+		t.Errorf("%s: the row an l2d before this one left goes:\n%s", s, show(s))
 	}
 }

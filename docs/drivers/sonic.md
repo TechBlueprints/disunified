@@ -9230,8 +9230,9 @@ authenticates:
   last one is gone (§11.26.9) --, `AP-STA-DISCONNECTED`
   removes it, and
   `CTRL-EVENT-EAP-FAILURE2` counts a failed attempt
-  (`DUI_DOT1X_TABLE|<port>` `failures`, since boot, carried over a
-  restart, and `last_failed_mac`);
+  (`DUI_DOT1X_TABLE|<port>` `failures`, while the port is controlled,
+  carried over a restart, and `last_failed_mac`; the row goes when the port
+  leaves 802.1X, §11.26.17);
 - a port losing its link, or leaving the config, loses its admissions;
 - hostapd outlives an l2d restart (the unit's `KillMode=process`), and the
   next l2d adopts it by its pid file, attaches, and reads its station list
@@ -10151,7 +10152,8 @@ Left behind and noted: l2d's per-port row in STATE_DB
 (`DUI_DOT1X_TABLE|Ethernet116`, counts only) outlives 802.1X going off, as
 on 2026-11-15 (removed by hand). At 802.1X off the driver removes the
 secrets file before it writes l2.json without the section, so l2d logs
-"no RADIUS secret" once (the order predates this work). mstpd logs
+"no RADIUS secret" once (the order predates this work). Both fixed since,
+§11.26.17. mstpd logs
 "Couldn't set kernel bridge state blocking" when the down cage changes
 VLANs (also in the hand test).
 
@@ -10310,6 +10312,80 @@ make it.
 - hostapd's refusal of an unlisted VLAN is not counted (it raises no event
   on the control socket);
 - Multiple Credentials with two hosts on one port.
+
+#### 11.26.17 802.1X off leaves nothing behind (2026-12-03)
+
+Two leftovers of switching 802.1X off, seen live on 2026-11-15 (§11.26.7)
+and 2026-12-02 (§11.26.15) and older than the hold VLAN (main's becbcf2),
+are fixed. Both are cosmetic. Nothing here ran on the switch: the fixes are
+proven by the test harnesses only.
+
+**"no RADIUS secret" at switch-off.** The apply removed the secrets file
+before it wrote `l2.json` without the `dot1x` section. l2d reads the file
+at every pass (2 s, and on the reload), so a pass that still had the old
+config found servers and no secret and logged it once. Now the switch-off
+script runs:
+
+1. `l2.json` without the section;
+2. `systemctl reload disunified-l2d`;
+3. a wait, at most 5 s, until l2d names that exact config as taken;
+4. the secrets' removal.
+
+l2d writes the sha256 of the `l2.json` bytes it read into
+`/run/disunified-l2d/conf` (tmpfs, 0644), at the end of each pass that read
+them (`L2d.take_conf`). l2d is single-threaded, so once the file names the
+new config, no pass that read the old one is still running, and nothing
+reads the secrets again. The wait is skipped when l2d is restarted in the
+same script, since a new process reads the new config first. After 5 s the
+secrets go anyway: removing them opens no port (the ports are open by then,
+by the driver's own CONFIG_DB writes, and a missing secret starts no
+authenticator, which keeps a controlled port closed). Switching 802.1X on
+is unchanged: the secrets are installed before the config that names their
+servers.
+
+**The `DUI_DOT1X_TABLE|<port>` row.** It now goes when the port leaves
+802.1X control, once nothing of the port is left: no admitted host (an
+earlier l2d's too), no MAC-authenticated host, no VLAN placement or move
+back (`Dot1xGuard.holds`; the move back to CONFIG_DB's VLANs finishes
+first, and the row's `vlans` is what a fresh `--teardown` reads).
+`teardown` removes every row, last, after reading the learn modes and
+placements from them. A restart whose config no longer controls a port
+removes the row the l2d before it left. `detach` (hostapd's control socket
+gone) is not a port leaving control, so it keeps the row: hostapd is
+started again, and the count goes on.
+
+The count goes with the row, and that is the anomaly-128 constraint. The
+session compares each port's `Dot1XFailures` with the previous inform only
+(`internal/device/tables.go`, `portAnomalies`), and a row that is gone
+reads 0. Had l2d kept the count in memory and written it back when the
+port returned, the controller would have seen 0 and then N: growth, a
+false "802.1X failed" alert. So a port controlled again counts from zero.
+A drop to 0 is a reset and raises nothing, and a real failure after the
+return raises 128 as before. While the port stays controlled, nothing is
+lost: an l2d restart reads the row back (§11.26.10). The log lines now say
+"failures on this port while it is controlled", not "since boot".
+
+Tests (each fails on `main` but the last):
+
+- `TestDot1XApply` and `TestReplaySonicDX010Dot1X`, the 11.0.99 capture's
+  off push: the order above. The FixtureRunner accepts the wait only for a
+  config l2d was given in the same script.
+- `TestL2dDot1X`:
+  - "unwatched": the row gone;
+  - "controlled again": the row back at 0;
+  - "restart, still controlled": the count kept;
+  - "restart, no longer controlled": the row an earlier l2d left removed.
+- `TestL2dMAB` "unwatched": the rows gone after the admissions.
+- `TestL2dDot1XHoldVLAN`, both teardowns: the rows gone after the move
+  back, and after the learn modes are read.
+- `TestReplaySonicDX010Dot1XRowGone`: the collector and the session over
+  the DX010's 802.1X capture. A row with a count, gone, back at 0, then
+  one failure raises 128 only at the failure; the old count back would
+  raise it (the reason for the reset). It passes on `main` too, as a guard
+  of the consumer.
+
+Not run: any of it on the DX010 or the lab VS. `take_conf`'s write to
+`/run` and the 5 s wait are not exercised on a switch.
 
 ### 11.28 BPDU guard takes the chip's port down; the UI's Re-enable (2026-11-15)
 

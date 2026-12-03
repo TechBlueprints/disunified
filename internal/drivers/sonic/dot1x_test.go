@@ -2,6 +2,8 @@ package sonic
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -150,6 +152,53 @@ func TestDot1XApply(t *testing.T) {
 	if c := r.conf(); c.Dot1X != nil {
 		t.Errorf("802.1X off leaves l2d's section %+v", c.Dot1X)
 	}
+	// The secrets go only after l2d has the config without 802.1X: the
+	// config first, the reload, the wait for l2d to name that config as
+	// taken, then the removal (§11.26.17; before, the removal came first
+	// and the running l2d logged "no RADIUS secret" once).
+	if err := dot1xOffOrder(r.fr.L2Scripts[len(r.fr.L2Scripts)-1]); err != nil {
+		t.Error(err)
+	}
+	if _, ok := r.fr.L2Files[dot1xSecretPath]; ok {
+		t.Errorf("802.1X off leaves the secrets file")
+	}
+}
+
+// dot1xOffOrder checks a switch-off's disunified-l2 script: l2.json
+// without 802.1X, the reload, the wait for l2d to take that config, and
+// only then the secrets' removal.
+func dot1xOffOrder(s string) error {
+	lines := strings.Split(s, "\n")
+	at := func(match func(string) bool) int {
+		for i, l := range lines {
+			if match(l) {
+				return i
+			}
+		}
+		return -1
+	}
+	conf := at(func(l string) bool { return strings.HasSuffix(l, `"$t" `+l2ConfPath+` && rm -f "$t"`) })
+	reload := at(func(l string) bool { return l == "sudo systemctl reload disunified-l2d" })
+	wait := at(confTakenRe.MatchString)
+	rm := at(func(l string) bool { return l == "sudo rm -f "+dot1xSecretPath })
+	if conf < 0 || reload < conf || wait < reload || rm < wait {
+		return fmt.Errorf("802.1X off: want l2.json (line %d), the reload (%d), the wait for l2d to take it (%d), then the secrets removed (%d):\n%s", conf, reload, wait, rm, s)
+	}
+	if body := installed(s, l2ConfPath); !strings.Contains(confTakenRe.FindStringSubmatch(lines[wait])[1], sha(body)) || strings.Contains(body, `"dot1x"`) {
+		return fmt.Errorf("802.1X off: the wait is not for the config written (no 802.1X):\n%s", s)
+	}
+	return nil
+}
+
+// installed is the body installFile writes to path in a script ("" if none).
+func installed(s, path string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if m := installRe.FindStringSubmatch(l); m != nil && m[3] == path {
+			b, _ := base64.StdEncoding.DecodeString(m[1])
+			return string(b)
+		}
+	}
+	return ""
 }
 
 // A MAC filter on an 802.1X port still reads back, by its own entries.

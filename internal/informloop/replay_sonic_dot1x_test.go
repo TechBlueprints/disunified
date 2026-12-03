@@ -167,9 +167,32 @@ func TestReplaySonicDX010Dot1X(t *testing.T) {
 	if d := conf(); d != nil {
 		t.Errorf("off: l2d keeps %v", d)
 	}
-	// The RADIUS secret leaves the switch with it (live 2026-11-15 it stayed).
+	// The RADIUS secret leaves the switch with it (live 2026-11-15 it stayed),
+	// and only after l2d has the config without 802.1X: l2.json, the reload,
+	// the wait for l2d to name that config as taken, then the removal
+	// (§11.26.17; the removal used to come first, and the running l2d logged
+	// "no RADIUS secret" once at each switch-off).
 	if _, ok := r.fr.L2Files["/etc/sonic/disunified/dot1x-radius"]; ok {
 		t.Errorf("off: the secrets file was not removed")
+	}
+	off := strings.Split(r.fr.L2Scripts[len(r.fr.L2Scripts)-1], "\n")
+	at := func(match func(string) bool) int {
+		for i, l := range off {
+			if match(l) {
+				return i
+			}
+		}
+		return -1
+	}
+	confAt := at(func(l string) bool { return strings.HasSuffix(l, `"$t" /etc/sonic/disunified/l2.json && rm -f "$t"`) })
+	reloadAt := at(func(l string) bool { return l == "sudo systemctl reload disunified-l2d" })
+	waitAt := at(func(l string) bool {
+		return strings.HasPrefix(l, "for i in $(seq 50); do [ \"$(cat /run/disunified-l2d/conf ")
+	})
+	rmAt := at(func(l string) bool { return l == "sudo rm -f /etc/sonic/disunified/dot1x-radius" })
+	if confAt < 0 || reloadAt < confAt || waitAt < reloadAt || rmAt < waitAt {
+		t.Errorf("off: want l2.json (line %d), the reload (%d), the wait for l2d (%d), then the secrets removed (%d):\n%s",
+			confAt, reloadAt, waitAt, rmAt, strings.Join(off, "\n"))
 	}
 	r.cycle("off")
 
@@ -238,5 +261,74 @@ func TestReplaySonicDX010Dot1XRedacted(t *testing.T) {
 	}
 	if s := red.fr.L2Files["/etc/sonic/disunified/dot1x-radius"]; s != unificfg.Redacted+"\n" {
 		t.Errorf("the secrets file from the redacted log = %q", s)
+	}
+}
+
+// A port's 802.1X row goes when the port leaves 802.1X, and l2d counts from
+// zero when it is controlled again (docs/drivers/sonic.md §11.26.17). Through
+// the collector and the session on the DX010's 802.1X capture: a count held
+// steady raises nothing, the row's removal (a drop to 0) raises nothing, its
+// return at 0 raises nothing, and a real failure after it raises anomaly 128
+// on that port. The last step is why l2d forgets the count with the row: the
+// old count back after the row was gone reads as growth.
+func TestReplaySonicDX010Dot1XRowGone(t *testing.T) {
+	r, coll := newDot1XRig(t)
+	ctx := context.Background()
+	snap, err := coll.Collect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc, err := device.DescriptorFor("USWF07D", snap, device.Identity{MAC: snap.System.MAC, IP: "192.0.2.10", UDAPIVersion: "1.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := device.NewSession(desc, "http://192.0.2.1:8080/inform", device.State{Adopted: true, Key: "0123456789abcdef0123456789abcdef"}, nil, time.Now())
+	row := func(failures string) string {
+		if failures == "" {
+			return "{}"
+		}
+		return `{
+"DUI_DOT1X_TABLE|Ethernet120": {"authorized": "", "failures": "` + failures + `", "last_failed_mac": "02:00:00:00:00:01", "mab": "", "mode": "auto"}
+}`
+	}
+	anomalies := func(failures string) map[int]float64 {
+		t.Helper()
+		r.fr.UseSection("l2_dot1x", row(failures))
+		s, err := coll.Collect(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess.SetSnapshot(s)
+		var m map[string]any
+		if err := json.Unmarshal(sess.BuildPayload(time.Now()), &m); err != nil {
+			t.Fatal(err)
+		}
+		out := map[int]float64{}
+		for _, p := range m["port_table"].([]any) {
+			pe := p.(map[string]any)
+			if a, _ := pe["anomalies"].(float64); a != 0 {
+				out[int(pe["port_idx"].(float64))] = a
+			}
+		}
+		return out
+	}
+	for _, step := range []struct {
+		name, failures string
+		want           map[int]float64
+	}{
+		{"controlled, 4 failures (no history)", "4", nil},
+		{"controlled, no growth", "4", nil},
+		{"802.1X off for the port: the row gone", "", nil},
+		{"still gone", "", nil},
+		{"controlled again: the row back at 0", "0", nil},
+		{"a failure after the return", "1", map[int]float64{31: 128}},
+		{"no further growth", "1", nil},
+		{"the row gone again", "", nil},
+		{"back with the old count (what l2d must not do)", "4", map[int]float64{31: 128}},
+	} {
+		got := anomalies(step.failures)
+		if len(got) != len(step.want) || (len(step.want) > 0 && got[31] != step.want[31]) {
+			t.Errorf("%s: anomalies %v, want %v", step.name, got, step.want)
+		}
 	}
 }
