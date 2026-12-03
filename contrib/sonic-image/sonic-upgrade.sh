@@ -9,6 +9,9 @@
 #       timer in the new image's writable overlay: <minutes> (default 20) after the
 #       new image boots it reboots -- into the default, i.e. the old image -- unless
 #       `confirm` ran first. A hang or power cycle also comes back on the old image.
+#       It carries the SSH host keys, admin's keys and password, and the disunified
+#       driver's files (spanning tree's l2d and mstpd, 802.1X, the fan die helper;
+#       carry_driver_files), and prints what it carried.
 #       Then reboot by hand: sudo reboot
 #   sonic-upgrade.sh status
 #   sonic-upgrade.sh confirm      on the new image, once it is proven: disarm the
@@ -225,6 +228,60 @@ trial_remove() {
   say "trial pieces removed (units, drop-in, sysctl; hardlockup_panic=$(cat /proc/sys/kernel/hardlockup_panic) panic=$(cat /proc/sys/kernel/panic)); logs kept: /host/sonic-upgrade-{trace,wdpet,wdu}.log"
 }
 
+# The disunified sonic driver's own files on the switch, carried into the new
+# image's overlay so that its first boot runs them from systemd exactly as an
+# ordinary reboot does (docs/drivers/sonic.md 11.45). Without them a first boot
+# ran with no spanning tree until the bridge's first apply put them back
+# (2026-12-03: four minutes, and the LAN looped). The list is what the driver
+# installs (internal/drivers/sonic in the disunified repo): l2.go's l2dPath,
+# bridgeSTP, l2dUnitPath and its `systemctl enable` link, l2ConfPath's
+# directory (l2.json and the 802.1X RADIUS secrets, dot1xSecretPath, 0600),
+# hostapdHostSh's hostapd, hostapd_cli and hostapdVLANMarker's directory;
+# fan_die.go's asicTempPath and asicTempUnitPath with its link (without the
+# helper pmon's fancontrol has no fresh die reading and runs the fans at full).
+# mstpd and mstpctl are carried above. Not carried: the fancontrol table the
+# driver writes (the next apply writes it against the new image's own
+# fancontrol), the routed networks' DHCP server files and the OSPF file (each
+# rewritten by its apply), and anything that is not there: the bridge
+# reinstalls what is missing at its first apply.
+DRIVER_FILES="/usr/local/sbin/disunified-l2d /usr/sbin/bridge-stp
+/etc/systemd/system/disunified-l2d.service
+/usr/local/sbin/hostapd /usr/local/sbin/hostapd_cli
+/usr/local/sbin/disunified-asic-temp /etc/systemd/system/disunified-asic-temp.service"
+DRIVER_DIRS="/etc/sonic/disunified /usr/local/lib/disunified"
+DRIVER_UNITS="disunified-l2d.service disunified-asic-temp.service"
+carry_driver_files() {
+  local rw=$1 f u carried=""
+  for f in $DRIVER_FILES; do
+    [ -f "$f" ] || continue
+    sudo mkdir -p "$rw$(dirname "$f")"
+    sudo cp -a "$f" "$rw$f"
+    carried="$carried $f"
+  done
+  for f in $DRIVER_DIRS; do
+    [ -d "$f" ] || continue
+    sudo mkdir -p "$rw$(dirname "$f")"
+    sudo rm -rf "${rw:?}$f"
+    sudo cp -a "$f" "$rw$f"   # modes and owners kept: dot1x-radius stays root's, 0600
+    carried="$carried $f/ ($(sudo find "$f" -type f | wc -l) files)"
+  done
+  for u in $DRIVER_UNITS; do
+    # enabled on this image (systemctl enable's link) and carried: enabled on the new one
+    [ -L "/etc/systemd/system/multi-user.target.wants/$u" ] && [ -f "$rw/etc/systemd/system/$u" ] || continue
+    sudo mkdir -p "$rw/etc/systemd/system/multi-user.target.wants"
+    sudo ln -sf "/etc/systemd/system/$u" "$rw/etc/systemd/system/multi-user.target.wants/$u"
+    carried="$carried (enabled: $u)"
+  done
+  if [ -n "$carried" ]; then
+    say "carried the disunified driver's files into the new image:$carried"
+  else
+    say "no disunified driver files on this switch: nothing of the driver's carried"
+  fi
+  if [ -f /etc/systemd/system/disunified-l2d.service ] && ! [ -x /usr/local/sbin/mstpd ]; then
+    say "WARNING: disunified-l2d is carried but there is no /usr/local/sbin/mstpd to carry: spanning tree waits for the bridge's mstpd build on the new image"
+  fi
+}
+
 arm() {
   local bin=$1 sum=$2 min=${3:-20} trace=${4:-} old new before rw
   [ -f "$bin" ] || { echo "no image file $bin"; exit 2; }
@@ -287,10 +344,11 @@ EOF
   # mstpd and mstpctl, when the bridge built them on this switch (disunified-l2d,
   # docs/drivers/sonic.md 11.5): static binaries, so the new image needs no
   # rebuild -- which takes docker, DNS and the internet -- before spanning tree
-  # comes back; the bridge reinstalls the rest of l2d in seconds.
+  # comes back; l2d itself and the driver's other files follow (carry_driver_files).
   for b in mstpd mstpctl; do
     if [ -x "/usr/local/sbin/$b" ]; then sudo install -D -m 0755 "/usr/local/sbin/$b" "$rw/usr/local/sbin/$b"; fi
   done
+  carry_driver_files "$rw"
   # The disunified bridge, when it runs on this switch (docs/drivers/sonic-on-switch.md
   # in the disunified repo): SONiC installs every deb in the new image's
   # platform/<platform>/ on its first boot (rc.local's firsttime block), so the
@@ -375,6 +433,10 @@ confirm() {
   sudo rm -f "$DISARM"
   printf 'confirmed=%s\n' "$(date -u +%FT%TZ)" | sudo tee -a "$STATE" > /dev/null
   say "confirmed $new as the default; $old stays installed"
+  # the driver's carried files stay (carry_driver_files): they are the driver's own from here on
+  if [ -f /etc/systemd/system/disunified-l2d.service ]; then
+    say "disunified-l2d: $(systemctl is-enabled disunified-l2d 2>/dev/null || true), $(systemctl is-active disunified-l2d 2>/dev/null || true)"
+  fi
   if ls /host/disunified/disunified_*.deb >/dev/null 2>&1; then
     say "bridge: disunified $(dpkg-query -W -f '${Version}' disunified 2>/dev/null || echo 'NOT INSTALLED'), service $(systemctl is-active disunified 2>/dev/null || true)"
   fi
@@ -394,5 +456,5 @@ case "${1:-}" in
   status) status ;;
   confirm) confirm ;;
   rollback) rollback ;;
-  *) sed -n '2,22p' "$0"; exit 2 ;;
+  *) sed -n '2,25p' "$0"; exit 2 ;;
 esac
