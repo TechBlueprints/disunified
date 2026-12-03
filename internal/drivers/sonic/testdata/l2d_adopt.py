@@ -139,7 +139,7 @@ l2d.log = lambda msg, prio=None: print("LOG " + msg)
 
 class FakeDB(object):
     def __init__(self):
-        for t in ("appl", "cfg", "state", "asic"):
+        for t in ("appl", "cfg", "state", "asic", "counters"):
             setattr(self, t, None)
         for t, n in (("port_pst", "STP_PORT_STATE_TABLE"), ("vlan_pst", "STP_VLAN_INSTANCE_TABLE"),
                      ("copp", "COPP_TRAP"), ("copp_group", "COPP_GROUP")):

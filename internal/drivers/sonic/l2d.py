@@ -19,11 +19,20 @@
 #   (checked in ASIC_DB);
 # - but portsorch makes every VLAN in the switch's default instance, which
 #   forwards on every port whatever mstpd holds, so a VLAN is mapped as soon
-#   as it is in the chip: at once, not after a settle, and even when a
-#   state is late (that port then blocks in the new instance until its state
-#   lands); while a VLAN CONFIG_DB has is unmapped, sync_stp runs every FAST
-#   seconds, and the driver adds no member to a VLAN still in the default
-#   instance (docs/drivers/sonic.md 11.44);
+#   as it is in the chip, and even when a state is late (that port then
+#   blocks in the new instance until its state lands); while a VLAN
+#   CONFIG_DB has is unmapped, sync_stp runs every FAST seconds, and the
+#   driver adds no member to a VLAN still in the default instance
+#   (docs/drivers/sonic.md 11.44);
+# - mstpd runs on the kernel's clock, not the chip's: its timers start at a
+#   port's kernel link-up, and orchagent can be 20 s behind at a boot (the
+#   aggregates' members created disabled in the chip, the mapping queued).
+#   So spanning tree starts only once the chip holds what every linked port
+#   needs (the release gate: every port blocking, the VLANs mapped, then
+#   mstpd), and a non-edge port's learning or forwarding reaches the chip
+#   only once its chip objects have been complete for SETTLE seconds (the
+#   settle guard; 11.46). A blocking or disabled state goes at once, as
+#   does an edge port's forwarding;
 # - deleting a VLAN removes its instance with every STP port in it, so each
 #   VLAN has its own instance (instance id = VLAN id) and the others keep
 #   theirs;
@@ -147,6 +156,27 @@ HOLD_TABLE = "STP_EXTERNAL"
 HOLD_KEY = "GLOBAL"
 HOLD_WAIT = 5.0  # seconds for orchagent to release the held VLANs
 RETIRE_HOLD = 60.0  # seconds an id is kept while the chip shows no instance no VLAN uses
+# The release gate (docs/drivers/sonic.md 11.46). A start of spanning tree
+# where mstpd does not hold Bridge (a boot, a swss restart's new Bridge,
+# mstpd dead, a first enable) puts every port blocking and maps the VLANs,
+# and starts mstpd only once ASIC_DB holds, for every linked port, its
+# bridge port, its VLAN members and (an aggregate) every member teamd
+# selected enabled, with the VLANs in their own instances, every STP port
+# written and the BPDU trap -- the whole picture unchanged for GATE_QUIET
+# seconds. After GATE_MAX it starts anyway (logged at ERR) and the settle
+# guard keeps the incomplete ports blocking in the chip.
+GATE_QUIET = 2.0
+GATE_MAX = 120.0
+GATE_NOTE = 30.0  # seconds between the gate's "still waiting" lines
+# The settle guard: a non-edge port's learning or forwarding goes to the chip
+# only once its chip objects have been complete for SETTLE seconds (three
+# hellos: mstpd's agreement and the root's BPDU need the port's frames to
+# have crossed the chip both ways); while held it blocks there.
+SETTLE = 6.0
+HELD_POLL = 0.5  # seconds between ASIC_DB reads while a port is held
+EVIDENCE_AT = (0.0, 10.0, 30.0)  # mstpd's BPDU counts logged this long after the start
+TRAP_STP = "SAI_HOSTIF_TRAP_TYPE_STP"
+K_BLOCKING = 4  # BR_STATE_BLOCKING
 # BPDUs to the CPU while mstpd runs: copporch maps trap id "stp" to
 # SAI_HOSTIF_TRAP_TYPE_STP; the image's copp_cfg.json has no stp entry, and
 # always_enabled installs it without FEATURE|stp. Removed again with STP
@@ -189,7 +219,7 @@ KNAME = {0: "disabled", 1: "listening", 2: "learning", 3: "forwarding", 4: "bloc
 
 AF_BRIDGE = 7
 RTMGRP_LINK = 1
-RTM_NEWLINK, RTM_DELLINK = 16, 17
+RTM_NEWLINK, RTM_DELLINK, RTM_SETLINK = 16, 17, 19
 IFLA_IFNAME, IFLA_MASTER, IFLA_PROTINFO = 3, 10, 12
 IFLA_BRPORT_STATE = 1
 
@@ -400,6 +430,108 @@ class DB(object):
         return out
 
 
+class Chip(object):
+    """One read of what the chip holds for spanning tree's ports (11.46):
+    ASIC_DB's bridge ports, VLANs, VLAN members, LAG members and the STP
+    trap, with COUNTERS_DB's names, CONFIG_DB's VLAN memberships and
+    aggregates, and teamd's selection (APPL_DB LAG_MEMBER_TABLE status, as
+    teamsyncd writes it for orchagent). Anything not found is missing: the
+    gate and the settle guard take an unknown as not ready."""
+    A = "ASIC_STATE:SAI_OBJECT_TYPE_"
+
+    def __init__(self, db):
+        self.db = db
+        self.oid = {}  # interface name -> SAI oid
+        for m in ("COUNTERS_PORT_NAME_MAP", "COUNTERS_LAG_NAME_MAP"):
+            self.oid.update(db.hgetall(db.counters, m))
+        self.bp = {}  # port or LAG oid -> its bridge port's oid
+        for k in db.keys(db.asic, self.A + "BRIDGE_PORT:*"):
+            h = db.hgetall(db.asic, k)
+            if h.get("SAI_BRIDGE_PORT_ATTR_TYPE") == "SAI_BRIDGE_PORT_TYPE_PORT" and h.get("SAI_BRIDGE_PORT_ATTR_PORT_ID"):
+                self.bp[h["SAI_BRIDGE_PORT_ATTR_PORT_ID"]] = k.split(":", 2)[2]
+        hold = db.hold_instance()
+        self.vlan = {}  # vid -> VLAN oid
+        self.own = set()  # vids in an instance of their own (not the default one, not held)
+        for k in db.keys(db.asic, self.A + "VLAN:*"):
+            h = db.hgetall(db.asic, k)
+            try:
+                vid = int(h.get("SAI_VLAN_ATTR_VLAN_ID", ""))
+            except ValueError:
+                continue
+            self.vlan[vid] = k.split(":", 2)[2]
+            inst = h.get("SAI_VLAN_ATTR_STP_INSTANCE", "")
+            if inst and inst != hold:
+                self.own.add(vid)
+        self.members = set()  # (VLAN oid, bridge port oid)
+        for k in db.keys(db.asic, self.A + "VLAN_MEMBER:*"):
+            h = db.hgetall(db.asic, k)
+            self.members.add((h.get("SAI_VLAN_MEMBER_ATTR_VLAN_ID"), h.get("SAI_VLAN_MEMBER_ATTR_BRIDGE_PORT_ID")))
+        self.lagm = {}  # (LAG oid, port oid) -> True when collecting and distributing
+        for k in db.keys(db.asic, self.A + "LAG_MEMBER:*"):
+            h = db.hgetall(db.asic, k)
+            self.lagm[(h.get("SAI_LAG_MEMBER_ATTR_LAG_ID"), h.get("SAI_LAG_MEMBER_ATTR_PORT_ID"))] = \
+                h.get("SAI_LAG_MEMBER_ATTR_INGRESS_DISABLE") != "true" and \
+                h.get("SAI_LAG_MEMBER_ATTR_EGRESS_DISABLE") != "true"
+        self.trap = False
+        for k in db.keys(db.asic, self.A + "HOSTIF_TRAP:*"):
+            if db.hgetall(db.asic, k).get("SAI_HOSTIF_TRAP_ATTR_TRAP_TYPE") == TRAP_STP:
+                self.trap = True
+                break
+        self.stp_ports = db.stp_ports_in_asic()
+        self.cfg_vids = collections.defaultdict(set)  # interface -> the vids CONFIG_DB makes it a member of
+        for k in db.keys(db.cfg, "VLAN_MEMBER|Vlan*"):
+            parts = k.split("|")
+            try:
+                self.cfg_vids[parts[2]].add(int(parts[1][4:]))
+            except (ValueError, IndexError):
+                pass
+
+    def selected(self, lag):
+        """The members teamd has enabled (collecting and distributing): the
+        status teamsyncd last wrote, still queued for orchagent or taken."""
+        out = []
+        for m in self.db.lag_members(lag):
+            st = self.db.hgetall(self.db.appl, "_LAG_MEMBER_TABLE:%s:%s" % (lag, m)).get("status") or \
+                self.db.hgetall(self.db.appl, "LAG_MEMBER_TABLE:%s:%s" % (lag, m)).get("status")
+            if st == "enabled":
+                out.append(m)
+        return out
+
+    def missing(self, port):
+        """What the chip lacks for the port: [] once it holds its bridge port,
+        its VLAN members, and an aggregate's selected members enabled."""
+        oid = self.oid.get(port)
+        if not oid:
+            return ["no SAI object"]
+        out = []
+        bp = self.bp.get(oid)
+        if not bp:
+            out.append("no bridge port")
+        vids = sorted(self.cfg_vids.get(port, ()))
+        absent = [v for v in vids if not bp or (self.vlan.get(v), bp) not in self.members]
+        if absent:
+            out.append("VLAN members %s missing" % ",".join("%d" % v for v in absent))
+        if port.startswith("PortChannel"):
+            sel = self.selected(port)
+            if not sel:
+                out.append("no member selected by teamd")
+            off = [m for m in sel if not self.lagm.get((oid, self.oid.get(m)))]
+            if off:
+                out.append("%s not enabled in the chip" % ",".join(off))
+        return out
+
+    def counts(self):
+        """Each object class the gate waits for, counted (11.46's log)."""
+        return collections.OrderedDict((
+            ("bridge ports", len(self.bp)),
+            ("VLAN members", len(self.members)),
+            ("aggregate members enabled", sum(1 for v in self.lagm.values() if v)),
+            ("STP ports", self.stp_ports),
+            ("VLANs in their own instance", len(self.own)),
+            ("the BPDU trap", int(self.trap)),
+        ))
+
+
 def bridge_ports():
     try:
         return sorted(os.listdir("%s/%s/brif" % (SYS, BRIDGE)))
@@ -422,6 +554,38 @@ def kstate(port):
         return int(rd("%s/%s/brport/state" % (SYS, port), ""))
     except ValueError:
         return None
+
+
+def stp_port(name):
+    """A switched port spanning tree runs on (not vlanmgrd's dummy)."""
+    return name.startswith(("Ethernet", "PortChannel"))
+
+
+def linked(port):
+    """The port's netdev has link (its oper state follows the chip's)."""
+    return rd("%s/%s/operstate" % (SYS, port)) == "up"
+
+
+def set_kstate(port, state):
+    """A bridge port's kernel STP state, set as mstpd sets it: RTM_SETLINK,
+    AF_BRIDGE, IFLA_PROTINFO { IFLA_BRPORT_STATE } (no bridge(8) needed).
+    The kernel takes it in user-space STP mode on a port with link."""
+    try:
+        idx = socket.if_nametoindex(port)
+        attr = struct.pack("HHB3x", 5, IFLA_BRPORT_STATE, state)
+        prot = struct.pack("HH", 4 + len(attr), IFLA_PROTINFO | 0x8000) + attr
+        body = struct.pack("BxHiII", AF_BRIDGE, 0, idx, 0, 0) + prot
+        msg = struct.pack("IHHII", 16 + len(body), RTM_SETLINK, 5, 1, 0) + body  # REQUEST|ACK
+        s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE)
+        try:
+            s.bind((0, 0))
+            s.send(msg)
+            err = struct.unpack("i", s.recv(4096)[16:20])[0]
+        finally:
+            s.close()
+    except (OSError, struct.error):
+        return False
+    return err == 0
 
 
 def nl_open():
@@ -746,6 +910,17 @@ class L2d(object):
         self.fast = False  # sync_stp every FAST seconds: a VLAN is waiting to be mapped
         self.asic_floor = 0  # STP ports ASIC_DB was seen to hold once a VLAN was mapped
         self.stp_on = False  # mstpd owns Bridge
+        # The release gate (11.46): None, or the wait before mstpd starts
+        # ({"t0", "since", "sig", "counts", "last", "note"}).
+        self.gate = None
+        self.started = 0.0  # when mstpd took Bridge through the gate (0: adopted, or off)
+        self.evidence = []  # seconds after the start still to log mstpd's BPDU counts at
+        self.first_fwd = set()  # ports whose first forwarding since the start is logged
+        self.complete_since = {}  # bridge port -> since when its chip objects are complete
+        self.chip_missing = {}  # bridge port -> what its chip objects lack (the last read)
+        self.chip_read = 0.0  # time of the last Chip read
+        self.held = {}  # port whose learning/forwarding the settle guard holds -> since
+        self.adopted_pass = False  # the first pass after adopting a running mstpd: no guard
         self.ifindex = 0
         self.ports = {}  # bridge port known to orchagent -> last kernel state seen
         # bridge port -> changes of its kernel state (disabled, blocking,
@@ -785,12 +960,21 @@ class L2d(object):
     # --- spanning tree -------------------------------------------------
 
     def stp_up(self):
+        """Spanning tree on. A running mstpd that holds Bridge (an l2d
+        restart: the deb's update) is adopted as it is. Otherwise this is a
+        step of the release gate (11.46): True once mstpd has started."""
         if not os.access(HOOK, os.X_OK):
             log("%s is missing: not enabling STP (the kernel would run its own)" % HOOK, syslog.LOG_ERR)
             return False
-        self.copp_install()
-        if not self.mstp.start():
-            return False
+        if self.gate is None and self.mstp.running() and \
+                rd("%s/%s/bridge/stp_state" % (SYS, BRIDGE)) == "2" and self.mstp.has_bridge():
+            self.copp_install()
+            return self.stp_start(adopted=True)
+        return self.gate_step()
+
+    def user_stp(self):
+        """Bridge in user-space STP mode (the hook answers the kernel's
+        start); False, and STP off in the kernel, if it is not."""
         brdir = "%s/%s/bridge" % (SYS, BRIDGE)
         if rd(brdir + "/stp_state") == "0":
             wr(brdir + "/stp_state", "1")
@@ -798,6 +982,121 @@ class L2d(object):
         if st != "2":
             log("Bridge stp_state is %s, not 2 (user space): turning it off" % st, syslog.LOG_ERR)
             wr(brdir + "/stp_state", "0")
+            return False
+        return True
+
+    def gate_begin(self):
+        """The gate's start: the trap asked for, Bridge in user-space mode
+        with every switched port blocking in the kernel (no mstpd holds it,
+        so the kernel opens nothing: a port that links later comes up
+        blocking), and the bridge's row saying spanning tree waits."""
+        self.copp_install()
+        if not self.user_stp():
+            return False
+        for p in bridge_ports():
+            if stp_port(p) and kstate(p) in (1, 2, 3):
+                set_kstate(p, K_BLOCKING)
+        now = time.time()
+        self.gate = {"t0": now, "since": now, "sig": None, "counts": {}, "last": ("", now), "note": now + GATE_NOTE}
+        self.held.clear()
+        self.db.st_bridge._del(BRIDGE)
+        put(self.db.st_bridge, BRIDGE, [("enabled", "yes"), ("mstpd", "waiting for the chip")])
+        log("spanning tree: every port blocking until the chip holds what each linked port needs; "
+            "mstpd starts then (11.46)")
+        return True
+
+    def gate_step(self):
+        """One look at the chip while the gate waits; starts mstpd once the
+        chip is complete and has not changed for GATE_QUIET seconds, or at
+        GATE_MAX whatever it lacks. True once mstpd runs."""
+        if self.gate is not None and rd("%s/%s/bridge/stp_state" % (SYS, BRIDGE)) != "2":
+            log("Bridge was recreated during the gate (swss restart?): waiting again", syslog.LOG_WARNING)
+            self.gate = None
+            self.written.clear()
+            self.mapped.clear()
+            self.asic_floor = 0
+            self.ports.clear()
+            self.complete_since.clear()
+        if self.gate is None and not self.gate_begin():
+            return False
+        g = self.gate
+        self.sync_stp(gated=True)
+        now = time.time()
+        complete, missing, sig, counts = self.chip_check()
+        for cls, n in counts.items():
+            if g["counts"].get(cls) != n:
+                g["counts"][cls] = n
+                g["last"] = (cls, now)
+        if sig != g["sig"]:
+            g["sig"], g["since"] = sig, now
+        waited = now - g["t0"]
+        summary = ", ".join("%d %s" % (n, c) if c != "the BPDU trap" else (c if n else "no BPDU trap")
+                            for c, n in counts.items())
+        if complete and now - g["since"] >= GATE_QUIET:
+            log("spanning tree: the chip complete after %.1f s (%d linked ports; %s; the last to arrive: %s, "
+                "%.1f s in): starting mstpd" % (waited, len(sig[0]), summary, g["last"][0] or "nothing",
+                                                 g["last"][1] - g["t0"]))
+            return self.stp_start(adopted=False)
+        if waited >= GATE_MAX:
+            log("spanning tree: the chip not complete after %.0f s (%s); missing: %s; starting mstpd anyway: "
+                "an incomplete port stays blocking in the chip until it is complete" %
+                (waited, summary, "; ".join(missing[:12]) + (" (and %d more)" % (len(missing) - 12)
+                                                              if len(missing) > 12 else "")), syslog.LOG_ERR)
+            return self.stp_start(adopted=False)
+        if now >= g["note"]:
+            g["note"] = now + GATE_NOTE
+            log("spanning tree: still waiting for the chip after %.0f s: %s" %
+                (waited, "; ".join(missing[:12]) or "a quiet %.0f s" % GATE_QUIET), syslog.LOG_WARNING)
+        return False
+
+    def chip_check(self):
+        """The chip against what spanning tree's ports need: (complete,
+        what is missing, the picture's signature, the object counts). Keeps
+        complete_since for every bridge port orchagent knows, linked or not
+        (a port that links later is settled if its objects have long been
+        there); the gate needs the linked ones."""
+        chip = Chip(self.db)
+        now = self.chip_read = time.time()
+        missing = []
+        for p in list(self.ports):
+            m = chip.missing(p)
+            if m:
+                self.complete_since.pop(p, None)
+                self.chip_missing[p] = ", ".join(m)
+            else:
+                self.complete_since.setdefault(p, now)
+                self.chip_missing.pop(p, None)
+        for p in list(self.complete_since):
+            if p not in self.ports:
+                del self.complete_since[p]
+        up = sorted(p for p in bridge_ports() if stp_port(p) and linked(p))
+        for p in up:
+            if p not in self.ports:
+                missing.append("%s: not known to orchagent" % p)
+            elif p in self.chip_missing:
+                missing.append("%s: %s" % (p, self.chip_missing[p]))
+        cfg = self.db.cfg_vlans()
+        if not chip.trap:
+            missing.append("the BPDU trap")
+        free = sorted(cfg - chip.own)
+        if free:
+            missing.append("VLANs %s not in their own STP instance" % ",".join("%d" % v for v in free))
+        vids = self.db.vlans()
+        unwritten = sorted(p for p in self.ports if any((p, v) not in self.written for v in vids))
+        if unwritten:
+            missing.append("no STP state written for %s" % ",".join(unwritten))
+        if chip.stp_ports < len(self.written):
+            missing.append("the chip holding %d of %d STP ports" % (chip.stp_ports, len(self.written)))
+        counts = chip.counts()
+        ready = tuple(p for p in up if p in self.ports and p not in self.chip_missing)
+        return not missing, missing, (tuple(up), ready, tuple(counts.values())), counts
+
+    def stp_start(self, adopted):
+        """mstpd takes Bridge: adopted as it runs (an l2d restart) or started
+        now, every port at once, when the gate opens."""
+        if not self.mstp.start():
+            return False
+        if not adopted and not self.user_stp():
             return False
         if not self.mstp.has_bridge():
             self.mstp.ctl("addbridge", BRIDGE)
@@ -810,16 +1109,114 @@ class L2d(object):
             return False
         self.ifindex = int(rd("%s/%s/ifindex" % (SYS, BRIDGE), "0"))
         self.reconcile(self.mstp.bridge() or {}, self.mstp.ports())
-        # Every port starts discarding (a fresh mstpd) and the VLANs are
-        # mapped at the next pass: until then the chip forwards every VLAN
-        # on every port. Until 2026-11-26 the mapping waited 6 s for mstpd
-        # to converge, so as not to block the uplink in the chip for those
-        # seconds. At a boot or a swss restart no port has link yet at this
-        # point, so the wait spared nothing there, and the first links came
-        # up forwarding every VLAN for 2-4 s (11.44). The root port forwards
-        # at the root's next BPDU (hello 2 s).
-        log("spanning tree on: %s, priority %d" % (self.conf["stp"]["version"], self.conf["stp"]["priority"]))
+        # Through the gate every port starts discarding with the VLANs
+        # already mapped and every STP port blocking (11.46); mstpd's
+        # timers and first BPDUs start here, on every linked port at once.
+        # The root port forwards at the root's next BPDU (hello 2 s), once
+        # the settle guard lets it.
+        if adopted:
+            self.adopted_pass = True
+            self.started = 0.0
+            self.evidence = []
+        else:
+            self.gate = None
+            self.started = time.time()
+            self.evidence = list(EVIDENCE_AT)
+            self.first_fwd = set()
+        log("spanning tree on: %s, priority %d%s" % (self.conf["stp"]["version"], self.conf["stp"]["priority"],
+                                                    " (mstpd adopted)" if adopted else ""))
         return True
+
+    # --- the settle guard (11.46) -----------------------------------------
+
+    def open_in_chip(self, port, vids):
+        """The chip already has the port learning or forwarding in one of
+        its VLANs (what this l2d wrote, else what APPL_DB holds from the l2d
+        before a restart): a forwarding state then is no opening."""
+        for v in vids:
+            w = self.written.get((port, v))
+            if w is None:
+                w = self.db.hgetall(self.db.appl, "STP_PORT_STATE_TABLE:%s:%d" % (port, v)).get("state")
+            if w in ("3", "4"):
+                return True
+        return False
+
+    def unsettled(self, port):
+        """None once the port's chip objects have been complete for SETTLE
+        seconds, else why not. Reads ASIC_DB again (at most every HELD_POLL)
+        while it is not."""
+        now = time.time()
+        t = self.complete_since.get(port)
+        if (t is None or now - t < SETTLE) and now - self.chip_read >= HELD_POLL:
+            self.chip_check()
+            t = self.complete_since.get(port)
+        if t is None:
+            return "its chip objects are not complete (%s)" % self.chip_missing.get(port, "not read")
+        if now - t < SETTLE:
+            return "its chip objects complete only %.1f s" % (now - t)
+        return None
+
+    def oper_edge(self, port):
+        """mstpd reports the port as an operational edge port (an unknown is not)."""
+        d = self.mstp.json("showportdetail", BRIDGE, port)
+        if isinstance(d, list):
+            d = d[0] if d else None
+        return isinstance(d, dict) and d.get("oper-edge-port") == "yes"
+
+    def pass_state(self, port, state, vids, guard=True):
+        """Writes the port's kernel state to the chip, unless it opens a
+        non-edge port whose chip objects have not been complete for SETTLE
+        seconds: the port then blocks in the chip (held) until they have."""
+        s = KSTATE.get(state, 1)
+        if guard and s in (3, 4) and not self.open_in_chip(port, vids):
+            why = self.unsettled(port)
+            if why is not None and not self.oper_edge(port):
+                if port not in self.held:
+                    self.held[port] = time.time()
+                    log("%s: %s held back, blocking in the chip: %s" % (port, KNAME.get(state, "?"), why))
+                return self.write_state(port, K_BLOCKING, vids)
+        if port in self.held:
+            since = self.held.pop(port)
+            if s in (3, 4):
+                log("%s: %s passed to the chip after %.1f s held" % (port, KNAME.get(state, "?"), time.time() - since))
+        changed = self.write_state(port, state, vids)
+        if s == 4 and self.started and port not in self.first_fwd:
+            self.first_fwd.add(port)
+            log("%s: first forwarding in the chip %.2f s after mstpd started" % (port, time.time() - self.started))
+        return changed
+
+    def release_held(self):
+        """A held port whose objects have now been complete for SETTLE
+        seconds gets its kernel state; one mstpd took back is let go."""
+        if not self.held or not self.stp_on:
+            return
+        vids = (self.mapped | {v for (_, v) in self.written}) & self.db.cfg_vlans()
+        for p in list(self.held):
+            st = kstate(p)
+            if st is None or p not in self.ports:
+                self.held.pop(p, None)
+                continue
+            if KSTATE.get(st, 1) not in (3, 4):
+                self.held.pop(p, None)
+                self.write_state(p, st, vids)
+                continue
+            if self.unsettled(p) is None:
+                self.pass_state(p, st, vids, guard=False)
+
+    def evidence_tick(self):
+        """mstpd's own BPDU counts for each non-edge linked port, EVIDENCE_AT
+        seconds after the gate started it: whether the BPDUs crossed."""
+        if not self.evidence or not self.stp_on or time.time() < self.started + self.evidence[0]:
+            return
+        at = self.evidence.pop(0)
+        items = []
+        for d in self.mstp.ports():
+            p = d.get("port", "")
+            if p in self.ports and linked(p) and d.get("oper-edge-port") != "yes":
+                items.append("%s %s/%s %s %s" % (p, d.get("num-rx-bpdu", "?"), d.get("num-tx-bpdu", "?"),
+                                                 d.get("role", "?"), d.get("state", "?")))
+        log("BPDUs %.0f s after mstpd started (rx/tx, role, state, non-edge linked ports): %s" %
+            (at, "; ".join(items) or "none"))
 
     def want_bridge(self):
         """The force version and the priority nibble the config asks for."""
@@ -919,7 +1316,11 @@ class L2d(object):
         else:
             log("Vlan%d in STP instance %d (%d ports)" % (vid, vid, len(self.ports)))
 
-    def sync_stp(self):
+    def sync_stp(self, gated=False):
+        """Every bridge port's state into each VLAN's instance, and the VLANs
+        mapped. Gated (the release gate, 11.46): every port blocking whatever
+        the kernel says, no state change counted; else the kernel's state
+        through the settle guard."""
         vids = self.db.vlans()
         members = set(bridge_ports())
         held = self.db.stp_ports_in_asic() if self.mapped else 0
@@ -945,15 +1346,23 @@ class L2d(object):
         # A PortChannel one of whose members holds chip STP ports waits for
         # the repair: the chip would refuse its STP ports until then.
         waiting = {self.db.lag_of(p) for p in self.strays if p.startswith("Ethernet")}
+        guard = not self.adopted_pass
         for p in list(self.ports):
             st = kstate(p)
             if st is None:  # left Bridge since bridge_ports() was read
                 self.forget_port(p)
                 continue
+            if gated:
+                # nothing opens before mstpd starts; the first state mstpd
+                # sets is not a change (the port's count starts there)
+                self.ports[p] = None
+                if p not in waiting:
+                    self.write_state(p, st if st in (0, K_BLOCKING) else K_BLOCKING, vids)
+                continue
             self.count_change(p, self.ports[p], st)
             self.ports[p] = st
             if p not in waiting:
-                self.write_state(p, st, vids)
+                self.pass_state(p, st, vids, guard=guard)
         if vids - self.mapped:
             self.map_vlans(sorted(vids - self.mapped))
         for vid in self.mapped:
@@ -964,6 +1373,16 @@ class L2d(object):
             # every state is in), never above what was written.
             self.asic_floor = max(self.asic_floor, min(len(self.written), held))
         self.repair_orphans(vids)
+        if not gated and time.time() - self.chip_read >= 1.0:
+            # the settle guard's view of each port (11.46), kept current
+            self.chip_check()
+        if self.adopted_pass:
+            # Adopted: the chip has had the ports since before the restart.
+            # A port complete at this first look counts as settled.
+            self.adopted_pass = False
+            now = time.time()
+            for p, t in list(self.complete_since.items()):
+                self.complete_since[p] = min(t, now - SETTLE)
         # A VLAN CONFIG_DB has and the chip has not yet: orchagent makes it
         # within moments of vlanmgrd, and it is mapped at the first look
         # after that (11.44).
@@ -1231,6 +1650,9 @@ class L2d(object):
         self.bpdu_release(port, "no longer a bridge port")
         self.bpdu_forget(port)
         self.changes.pop(port, None)
+        self.held.pop(port, None)
+        self.complete_since.pop(port, None)
+        self.chip_missing.pop(port, None)
         self.db.st_port._del(port)
         self.asic_floor = min(self.asic_floor, len(self.written))
 
@@ -1264,7 +1686,7 @@ class L2d(object):
             log("%s: %s -> %s" % (name, KNAME.get(self.ports[name], "?"), KNAME.get(state, "?")))
             self.count_change(name, self.ports[name], state)
             self.ports[name] = state
-            self.write_state(name, state, vids)
+            self.pass_state(name, state, vids)
         else:
             # same state: a bridge-port sysfs write, i.e. mstpd's FDB flush
             self.flush_due.setdefault(name, time.time() + 0.02)
@@ -1354,6 +1776,12 @@ class L2d(object):
         self.changes.clear()
         self.asic_floor = 0
         self.stp_on = False
+        self.gate = None
+        self.started = 0.0
+        self.evidence = []
+        self.held.clear()
+        self.complete_since.clear()
+        self.chip_missing.clear()
         log("spanning tree off: %s" % why)
 
     def publish(self):
@@ -1609,7 +2037,7 @@ class L2d(object):
     def bpdu_tick(self):
         """Releases what no longer has a reason to be held."""
         for p in list(self.bpdu_held):
-            if not self.stp_on:
+            if not self.stp_on and self.gate is None:  # a hold outlives the gate (11.46)
                 self.bpdu_release(p, "spanning tree off")
             elif p not in self.ports:
                 self.bpdu_release(p, "no longer a bridge port")
@@ -1650,7 +2078,8 @@ class L2d(object):
         want = self.conf["stp"]["enabled"]
         if want and not self.stp_on:
             self.stp_on = self.stp_up()
-        elif not want and (self.stp_on or rd("%s/%s/bridge/stp_state" % (SYS, BRIDGE)) == "2"):
+        elif not want and (self.stp_on or self.gate is not None or
+                           rd("%s/%s/bridge/stp_state" % (SYS, BRIDGE)) == "2"):
             self.stp_down("disabled by the controller")
         elif not want and self.db.hold_on():
             # Held VLANs with spanning tree off here (a boot with a saved row
@@ -1663,12 +2092,17 @@ class L2d(object):
             # every port forwards unguarded until the bridge is adopted again
             # (seen live 2026-11-02: an orchagent crash left the switch with
             # no spanning tree for ten minutes). Start over as a fresh enable:
-            # the ASIC's STP ports are new too.
+            # the ASIC's STP ports are new too, and orchagent rebuilds the
+            # chip behind it, so mstpd is added again through the gate
+            # (11.46).
             log("Bridge was recreated (swss restart?): re-enabling spanning tree", syslog.LOG_WARNING)
             self.written.clear()
             self.mapped.clear()
             self.asic_floor = 0
             self.ports.clear()
+            self.held.clear()
+            self.complete_since.clear()
+            self.chip_missing.clear()
             self.stp_on = self.stp_up()
             self.dot1x.swss_restarted()
         elif self.stp_on and not self.mstp.running():
@@ -1721,6 +2155,11 @@ class L2d(object):
                 elif os.path.isdir("%s/%s/brif" % (SYS, BRIDGE)):
                     nxt = 0.0  # Bridge recreated: the full pass takes it now
                 fast_nxt = time.time() + FAST
+            elif self.gate is not None and now >= fast_nxt:
+                # the release gate looks at the chip every FAST seconds (11.46)
+                if self.conf["stp"]["enabled"]:
+                    self.stp_on = self.stp_up()
+                fast_nxt = time.time() + FAST
             extra = {fd: d for d in self.detectors for fd in d.fds()}
             fds = [self.nl, self.fdb_sub.getFd()] + ([self.dhcp] if self.dhcp.sock is not None else []) + list(extra)
             r, _, _ = select.select(fds, [], [], 0.02)
@@ -1749,6 +2188,8 @@ class L2d(object):
                 key, op, fvs = self.fdb_sub.pop()
                 self.on_fdb(key, op, fvs)
             self.run_flushes()
+            self.release_held()  # the settle guard's held ports (11.46)
+            self.evidence_tick()
             self.storm.tick()
             if self.dot1x.moves:
                 self.dot1x.tick()  # 802.1X's VLAN moves, a step as ASIC_DB follows (11.26.15)

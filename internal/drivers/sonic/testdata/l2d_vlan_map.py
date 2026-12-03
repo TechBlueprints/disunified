@@ -16,7 +16,11 @@
 #   "spanning tree on" (the shortest of the 202511 boots, 2026-11-14/15).
 # l2d's main loop is run as main() runs it: sync_stp every SYNC seconds,
 # at once on a reload (SIGHUP), and every FAST seconds while l2d says a VLAN
-# waits (l2d.fast; an l2d without it never does).
+# waits (l2d.fast; an l2d without it never does). At a boot the release gate
+# (11.46) maps the VLANs at its first look, as stp_up did before it; this
+# capture keeps no VLAN members or trap, so the gate never opens here and
+# mstpd never starts: what is tested is the mapping (l2d_gate.py tests the
+# gate).
 #
 # Every 10 ms each member port with link is checked: "open" while the chip
 # forwards the VLAN on it and the kernel (mstpd) does not, "closed" while
@@ -302,6 +306,10 @@ def fake_run(args, *a, **k):
 
 l2d.run = fake_run
 l2d.bridge_ports = lambda: sorted(brif)
+# the release gate (11.46) sets a port's kernel state over netlink and reads
+# its link from sysfs
+l2d.set_kstate = lambda p, s: kernel.__setitem__(p, s) if kernel.get(p) else None
+l2d.linked = lambda p: p in link
 l2d.in_bridge = lambda p: p in brif
 l2d.kstate = lambda p: kernel.get(p) if p in brif else None
 
@@ -389,12 +397,19 @@ nxt, fast_nxt = [0.0], [0.0]
 def l2d_pass(reload=False):
     """One turn of l2d's main loop (its sync's spanning-tree part)."""
     now = clock[0]
+    gating = getattr(d, "gate", None) is not None and not d.stp_on  # the release gate's wait (11.46)
     if now >= nxt[0] or reload:
-        d.sync_stp()
+        if gating:
+            d.stp_on = d.stp_up()
+        else:
+            d.sync_stp()
         nxt[0] = clock[0] + l2d.SYNC
         fast_nxt[0] = clock[0] + getattr(l2d, "FAST", l2d.SYNC)
-    elif getattr(d, "fast", False) and now >= fast_nxt[0]:
-        d.sync_stp()
+    elif (gating or getattr(d, "fast", False)) and now >= fast_nxt[0]:
+        if gating:
+            d.stp_on = d.stp_up()
+        else:
+            d.sync_stp()
         fast_nxt[0] = clock[0] + l2d.FAST
 
 
@@ -468,7 +483,8 @@ elif scenario in ("boot", "late", "boot-hold", "boot-nohold", "absent-hold", "ab
     real_wr = l2d.wr
     l2d.wr = lambda path, value: real_wr(path, "2" if path.endswith("stp_state") and value == "1" else value)
     d.mstp = types.SimpleNamespace(start=lambda: True, has_bridge=lambda: True, bridge=lambda: {}, ports=lambda: [],
-                                   ctl=lambda *a: True, running=lambda: True, stop=lambda: None)
+                                   ctl=lambda *a: True, running=lambda: True, stop=lambda: None,
+                                   json=lambda *a: None)
     if scenario == "late":
         hold_states[0] = clock[0] + 15
     start[0] = clock[0]
@@ -484,9 +500,10 @@ elif scenario in ("boot", "late", "boot-hold", "boot-nohold", "absent-hold", "ab
 
     def linked():
         # The uplink is the root port: forwarding at the root's first BPDU.
-        # The cage is a redundant link mstpd blocks.
+        # The cage is a redundant link mstpd blocks. Before mstpd runs (the
+        # release gate, 11.46) a port links blocking in user-space mode.
         link.update({UPLINK, CAGE})
-        set_kernel(UPLINK, 3)
+        set_kernel(UPLINK, 3 if d.stp_on else 4)
         set_kernel(CAGE, 4)
         members.setdefault(4094, set()).update({UPLINK, CAGE})
     at(T0 + up, linked)
