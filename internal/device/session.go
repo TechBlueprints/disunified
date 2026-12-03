@@ -14,6 +14,7 @@ import (
 	"crypto/sha1"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"sort"
 	"strconv"
@@ -210,6 +211,32 @@ func (s *Session) SetDHCPPending(pending bool) error {
 		return nil
 	}
 	s.st.DHCPPending = pending
+	st := s.st.clone()
+	s.mu.Unlock()
+	if s.store != nil {
+		return s.store.Save(st)
+	}
+	return nil
+}
+
+// AppliedLayout is the port layout the applied push was last applied or
+// reconciled under (State.AppliedLayout); nil when none was recorded.
+func (s *Session) AppliedLayout() map[int]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.st.AppliedLayout)
+}
+
+// SetAppliedLayout records, and persists when it changed, the port layout
+// the applied push was applied or reconciled under. Nothing is recorded
+// while no push is applied.
+func (s *Session) SetAppliedLayout(layout map[int]string) error {
+	s.mu.Lock()
+	if s.st.SystemCfg == "" || maps.Equal(s.st.AppliedLayout, layout) {
+		s.mu.Unlock()
+		return nil
+	}
+	s.st.AppliedLayout = maps.Clone(layout)
 	st := s.st.clone()
 	s.mu.Unlock()
 	if s.store != nil {
@@ -642,6 +669,7 @@ func (s *Session) applyCmd(now time.Time, r informResponse) []inform.Effect {
 		// applied push every cycle). The next adoption's first push is a
 		// first push again.
 		s.st.SystemCfg, s.st.PendingSystemCfg, s.st.PendingCfgVersion = "", "", ""
+		s.st.AppliedLayout = nil
 		return []inform.Effect{{Kind: inform.EffectFactoryReset}}
 	case "reboot":
 		s.bootTime = now
