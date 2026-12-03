@@ -222,6 +222,20 @@ existing `target/sonic-*.bin`. Move aside the changed package's `.deb` under
 use a package's clean target: it walks the bookworm phase again and rebuilt
 unrelated packages (libswsscommon) for an hour before it was stopped.
 
+Even so, a broadcom resume after `configure` rebuilds most of the image, the
+kernel and GRUB included: 2-2.5 h on a 16-core build VM (2026-11-16 and 2026-12-02). GRUB's
+build runs its own test suite. Its `grub_cmd_sleep` test times a sleep, and it
+failed the 2026-12-02 image stage after 95 min while other test runs had the VM
+at load 16. The same `RESUME=1` on an idle VM passed. Run nothing else heavy on
+the build VM during an image stage.
+
+To check what went into an image, unpack the `.bin`. It is a shell header, then a
+tar after the `exit_marker` line (`sed -e '1,/^exit_marker$/d'`), holding
+`installer/fs.zip`. That zip holds `fs.squashfs` (the host's files, with
+`usr/share/sonic/device/<platform>/`), `dockerfs.tar.gz` (the containers' layers,
+under `overlay2/*/diff/`) and `platform.tar.gz` (the platform `.deb`s, installed
+at first boot). The bookworm slave has `unsquashfs` and `dpkg-deb`.
+
 ## How long
 
 Estimated, not yet measured (the first run's `durations` file replaces this):
