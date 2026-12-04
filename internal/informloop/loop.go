@@ -263,6 +263,20 @@ type Loop struct {
 	freshPorts   map[int]string // port -> interface name, for the log
 	freshWarned  map[int]bool
 	layoutByPort map[int]string
+	// storedHeld are the ports the push stored in device.json is held from
+	// (port -> its identity now, for the log): their identity differs from
+	// the one the push was applied under (State.AppliedLayout), so its
+	// config for them was written for another occupant (stored.go). Set at
+	// the start; cleared by the controller's next push, a port by a return
+	// to its old identity.
+	storedHeld map[int]string
+	// storedUnder is the layout the stored push was applied under, as read
+	// at the start (device.json, else layout.json): the held ports' baseline.
+	storedUnder map[int]string
+	// storedPendingVer is the cfgversion of a push that was pending in
+	// device.json at the start ("" for none): held like the applied one.
+	// Any other version is the controller's next push.
+	storedPendingVer string
 	// layoutSaveErr is the last error saving the layout record (layout.go),
 	// to log on change only.
 	layoutSaveErr string
@@ -355,6 +369,7 @@ func New(desc inform.Descriptor, sess *device.Session, cfg Config) (*Loop, error
 	// the first collect is compared with it (or with the previous run's
 	// record), not taken as the baseline itself.
 	l.seedLayout(sess.Snapshot())
+	l.seedStoredHold(sess.Snapshot())
 	if snap := sess.Snapshot(); snap != nil {
 		sess.SetSnapshot(l.learn.apply(l.withChildren(snap)))
 	}
@@ -563,6 +578,7 @@ func (l *Loop) informOnce(ctx context.Context) {
 				l.freshPorts, l.freshWarned = nil, nil
 				l.saveLayout()
 			}
+			l.storedHeld = nil // the stored push went with it
 			if missed {
 				lines = append(lines, "forgotten (the setdefault missed), factory reset, back to PENDING")
 			} else {
@@ -799,12 +815,13 @@ func (l *Loop) reconcile(ctx context.Context) {
 	l.applyNUT(text)
 	l.installSSHKeys(cctx, text)
 	l.applyAddress(cctx, "", text)
-	desired := l.withholdFreshPorts(text, l.desiredPorts(text))
+	desired := l.withholdFreshPorts(text, l.withholdStoredPorts(l.desiredPorts(text)))
 	changed, err := l.applyPorts(cctx, desired)
 	if err != nil {
 		l.cfg.Logger.Printf("[%s] reconcile system_cfg %s: %v", l.desc.MAC, ver, err)
 		return
 	}
+	l.noteAppliedLayout()
 	if changed > 0 || !l.reconciledOnce {
 		l.cfg.Logger.Printf("[%s] reconciled system_cfg %s: %d of %d ports changed", l.desc.MAC, ver, changed, len(desired))
 	}
@@ -1479,6 +1496,12 @@ func (l *Loop) applyPending(ctx context.Context) bool {
 	}
 
 	desired := l.desiredPorts(text)
+	stored := ver == l.storedPendingVer
+	if stored {
+		// Stored before the start, like the applied push: held from the
+		// ports whose occupant changed since.
+		desired = l.withholdStoredPorts(desired)
+	}
 	if held := l.holdInitialPush(ver, text, desired); held {
 		return true
 	}
@@ -1504,6 +1527,10 @@ func (l *Loop) applyPending(ctx context.Context) bool {
 	if err := l.session.MarkApplied(ver); err != nil {
 		l.cfg.Logger.Printf("[%s] persist state: %v", l.desc.MAC, err)
 	}
+	if !stored {
+		l.releaseStoredHold(ver)
+	}
+	l.noteAppliedLayout()
 	return true
 }
 

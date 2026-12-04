@@ -166,7 +166,12 @@ one (the controller's config matching does, or
 A driver's `Start` and first `Collect` must report an unchanged port's
 `IfName` and `Interfaces` the same way. A layout change inside provision's
 10 s spacing is provisioned when the spacing ends (`main.go`
-`layoutChanged`), not dropped.
+`layoutChanged`), not dropped. Since 2026-12-03 the push stored in
+`device.json` carries the layout it was applied under (`applied_layout`;
+`layout.json`'s ports for an older file), and a start holds that push from
+every port whose occupant changed since, until the controller's next push
+(`internal/informloop/stored.go`; a renumbering build had re-applied it in
+the old numbering, `docs/drivers/breakout.md` §16.17, §16.20).
 **Since 2026-11-18 the Arista runs its own bridge too**
 (`options.transport: local`: eAPI over the switch's unix socket, a static
 binary on `/mnt/flash/disunified` run by EOS's `daemon` block, the reply

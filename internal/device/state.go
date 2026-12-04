@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 )
@@ -51,11 +52,21 @@ type State struct {
 	// the same keys. Kept so that the loop asks again, across a restart
 	// too, until the write succeeds or a static setting replaces it.
 	DHCPPending bool `json:"dhcp_pending,omitempty"`
+
+	// AppliedLayout is the port layout the push in SystemCfg was last
+	// applied or reconciled under: each port's identity (the loop's
+	// portIdentities: interface name plus the interfaces behind it). At the
+	// start the loop holds that push from every port whose identity has
+	// changed since (a renumbering, a guest moved while stopped), until the
+	// controller's next push (docs/drivers/breakout.md 16.20). Dropped with
+	// the push; absent in a state file written before 2026-12-03.
+	AppliedLayout map[int]string `json:"applied_layout,omitempty"`
 }
 
 func (st State) clone() State {
 	c := st
 	c.BlockedSTA = append([]string(nil), st.BlockedSTA...)
+	c.AppliedLayout = maps.Clone(st.AppliedLayout)
 	if st.Provisioned != nil {
 		c.Provisioned = make(map[string]json.RawMessage, len(st.Provisioned))
 		for k, v := range st.Provisioned {
@@ -70,7 +81,8 @@ func (st State) equal(o State) bool {
 		st.UseAESGCM != o.UseAESGCM || st.InformURL != o.InformURL || len(st.Provisioned) != len(o.Provisioned) ||
 		st.SystemCfg != o.SystemCfg || st.PendingCfgVersion != o.PendingCfgVersion || st.PendingSystemCfg != o.PendingSystemCfg ||
 		st.Firmware != o.Firmware || st.FirmwareBase != o.FirmwareBase ||
-		st.BlockedSTAKnown != o.BlockedSTAKnown || !equalStrings(st.BlockedSTA, o.BlockedSTA) {
+		st.BlockedSTAKnown != o.BlockedSTAKnown || !equalStrings(st.BlockedSTA, o.BlockedSTA) ||
+		!maps.Equal(st.AppliedLayout, o.AppliedLayout) {
 		return false
 	}
 	for k, v := range st.Provisioned {

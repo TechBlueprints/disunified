@@ -28,8 +28,11 @@ DX010's cage 3. The Arista parent is fixture-tested only.
   1..N, this driver alone maps them, and the uplink is fixed to the cable
   (`Snapshot.UplinkFixed`). A change of this numbering renumbers every
   lane switch's ports under the controller's stored overrides: move them
-  through the API with the bridge stopped, and keep the push stored in
-  `device.json` from being re-applied in the old numbering at the start.
+  through the API with the bridge stopped. Since 2026-12-03 the loop holds
+  the push stored in `device.json` from every renumbered port at the start,
+  until the controller's next push (`breakout.md` §16.20); a state file
+  from before that build has no `applied_layout`, so that build's first
+  start holds only if `layout.json` is kept.
 - **A `setdefault` drops the stored push** (`device.Session`, every driver):
   a forgotten device stops reconciling, and its next adoption's first push
   is held as a first push again. Without it a forgotten lane switch tried to

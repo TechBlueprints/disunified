@@ -163,7 +163,12 @@ Create `internal/drivers/<name>/` with:
   each collect with the one before, the first of a run with the previous
   run's record (`layout.json` in the state directory) or else with the
   startup snapshot, so a driver's `Start` and its first `Collect` must
-  report an unchanged port the same way. The hold plans before `EnsureVLANs` runs: a
+  report an unchanged port the same way. A start also holds the push
+  stored in `device.json` from every port whose identity differs from the
+  one that push was applied under, until the controller's next push: a
+  build that changes a port's number or identity for the same occupant
+  costs those ports their reconcile until then (`docs/drivers/breakout.md`
+  §16.20). The hold plans before `EnsureVLANs` runs: a
   plan that reads the VLANs the device has (Allow All as its VLAN list, a
   membership of a missing VLAN skipped) must also implement
   `devicemodel.VLANPlanner`, planning with the push's VLANs as if they

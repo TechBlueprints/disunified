@@ -300,7 +300,7 @@ func TestForgetArrivesAsSetdefault(t *testing.T) {
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		t.Fatal(err)
 	}
-	st := State{Key: "0123456789abcdef0123456789abcdef", Adopted: true, UseAESGCM: true, CfgVersion: "c09c23495493524e", SystemCfg: "switch.port.1.name=x\n", PendingCfgVersion: "1", PendingSystemCfg: "switch.port.1.name=y\n"}
+	st := State{Key: "0123456789abcdef0123456789abcdef", Adopted: true, UseAESGCM: true, CfgVersion: "c09c23495493524e", SystemCfg: "switch.port.1.name=x\n", PendingCfgVersion: "1", PendingSystemCfg: "switch.port.1.name=y\n", AppliedLayout: map[int]string{1: "Ethernet0/Ethernet0"}}
 	s := NewSession(testDesc(), "http://192.0.2.1:8080/inform", st, nil, time.Now())
 	effects := s.Apply(time.Now(), rec.Payload)
 	if len(effects) != 1 || effects[0].Kind != inform.EffectFactoryReset {
@@ -314,5 +314,38 @@ func TestForgetArrivesAsSetdefault(t *testing.T) {
 	}
 	if _, _, ok := s.Pending(); ok {
 		t.Error("the pending push survived the forget")
+	}
+	if s.AppliedLayout() != nil {
+		t.Error("the layout the push was applied under survived the forget")
+	}
+}
+
+// The layout a push was applied under (the loop's port identities) is kept
+// with the push in the state file, written only when it changes, and never
+// without a push.
+func TestAppliedLayoutPersisted(t *testing.T) {
+	store := &Store{Path: filepath.Join(t.TempDir(), "device.json")}
+	s := NewSession(testDesc(), "http://192.0.2.1:8080/inform", State{Key: "0123456789abcdef0123456789abcdef", Adopted: true}, store, time.Now())
+	layout := map[int]string{1: "Ethernet0/Ethernet0", 2: "Ethernet4/Ethernet4"}
+	if err := s.SetAppliedLayout(layout); err != nil {
+		t.Fatal(err)
+	}
+	if s.AppliedLayout() != nil {
+		t.Error("a layout was recorded with no push applied")
+	}
+	s = NewSession(testDesc(), "http://192.0.2.1:8080/inform", State{Key: "0123456789abcdef0123456789abcdef", Adopted: true, CfgVersion: "1", SystemCfg: "switch.port.1.name=x\n"}, store, time.Now())
+	if err := s.SetAppliedLayout(layout); err != nil {
+		t.Fatal(err)
+	}
+	layout[2] = "changed by the caller"
+	st, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.AppliedLayout[1] != "Ethernet0/Ethernet0" || st.AppliedLayout[2] != "Ethernet4/Ethernet4" {
+		t.Errorf("state file's applied layout %v", st.AppliedLayout)
+	}
+	if got := s.AppliedLayout(); got[2] != "Ethernet4/Ethernet4" {
+		t.Errorf("the session kept the caller's map: %v", got)
 	}
 }

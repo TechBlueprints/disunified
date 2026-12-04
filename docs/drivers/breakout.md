@@ -2355,6 +2355,7 @@ API (`Ethernet50/1..4` on ports 2-5). A renumbering deploy must keep the
 stored push from being reconciled under the new numbers (renumber it in
 `device.json`, or clear it while the bridge is stopped so the controller's
 next push is the first), and check the port names in the controller after.
+Since 2026-12-03 the loop does the first part itself (§16.20).
 End state, both parents: the cable on port 1 with the uplink mark, leg N
 on port N+1, the controller's names `Eth20/N`, `Eth22/N`, `Ethernet50/N`
 on ports N+1, no lane descriptions; cage 20's aggregate on ports 2-4
@@ -2501,3 +2502,116 @@ write. That is the 120 s TTL plus each switch's next inform. Both
 parents, all three lane switches and the neighbours stayed connected, and
 the DX010 kept its uplink on its real port. The trap itself (a lane
 cabled into an upstream switch, then pulled) has not been replayed.
+
+### 16.20 The stored push is held from a renumbered port (both parents, built 2026-12-03)
+
+**The fault (§16.17).** A start reconciles the push stored in `device.json`
+before the controller's next push: a device that lost its config while the
+bridge was down gets it back (CLAUDE.md §3). After the build that made the
+cable port 1, that push was still in the old numbering, and the first
+reconcile wrote it onto the new ports: on the DX010 two lanes left
+`PortChannel2001` and the lanes took shifted descriptions; on the Arista
+the naming step then read those descriptions into the controller's port
+names. The fresh-port baseline (`layout.json`, CLAUDE.md §1) did not stop
+it: that comparison runs at the first collect, after the start's reconcile,
+and on the DX010 `layout.json` had been set aside so that the moved
+overrides would not be withheld.
+
+**What the loop does now** (`internal/informloop/stored.go`).
+
+- Every apply and every reconcile of a push records the layout it ran
+  under: each port's identity (`portIdentities`: the interface name and the
+  interfaces behind it), in `device.json` as `applied_layout`, written only
+  when it changes. A `setdefault` drops it with the push.
+- At the start the loop compares the startup snapshot with that record. A
+  state file written before this build has none; the previous run's
+  `layout.json` ports stand in for it, since every reconcile of that run
+  applied the push under them. With neither there is nothing to compare,
+  and the start behaves as before.
+- A port whose identity differs is held from the stored push: the push's
+  config for it was written for another occupant. In a renumbering every
+  port differs (the cable's identity has no lanes behind it, so it differs
+  from lane 1's at port 1). A push that was still pending in `device.json`
+  at the start (received, not yet applied) is held the same way; a push
+  with any other cfgversion is the controller's next one.
+- The hold ends for every port when the controller's next push is applied,
+  through the usual path: the first-push hold (only before any push was
+  applied, so never here) and the fresh-port withholding apply to it as to
+  any push. It ends for one port when that port's identity is back to the
+  recorded one. While a port is held, the record keeps its old identity, so
+  a restart before the next push holds it again.
+- Only the port writes are held. The push's VLANs, address, NTP, syslog,
+  SSH keys and the other device-wide settings do not depend on a port's
+  number and are applied as before. A power device's outlets are not
+  covered: no driver renumbers them.
+- Without a `Planner` the held ports are still left out: the push was
+  written for another occupant whether or not it would change anything
+  (fail closed).
+
+**Where this departs from the register's proposal**, which held the whole
+stored push while the layout differed: the hold is per port. A Proxmox
+guest that moved while its node's bridge was stopped would otherwise stop
+the reconcile of every other port on that node until a push that may not
+come for days (the controller pushes only when its config changes). Per
+port, the held set is the ports whose occupant changed, which in a
+renumbering is all of them.
+
+**The naming step cannot copy a description the bridge wrote from the
+stored push.** A lane's description comes only from a push's name for that
+port (`desiredPorts`: a name that is not one of the port's defaults), and
+held ports get no write from the stored push. A description already on a
+lane was written under its own lane's controller name, whatever the number,
+so the naming step moves that name with the lane. The provision code is
+unchanged. The exception is a device that a build without this change has
+already written over, as on 2026-11-25: its names are put back by hand.
+
+**Tests** (`internal/informloop/replay_lane_renumber_test.go`), on real
+captures. The build before fa3bf0c reported the same ports at other indexes
+(that commit changed `portOf` alone), so its layout is the current one
+renumbered back (`preRenumberLayout`, the inverse of `lanePorts`).
+
+- `TestReplayLaneRenumberHoldsStoredPush`, sonic: cage 3 of the DX010
+  (`collect-split-dac.txt`) with the controller's seeded push as recorded
+  on 2026-11-16 (`Eth3/N` on port N, the cable `Eth3` on port 5), and the
+  state as the Arista's lane switch had it: an older `device.json`, with
+  `layout.json` kept. The start writes nothing to a lane, each lane's name
+  is still one of its defaults, and a later recorded push (renumbered, as
+  the controller sent it once the overrides had moved) is applied and ends
+  the hold.
+- `TestReplayAristaLaneRenumberHoldsStoredAggregate`, arista-eos: cage 54
+  with the Flex XG aggregate push in the old numbering, the state as the
+  DX010's lane switches would have had it with this build
+  (`applied_layout` in `device.json`, `layout.json` set aside). The start
+  writes nothing. The renumbered push then writes the batch of §7b
+  (`aristaFlexXGBatch`), and a restart with the record written holds
+  nothing and writes nothing.
+- `TestReplayLaneUnchangedLayoutAppliesStoredPush`, sonic cage 2: with the
+  layout unchanged, a start still writes the stored aggregate to lanes
+  that lack it.
+- `internal/device`: the record persists, is never kept without a push, and
+  goes with a Forget.
+
+On `main` (d70686e) the first two fail as the live run did: the sonic start
+writes `description 'Eth3/2'` on `Ethernet8` (lane 1), and every lane's name
+would go to the controller shifted by one. The Arista start writes channel
+group 1541 on `Ethernet54/1-3`, and the controller's push then has to move
+it. The third passes on `main` too.
+
+**A renumbering deploy, from now on.** Move the overrides through the API
+with the bridge stopped, as before; the stored push no longer needs
+clearing. `layout.json` still decides the fresh-port withholding. Kept,
+every renumbered port is fresh, and the controller's next push is withheld
+from a port it would change until it matches. Set aside, that push goes
+through, and the stored push is still held through `applied_layout`. A
+state file written before this build has no `applied_layout`, so that
+build's first start is protected only while `layout.json` is kept.
+
+**Not covered.** The hold lasts until the controller pushes: a renumbering
+whose overrides were not moved gets no push, and its ports get no
+reconcile until a save in the UI or a force-provision. A stop in the one
+inform interval between a controller-asked split and the next reconcile
+leaves the record a split behind, and that cage's port is held from the
+stored push until the next push.
+
+**Not run live.** Nothing ran on a device or the controller: the change
+is proven by the replays above, built from committed captures.

@@ -126,15 +126,28 @@ type recordedPush struct {
 }
 
 // laneSwitchPushes are the setparam replies with a system_cfg in a
-// recorded reply log, in order.
+// recorded reply log, in order, renumbered to the lane switch's ports since
+// 2026-11-25 (lanePorts).
 func laneSwitchPushes(t *testing.T, file string) []recordedPush {
+	t.Helper()
+	return lanePushesNumbered(t, file, lanePorts)
+}
+
+// laneSwitchPushesAsRecorded are the same pushes in the numbering they were
+// recorded in, the one before 2026-11-25 (the cable port 5, lane N port N).
+func laneSwitchPushesAsRecorded(t *testing.T, file string) []recordedPush {
+	t.Helper()
+	return lanePushesNumbered(t, file, func(s string) string { return s })
+}
+
+func lanePushesNumbered(t *testing.T, file string, renumber func(string) string) []recordedPush {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "fixtures", "controller-11.0.99", file))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out []recordedPush
-	for _, line := range strings.Split(strings.TrimSpace(lanePorts(string(raw))), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(renumber(string(raw))), "\n") {
 		var rec struct {
 			Payload json.RawMessage `json:"payload"`
 		}
