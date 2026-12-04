@@ -18,7 +18,9 @@ case "${1:-}" in
     exit 0
     ;;
 esac
-if [ -f "$L2D" ]; then
+# An older l2d (a bridge rolled back) has no --leave and would run as a
+# second daemon until the timeout: only an l2d that has it is run.
+if [ -f "$L2D" ] && grep -q "^def leave_main" "$L2D"; then
     timeout 20 "$PY" "$L2D" --leave reboot </dev/null >/dev/null 2>&1
 fi
 exit 0

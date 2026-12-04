@@ -20,7 +20,9 @@ PartOf=swss.service syncd.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/true
-ExecStop=/usr/bin/python3 /usr/local/sbin/disunified-l2d --leave stop
+# only an l2d that has --leave (an older one, after a rollback, would run as a
+# second daemon until the timeout)
+ExecStop=/bin/sh -c 'grep -q "^def leave_main" /usr/local/sbin/disunified-l2d && exec /usr/bin/python3 /usr/local/sbin/disunified-l2d --leave stop; exit 0'
 TimeoutStopSec=20
 
 [Install]

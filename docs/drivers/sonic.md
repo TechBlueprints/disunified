@@ -13420,7 +13420,10 @@ installed with l2d's files and reported by `collect.py`'s `l2d` section
 state, swss's and syncd's, the marker), so a new image, which loses them
 with l2d, gets them again at the first reconcile. A changed unit file is
 `reenable`d (a plain `enable` keeps an old `[Install]` link), never
-restarted: its stop is the leave.
+restarted: its stop is the leave. Both hooks run l2d only if it has
+`leave_main`: an older l2d (a bridge rolled back, which leaves the hooks in
+place) would take `--leave` for no option and run as a second daemon until
+the timeout.
 
 #### 11.47.2 Facts that cost time on the lab VS
 

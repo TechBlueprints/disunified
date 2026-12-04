@@ -279,7 +279,15 @@ func TestLeavePreCheck(t *testing.T) {
 	if got := run(); got != "" {
 		t.Errorf("l2d absent: ran %q", got)
 	}
-	if err := os.WriteFile(l2dFile, []byte("# l2d\n"), 0o755); err != nil {
+	// an l2d from before the leave (a rolled-back bridge) would run as a
+	// second daemon: not run
+	if err := os.WriteFile(l2dFile, []byte("# l2d\ndef teardown():\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(); got != "" {
+		t.Errorf("an l2d without --leave: ran %q", got)
+	}
+	if err := os.WriteFile(l2dFile, []byte("# l2d\ndef leave_main(why):\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if got := run(); got != l2dFile+" --leave reboot" {
