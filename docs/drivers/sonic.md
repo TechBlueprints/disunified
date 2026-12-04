@@ -13535,7 +13535,15 @@ the reboot that looped. From one wired host the gateway missed pings for
 2 s twice during the handover (5 and 10 s after the request) and for 5 s at
 38 s; the last has no matching line in any log and is not explained.
 
-Check 3, the reboot with the ring closed, has not been run.
+Check 3, the reboot with the ring closed, ran the same night (the plain
+redundant leg enabled at its far end; seconds after the reboot request):
+the leave at 5.6, the cabled host's interfaces down at 6.0 and the gateway's
+two ports "Link is Down" at 7.8, the next root elected by the first
+neighbours at 12.6 and by the rest at 20.7, once. No "own address as source
+address" line anywhere in the LAN and no ping to the gateway lost while the
+switch was down. **The way down holds with the ring closed.** The way back
+up in that boot was not clean, for another reason: the plain leg, linked and
+silent while the gate waited, is §11.48.
 
 ### 11.48 The plain ports join after spanning tree speaks (the join, 2026-12-04)
 

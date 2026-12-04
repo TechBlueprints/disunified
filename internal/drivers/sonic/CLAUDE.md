@@ -1247,7 +1247,8 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   `docs/drivers/sonic.md` §11.47, 2026-12-03; proven on the lab VS, and on the DX010
   2026-12-04 with the plain redundant leg off: the far ends lost link at the
   leave, 1.25 s before syncd's stop, and stayed down until the next boot,
-  §11.47.4; a reboot with the ring closed not yet run).** A reboot's
+  §11.47.4; and with the ring closed the same night: no loop, the root
+  handed over once).** A reboot's
   `syncd_request_shutdown --cold` detaches the chip with its ports up some
   50 s before the board resets; on 2026-12-04 the LAN looped through the
   silent switch. `disunified-l2d --leave` writes APPL_DB `admin_status down`
