@@ -32,7 +32,7 @@ type plainPort struct {
 }
 
 var (
-	plainLine   = regexp.MustCompile(`(?m)^PLAIN (\S+) early=(\S+) first=(\S+) bpdu=(\S+)$`)
+	plainLine   = regexp.MustCompile(`(?m)^PLAIN (\S+) early=(\S+) first=(\S+) bpdu=(\S+) `)
 	joinRelease = regexp.MustCompile(`(?m)^LOG (?:WARNING )?(\S+) join: (\d+) plain ports held (\S+) s, released \((.*)\): (\d+) back up(.*)$`)
 	joinTake    = regexp.MustCompile(`(?m)^LOG (\S+) join: (\d+) plain ports down in the chip until spanning tree speaks on them \((\d+) had link already`)
 )
@@ -138,7 +138,7 @@ func TestL2dJoinHoldsPlainPortsUntilTheAggregatesSettle(t *testing.T) {
 	if m == nil || m[2] != "33" || m[3] != "0" {
 		t.Errorf("want the hold of 33 plain ports, none linked, at l2d's first pass:\n%s", out)
 	}
-	if !strings.Contains(out, "join: admin_status rewritten for ") {
+	if !strings.Contains(out, "join: admin_status set up again (") {
 		t.Errorf("portmgrd's copy was not undone (the model's portmgrd wrote nothing?):\n%s", out)
 	}
 	e := joinReleased(t, out)
@@ -281,5 +281,63 @@ func TestL2dJoinNotWithoutTheGate(t *testing.T) {
 		if p.first < 0 {
 			t.Errorf("loop protection alone: %s never linked", p.name)
 		}
+	}
+}
+
+// orchagent takes the ports' admin writes 40 s late (busy, as at the
+// DX010's boots): the plain ports link before the hold reaches the chip.
+// The gate then waits for every held port to read admin down in ASIC_DB, so
+// mstpd starts with them dark, and each one's next link hears mstpd at its
+// link-up. Mutation: a gate that does not wait starts mstpd while they are
+// linked and silent.
+func TestL2dJoinGateWaitsForTheHoldInTheChip(t *testing.T) {
+	check := func(sc string) []string {
+		out := runL2dGate(t, sc)
+		r := parseGate(t, out)
+		var f []string
+		for _, m := range regexp.MustCompile(`(?m)^PLAIN (\S+) early=\S+ first=\S+ bpdu=(\S+) attook=(\S+) after=(\S+)$`).FindAllStringSubmatch(out, -1) {
+			if m[3] != "down" {
+				f = append(f, fmt.Sprintf("%s linked when mstpd took Bridge at %.2f s", m[1], r.addbridge))
+			}
+			if after, bpdu := gateNum(m[4]), gateNum(m[2]); after < 0 || bpdu < 0 || bpdu-after > 1.0 {
+				f = append(f, fmt.Sprintf("%s: carrier after mstpd's start at %s, first BPDU at %s", m[1], m[4], m[2]))
+			}
+		}
+		if !strings.Contains(out, "MARKER none") {
+			f = append(f, "the marker outlived the run")
+		}
+		if sc == "slowport" && !strings.Contains(out, "still waiting for the chip after 30 s: the join's ports not yet down in the chip: ") {
+			f = append(f, "the gate's wait does not name the held ports")
+		}
+		return f
+	}
+	if f := check("slowport"); len(f) > 0 {
+		t.Errorf("%s", strings.Join(f, "\n"))
+	}
+	if f := check("slowport-nowait"); len(f) == 0 {
+		t.Errorf("a gate that does not wait for the hold passes; the check tests nothing")
+	}
+}
+
+// A swss restart as the lab VS ran it: the leave first, the far ends still
+// there, the new orchagent bringing the ports up from CONFIG_DB at once, and
+// vlanmgrd's new Bridge 4 s after APPL_DB's PortInitDone. The join taken
+// when the leave ends holds the plain ports into the new gate. Mutation: a
+// hold released by the rule while mstpd still held the old Bridge (the
+// lab's first run: "no aggregate has link", the plain ports up and silent
+// for 4 s until the gate) fails.
+func TestL2dJoinAcrossASwssRestartsLeave(t *testing.T) {
+	out := runL2dGate(t, "swss-leave")
+	r := parseGate(t, out)
+	if f := joinFaults(r, plainPorts(t, out)); len(f) > 0 {
+		t.Errorf("%s\n%s", strings.Join(f, "\n"), out)
+	}
+	if !strings.Contains(out, "leave over (syncd started again since the leave (stop)): 0 ports back") {
+		t.Errorf("the leave's end brought ports up instead of leaving them to the join:\n%s", out)
+	}
+	out = runL2dGate(t, "swss-leave-old")
+	r = parseGate(t, out)
+	if len(joinFaults(r, plainPorts(t, out))) == 0 {
+		t.Errorf("the hold released before the gate passes; the check tests nothing:\n%s", out)
 	}
 }

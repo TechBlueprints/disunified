@@ -32,7 +32,10 @@
 #   mstpd), and a non-edge port's learning or forwarding reaches the chip
 #   only once its chip objects have been complete for SETTLE seconds (the
 #   settle guard; 11.46). A blocking or disabled state goes at once, as
-#   does an edge port's forwarding;
+#   does an edge port's forwarding. Meanwhile the plain ports (bridge ports
+#   outside an aggregate) are down in the chip, from before the gate begins
+#   until the aggregates have settled, so no far end sees a linked port that
+#   says nothing (the join; 11.48);
 # - deleting a VLAN removes its instance with every STP port in it, so each
 #   VLAN has its own instance (instance id = VLAN id) and the others keep
 #   theirs;
@@ -182,9 +185,11 @@ RETIRE_HOLD = 60.0  # seconds an id is kept while the chip shows no instance no 
 # and starts mstpd only once ASIC_DB holds, for every linked port, its
 # bridge port, its VLAN members and (an aggregate) every member teamd
 # selected enabled, with the VLANs in their own instances, every STP port
-# written and the BPDU trap -- the whole picture unchanged for GATE_QUIET
-# seconds. After GATE_MAX it starts anyway (logged at ERR) and the settle
-# guard keeps the incomplete ports blocking in the chip.
+# written and the BPDU trap, and every port the join holds admin down (11.48:
+# the plain ports, dark until mstpd speaks on them) -- the whole picture
+# unchanged for GATE_QUIET seconds. After GATE_MAX it starts anyway (logged
+# at ERR) and the settle guard keeps the incomplete ports blocking in the
+# chip.
 GATE_QUIET = 2.0
 GATE_MAX = 120.0
 GATE_NOTE = 30.0  # seconds between the gate's "still waiting" lines
@@ -198,7 +203,12 @@ HELD_POLL = 0.5  # seconds between ASIC_DB reads while a port is held
 # port (a front-panel bridge port that is not an aggregate's member) is down
 # in the chip, so no far end sees a linked port that says nothing (one took
 # it for an edge port, opened it, and re-synced for about 50 s when the
-# root's first BPDU came). Released once mstpd runs and every linked
+# root's first BPDU came). Taken as soon as APPL_DB has PortInitDone (at a
+# boot, before vlanmgrd's Bridge; after a swss restart's leave, before the
+# new Bridge's gate), kept against portmgrd's copies of CONFIG_DB's admin
+# state (a poll of the producer's queue every JOIN_POLL, and APPL_DB
+# PORT_TABLE subscribed), and the gate opens only once ASIC_DB has every
+# held port admin down. Released once mstpd runs and every linked
 # aggregate has settled (forwarding in the chip, or Alternate/Backup in
 # mstpd) for JOIN_MARGIN -- the switches behind the aggregates then know
 # the root before a plain leg links -- at once with no linked aggregate,
@@ -1041,6 +1051,9 @@ class L2d(object):
         self.bpdu_held = {}  # bridge port BPDU guard holds down -> since (UTC)
         self.bpdu_stale = {}  # released port -> its state_changes at the release
         self.fdb_sub = None
+        self.port_sub = None  # APPL_DB PORT_TABLE as orchagent takes it: the join's watch (11.48)
+        self.port_sel = None
+        self.join_again = set()  # held ports join_watch put down again, logged at the next poll
         self.nl = None
         self.storm = StormWatch(self.db)  # storm detection (11.21): self.storm.tick() in main
         self.dhcp = DhcpRate(self.db)  # the DHCP rate detector (its own class)
@@ -1184,6 +1197,12 @@ class L2d(object):
             missing.append("no STP state written for %s" % ",".join(unwritten))
         if chip.stp_ports < len(self.written):
             missing.append("the chip holding %d of %d STP ports" % (chip.stp_ports, len(self.written)))
+        if self.join is not None:
+            # mstpd's first BPDU must find every held port dark in the chip
+            # (11.48): a busy orchagent takes the hold's writes late
+            lit = [p for p in self.join["ports"] if asic_admin(self.db, chip.oid, p) != "false"]
+            if lit:
+                missing.append("the join's ports not yet down in the chip: %s" % names(lit))
         counts = chip.counts()
         ready = tuple(p for p in up if p in self.ports and p not in self.chip_missing)
         return not missing, missing, (tuple(up), ready, tuple(counts.values())), counts
@@ -2135,6 +2154,48 @@ class L2d(object):
         if new and len(new) != len(ports):
             log("join: %s added to the hold" % names(new))
 
+    def join_early(self):
+        """While main() waits for the Bridge (a boot: vlanmgrd makes it seconds
+        after the ports are up): the hold taken as soon as orchagent has the
+        ports, and kept, so a far end's link lasts as little as it can. No
+        Bridge means no mstpd holds one: the gate will begin."""
+        if not self.conf["stp"]["enabled"]:
+            return
+        if self.join is None or not self.join_seen:
+            self.join_take()
+        else:
+            self.join_reassert()
+
+    def join_watch(self, wait=0.0):
+        """APPL_DB PORT_TABLE's rows as orchagent takes them (the consumer
+        writes the row as it pops it): a held port's admin state up again
+        (portmgrd's copy of CONFIG_DB, which orchagent took before the
+        poll's look at the queue) goes down at once, not a JOIN_POLL later.
+        Drains the subscription whether a hold lasts or not; `wait` (seconds)
+        for the first event (main()'s wait for the Bridge), popped at once (a
+        Select hands an event out once)."""
+        if self.port_sub is None:
+            if wait:
+                time.sleep(wait)
+            return
+        held = set(self.join["ports"]) if self.join is not None else set()
+        while True:
+            state, _ = self.port_sel.select(int(wait * 1000))
+            wait = 0.0
+            if state != sw.Select.OBJECT:
+                break
+            key, op, fvs = self.port_sub.pop()
+            if key == "PortInitDone" and op == "SET" and os.path.exists(LEAVE_MARK):
+                # swss rebuilt APPL_DB after a leave: the next pass ends the
+                # leave and takes the join now, not up to SYNC seconds later
+                # (the new orchagent brings the ports up from CONFIG_DB)
+                self.resync = True
+            if key in held and op == "SET" and dict(fvs).get("admin_status", "down") != "down" and \
+                    self.db.hgetall(self.db.appl, "_PORT_TABLE:" + key).get("admin_status") != "down":
+                # (an oper_status change before orchagent took the down already queued says nothing)
+                put(self.db.ifport_pst, key, [("admin_status", "down")])
+                self.join_again.add(key)
+
     def join_reassert(self):
         """portmgrd copies CONFIG_DB's admin state into APPL_DB whenever a
         port's row is written (at a boot, for every port): a held port's
@@ -2149,8 +2210,12 @@ class L2d(object):
             if queued != "down":
                 put(self.db.ifport_pst, p, [("admin_status", "down")])
                 again.append(p)
-        if again:
-            log("join: admin_status rewritten for %s: down again" % names(again))
+        taken = sorted(self.join_again - set(again), key=port_key)
+        self.join_again.clear()
+        if again or taken:
+            log("join: admin_status set up again (%s): down again" % "; ".join(
+                ([("%s queued or taken by the last look" % names(again))] if again else []) +
+                ([("%s taken by orchagent, seen at once" % names(taken))] if taken else [])))
 
     def agg_settled(self, p):
         """An aggregate spanning tree has placed: forwarding in the chip, or
@@ -2201,10 +2266,15 @@ class L2d(object):
             self.join_end("held %.0f s, the most a join holds (mstpd %s)" % (
                 now - j["t0"], "running" if self.stp_on else "not running"), syslog.LOG_WARNING)
             return
-        if self.stp_on and self.gate is None:
-            if not j.get("started"):  # adopted, the marker without a start: count from now
-                j["started"] = now
-                write_join(j)
+        if self.stp_on and self.gate is None and not j.get("started"):
+            # taken ahead of a gate that has not begun: a swss restart's leave
+            # ended (the new Bridge comes seconds after the ports) while mstpd
+            # still holds the old Bridge. Kept until the gate begins; JOIN_MAX
+            # without one (no new Bridge after all) ends it
+            if now - j["t0"] >= JOIN_MAX:
+                self.join_end("no gate began within %.0f s of the hold" % (now - j["t0"]), syslog.LOG_WARNING)
+                return
+        elif self.stp_on and self.gate is None:
             why = self.join_ready(now)
             if why:
                 self.join_end(why)
@@ -2500,9 +2570,14 @@ class L2d(object):
         syslog.openlog("disunified-l2d", syslog.LOG_PID, syslog.LOG_DAEMON)
         signal.signal(signal.SIGHUP, lambda *_: setattr(self, "reload", True))
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        self.port_sub = sw.SubscriberStateTable(self.db.appl, "PORT_TABLE")
+        self.port_sel = sw.Select()
+        self.port_sel.addSelectable(self.port_sub)
         while not os.path.isdir("%s/%s/brif" % (SYS, BRIDGE)) or \
                 not self.db.hgetall(self.db.appl, "PORT_TABLE:PortInitDone"):
-            time.sleep(1)
+            if self.db.hgetall(self.db.appl, "PORT_TABLE:PortInitDone"):
+                self.join_early()
+            self.join_watch(wait=JOIN_POLL)
         self.adopt_guard_state()
         self.storm.adopt()
         self.nl = nl_open()
@@ -2563,6 +2638,7 @@ class L2d(object):
                 self.on_fdb(key, op, fvs)
             self.run_flushes()
             self.release_held()  # the settle guard's held ports (11.46)
+            self.join_watch()
             if self.join is not None:
                 self.join_tick()  # the join's hold (11.48)
             self.evidence_tick()
