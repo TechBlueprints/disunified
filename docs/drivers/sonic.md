@@ -13827,6 +13827,20 @@ the root's BPDU on it.
 started instead of before it. The non-edge ones forwarded 36 s after
 mstpd started instead of 30.
 
+**A second boot, the same build, the same ring, half an hour later**
+gave the same picture: the leave took 38 ports down in 0.74 s, 1.3 s
+before syncd's stop; the join held 33 plain ports 22.9 s and orchagent
+reached the hold 10.7 s after it was written; the far end of the plain leg
+had link for 10.1 s, logged Forwarding once, lost the link before mstpd
+started (the switch's port was down 2.4 s before it) and had it again
+12.5 s later; one spanning-tree line on
+that switch and on each switch behind it in the 3.5 minutes after; no MAC
+move; a host behind it lost no ping to the gateway. The neighbours'
+link-down lines of that way down never reached the log server (all the
+switch's ports went down within a second, and the server's path with
+them); the aggregate's far end logged the port "down too long" about 6 s
+later, and the neighbour that logs root changes logged its one then.
+
 Not run: an swss restart or an mstpd death on the hardware with hosts
 linked (the hold then finds ports with link; the lab runs of §11.48.3
 cover it).
