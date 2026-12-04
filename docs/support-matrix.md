@@ -422,10 +422,17 @@ whenever l2d runs spanning tree (inert on an image without the patch), and
 spanning tree off/on/off through the bridge, a new image's first boot with
 and without l2d carried) **and on the DX010's first boot of the image with
 it** (orchagent's SAI recording: no VLAN with a member in the default
-instance at any moment). **Open**: the links are silent while held and
-mstpd's timers run through the hold, so the LAN still stormed for 20-30 s
-when the root's ports were released (§11.45.5; a PR needs the neighbour's
-view of that boot or a fix that starts the timers at the mapping); the
+instance at any moment). The LAN still stormed for about 30 s when the
+root's ports were released: mstpd's timers had run from the links' kernel
+link-up while orchagent, 20 s behind, held the aggregates' members disabled
+(§11.45.5). **Since 2026-12-03 (§11.46) l2d starts mstpd only once the chip
+holds what every linked port needs** (bridge ports, VLAN members, the
+aggregates' members enabled, the mapping, the STP trap, unchanged 2 s; 120 s
+at most), and a non-edge port opens in the chip only once its objects have
+been there 6 s: proven in a model of that boot and on the lab VS with
+orchagent held 20 s and 35 s at boot (a loop of 10 s with the old l2d, none
+with the gate); **not yet on the DX010** (a reboot with it is the proof:
+whether BPDUs cross the aggregates after the start is in l2d's log). The
 chip's STG of a held VLAN was not read. With the row, `config interface breakout` asks for confirmation
 (a table with no YANG model): the driver's breakout takes the row out and
 puts it back; a breakout typed by hand asks.

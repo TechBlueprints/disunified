@@ -1,0 +1,28 @@
+run after-3 (seconds after the switch create at 08:28:49.735, the recording's clock)
+    -8.50  watch: watch: orchagent held 20 s once the LAG members are in ASIC_DB; chip model on
+    -8.44  watch: chip model: BPDUs dropped on the aggregate
+     1.52  watch: orchagent stopped (SIGSTOP)
+    21.57  watch: orchagent continued (SIGCONT)
+    22.74  watch: chip model: BPDUs pass on the aggregate
+chip complete: Ethernet8 22.65, PortChannel1 22.71; Vlan4094 mapped with STP ports and the trap 22.88
+mstpd took Bridge: 25.06 (2.18 s after the chip was complete)
+first switch BPDU on nbra: 25.06
+first switch BPDU on bond1: 25.07
+Ethernet8: kernel learning/forwarding 25.09, chip 28.89; chip objects complete 22.65 (chip open 6.24 s after complete)
+PortChannel1: kernel learning/forwarding 25.09, chip 28.89; chip objects complete 22.71 (chip open 6.18 s after complete)
+all four forwarding in the kernel (a loop): never
+end: Ethernet8 forwarding, PortChannel1 forwarding, nbra blocking, bond1 forwarding
+     7.89  l2d: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+    22.88  l2d: Vlan4094 in STP instance 4094 (31 ports)
+    25.06  l2d: spanning tree: the chip complete after 17.2 s (31 linked ports; 31 bridge ports, 31 VLAN members, 2 aggregate members enabled, 31 STP ports, 1 VLANs in their own instance, the BPDU trap; the last to arrive: the BPDU trap
+    25.09  l2d: spanning tree on: rstp, priority 4096
+    25.10  l2d: Ethernet8: learning held back, blocking in the chip: its chip objects complete only 2.2 s
+    25.11  l2d: PortChannel1: learning held back, blocking in the chip: its chip objects complete only 2.2 s
+    25.11  l2d: BPDUs 0 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet0 0/2 Designated discarding; Ethernet4 0/2 Designated discarding; Ethernet8 1/3 Designated forwarding; Ethernet12 0/2 Designated discardi
+    28.89  l2d: Ethernet8: forwarding passed to the chip after 3.8 s held
+    28.89  l2d: Ethernet8: first forwarding in the chip 3.80 s after mstpd started
+    28.89  l2d: PortChannel1: forwarding passed to the chip after 3.8 s held
+    28.89  l2d: PortChannel1: first forwarding in the chip 3.80 s after mstpd started
+    35.09  l2d: BPDUs 10 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/7 Designated discarding; Ethernet8 1/8 Designated forwarding; PortChannel1 2/8 Designated forwarding
+    46.41  l2d: Ethernet4: first forwarding in the chip 21.32 s after mstpd started
+    55.10  l2d: BPDUs 30 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/18 Designated forwarding; Ethernet8 1/19 Designated forwarding; PortChannel1 2/19 Designated forwarding

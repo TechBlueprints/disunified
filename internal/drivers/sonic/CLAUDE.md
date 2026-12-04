@@ -1180,9 +1180,9 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     (`start-limit-hit`; `systemctl reset-failed swss`).
 - **A VLAN is held until l2d places it (kit sonic-swss 0006, `l2.go`
   `holdSteps`, `docs/drivers/sonic.md` §11.45, 2026-12-03; proven on the lab
-  VS and on the DX010's first boot of that image, §11.45.5; the links are
-  silent while held and mstpd's timers run through the hold, so the LAN
-  still stormed 20-30 s at the release: open).** CONFIG_DB `STP_EXTERNAL|GLOBAL`
+  VS and on the DX010's first boot of that image, §11.45.5. mstpd's timers
+  ran through the hold while the aggregates carried no BPDU, and the LAN
+  stormed about 30 s at the release; §11.46's gate is the fix).** CONFIG_DB `STP_EXTERNAL|GLOBAL`
   `hold=enabled`, written and saved while l2d runs spanning tree (inert on an
   image without 0006), removed, running and saved, before l2d lets the VLANs
   go; l2d removes it itself in `stp_down` and the dead-man. STATE_DB
@@ -1205,6 +1205,43 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   - **A ProducerStateTable SET shows in a MONITOR as `HSET _<TABLE>:<key>`, a
     DEL as `SADD <TABLE>_DEL_SET <key>`**; the consumer's own `DEL
     _<TABLE>:<key>` after each is not a removal.
+- **Spanning tree starts when the chip is ready (`l2d.py` "release gate",
+  "settle guard", `docs/drivers/sonic.md` §11.46, 2026-12-03).** Where mstpd
+  does not hold Bridge (a boot, swss's new Bridge, mstpd dead, a first
+  enable), l2d puts Bridge in user-space mode with every switched port
+  blocking, writes the states and maps the VLANs, and gives mstpd the bridge
+  only once ASIC_DB holds every linked port's bridge port, VLAN members and
+  an aggregate's selected members enabled, the VLANs in their own instances,
+  every STP port and the STP trap, unchanged for 2 s (120 s at most, then
+  ERR). A non-edge port's learning or forwarding reaches the chip only once
+  its objects have been complete 6 s. A restart that finds mstpd holding
+  Bridge is untouched (it logs the chip check once). Facts that cost time:
+  - **Hold a port to what orchagent was asked, not to CONFIG_DB**: a placed
+    802.1X port is in its hosts' VLANs through APPL_DB while CONFIG_DB keeps
+    it in the hold VLAN alone (`dot1x_expect`).
+  - **The DX010's boot clock can be seconds off**: 10.26 s fast on
+    2026-12-03 until chrony stepped it three minutes in (chronyd: "System
+    clock wrong by"). The switch's journal and its SAI recording share the
+    clock; a neighbour's log does not. Subtract before comparing.
+  - **orchagent creates LAG members disabled and enables them later**
+    (`SAI_LAG_MEMBER_ATTR_INGRESS_DISABLE` / `EGRESS_DISABLE` true at create,
+    false when it takes teamsyncd's `status enabled`): 23 s later at that
+    boot, while the kernel's PortChannel had carrier from teamd's selection.
+    The kernel's link is no sign that the chip carries the port.
+  - **mstpd's timers start at the port's kernel link-up**, or at its
+    `addbridge` if later (mstp.c: `fdWhile` = `Max_Age` at a port's init,
+    `forwardDelay = sendRSTP ? HelloTime : FwdDelay`): a designated port
+    with no agreement forwards 22 s after it, whatever the chip held.
+  - **ebtables does not keep a BPDU from mstpd** (seen on the lab VS: an
+    INPUT drop on the bridge port, and mstpd still had its neighbour's
+    agreement 4 ms after it took the bridge; the kernel source was not
+    read). The lab drops at the member link's ingress with `tc` flower
+    (`/usr/sbin/tc`, not on admin's PATH).
+  - **A bridge in another network namespace cannot be in user-space STP
+    mode** on the VS's 6.12 (stp_state stays 1): the lab's neighbour bridge
+    is in the VS's own namespace, run by the same mstpd.
+  - **The VS's sairedis.rec is in local time, its journal in local time
+    unless `--utc`**; the DX010's recording was UTC.
 - **A deleted VLAN's STP instance can come back with no VLAN (`l2d.py`
   `forget_vlan`, `repair_orphans`, `unmap_instance`; `docs/drivers/sonic.md`
   §11.35, 2026-11-15).** portsorch's `removeVlan` removes the instance and

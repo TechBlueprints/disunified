@@ -85,7 +85,7 @@ func TestL2dDot1XHoldVLAN(t *testing.T) {
 		}
 		return ""
 	}
-	if len(order) != 22 {
+	if len(order) != 23 { // the last, "move during the gate", is TestL2dGateDot1XPlacedPort's
 		t.Fatalf("steps %v", order)
 	}
 
@@ -204,4 +204,47 @@ func TestL2dDot1XHoldVLAN(t *testing.T) {
 		!has(s, "PST FDB_TABLE Vlan4094:02:00:00:00:0a:01 port=Ethernet8 type=static") || strings.Contains(stateOf(s, "row"), `"vlan"`) {
 		t.Errorf("%s: without a hold VLAN, the build before 2026-12-01:\n%s", s, show(s))
 	}
+}
+
+// The release gate and the settle guard (§11.46) hold a port to what
+// orchagent was asked for it. An 802.1X port l2d has placed in its host's
+// VLAN is, in CONFIG_DB, still a member of the hold VLAN alone; held to
+// CONFIG_DB it would never read complete (the gate would wait GATE_MAX with
+// every port blocking, the guard would hold the port for good). The run
+// above's chip check: complete in the hold VLAN, "under way" while the move
+// runs (CONFIG_DB alone would call it complete), complete once placed (CONFIG_DB
+// alone: the hold VLAN's member missing, the mutation), complete back in the
+// hold VLAN.
+func TestL2dGateDot1XPlacedPort(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not found")
+	}
+	out, err := exec.Command(py, "-I", filepath.Join("testdata", "l2d_dot1x_hold.py"), "l2d.py", dot1xVLANFixture, dot1xHostapdVLANFixture).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"CHIP held l2d=complete cfg=complete",
+		"CHIP moving l2d=an 802.1X VLAN move under way cfg=complete",
+		"CHIP placed l2d=complete cfg=VLAN members 4093 missing",
+		"CHIP back l2d=complete cfg=complete",
+		// a move's first step waits for its VLANs' mapping during the gate too
+		"STATE gate move [0, false]",
+		"STATE gate move mapped [1, true]",
+	} {
+		if !strings.Contains(string(out), want+"\n") {
+			t.Errorf("no %q in the chip checks:\n%s", want, grepLines(string(out), "CHIP "))
+		}
+	}
+}
+
+func grepLines(out, prefix string) string {
+	var b strings.Builder
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, prefix) {
+			b.WriteString(l + "\n")
+		}
+	}
+	return b.String()
 }

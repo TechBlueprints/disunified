@@ -14,6 +14,9 @@
 #                        host of it is placed in (never expected)
 #   KERNEL <port> add|del <vid> [untagged]
 #   SET/DEL/HDEL STATE_DB rows, EB ebtables-restore lines, LOG, STEP, STATE
+#   CHIP <when> l2d=<what the release gate's chip check misses for the port>
+#        cfg=<what it would miss held to CONFIG_DB alone> (docs/drivers/sonic.md
+#        11.46: a placed port is held to what orchagent was asked for it)
 #
 # The Credentials steps take hostapd's station replies captured on the VS's
 # spike (dot1x-hostapd-vlan-20261201.txt's "@@@ sta" sections).
@@ -77,7 +80,8 @@ def asic_write():
     for v in (200, ANCHOR, HOLD, NATIVE):
         a["ASIC_STATE:SAI_OBJECT_TYPE_VLAN:oid:0x26%012d" % v] = {"SAI_VLAN_ATTR_VLAN_ID": str(v)}
     bp = "oid:0x3a00000000%04d" % CHIP["bp"]
-    a["ASIC_STATE:SAI_OBJECT_TYPE_BRIDGE_PORT:" + bp] = {"SAI_BRIDGE_PORT_ATTR_PORT_ID": "oid:0x1000000000008"}
+    a["ASIC_STATE:SAI_OBJECT_TYPE_BRIDGE_PORT:" + bp] = {"SAI_BRIDGE_PORT_ATTR_TYPE": "SAI_BRIDGE_PORT_TYPE_PORT",
+                                                        "SAI_BRIDGE_PORT_ATTR_PORT_ID": "oid:0x1000000000008"}
     for v, t in CHIP["members"].items():
         a["ASIC_STATE:SAI_OBJECT_TYPE_VLAN_MEMBER:oid:0x27%012d" % v] = {
             "SAI_VLAN_MEMBER_ATTR_VLAN_ID": "oid:0x26%012d" % v, "SAI_VLAN_MEMBER_ATTR_BRIDGE_PORT_ID": bp,
@@ -383,9 +387,19 @@ def frame(src):
     return b"\xff" * 6 + s + b"\x08\x06" + b"\0" * 46
 
 
-def exchange(g, n):
+def chip(g, when):
+    """The release gate's chip check for the port (11.46), as l2d makes it and
+    as CONFIG_DB alone would have it."""
+    c = l2d.Chip(g.db)
+    held = l2d.L2d.port_missing(types.SimpleNamespace(dot1x=g), c, PORT)
+    print("CHIP %s l2d=%s cfg=%s" % (when, ";".join(held) or "complete",
+                                     ";".join(c.missing(PORT)) or "complete"))
+
+
+def exchange(g, n, mid=None):
     """Host n's frame, l2d's request (with the capture's identifier and
-    authenticator), and the server's captured answer."""
+    authenticator), and the server's captured answer; `mid` runs once the
+    answer is taken, before orchagent and the main loop move the port."""
     e = ex[n]
     g.next_id = e["id"]
     NEXT_AUTH.append(e["auth"])
@@ -398,6 +412,9 @@ def exchange(g, n):
     state("request id", [p[1] for p, _ in sent])
     radius.q.append((e["answer"], ("127.0.0.1", 18120)))
     g.readable(radius.fileno())
+    if mid:
+        g.tick()  # the move's first step: under way, not finished
+        mid()
     settle(g)
 
 
@@ -429,11 +446,13 @@ step("start")
 g.sync(conf())
 settle(g)
 show(g)
+chip(g, "held")
 
 step("accept vlan 200")
 ADMITTED_VLANS.update({200})
-exchange(g, 2)
+exchange(g, 2, mid=lambda: chip(g, "moving"))
 show(g)
+chip(g, "placed")
 
 step("a second host whose accept differs")
 exchange(g, 3)
@@ -456,6 +475,7 @@ g.sync(conf())
 settle(g)
 ADMITTED_VLANS.clear()
 show(g)
+chip(g, "back")
 
 step("accept naming a name")
 Clock.now += 61
@@ -643,4 +663,25 @@ for i in range(1, 11):  # 100 s: B sends every 10 s, A is silent, the port count
     state("at", [i * 10, STORE["STATE_DB"].get(l2d.DOT1X_TABLE + "|" + PORT, {}).get("authorized", ""),
                  STORE["STATE_DB"].get(l2d.DOT1X_TABLE + "|" + PORT, {}).get("failures", "")])
 show(g7)
+
+# While spanning tree waits at the release gate (11.46: stp_on False, the
+# gate set), a move's first step still waits for its VLANs to be in their own
+# instance (11.44): VLAN 200 is not mapped yet, so the anchor goes nowhere.
+step("move during the gate")
+reset_switch()
+for k in [k for k in STORE["STATE_DB"] if k.startswith(l2d.DOT1X_TABLE + "|")]:
+    del STORE["STATE_DB"][k]  # no host kept from the runs above
+gate_l2 = L2()
+gate_l2.stp_on, gate_l2.gate, gate_l2.mapped = False, {}, {ANCHOR, HOLD, NATIVE}
+g8 = l2d.Dot1xGuard(gate_l2)
+g8.sync(conf())
+settle(g8)
+g8.moves[PORT] = {"target": frozenset({(200, False)}), "step": 0, "until": Clock.now + 60, "from": g8.appl_place(PORT)}
+g8.move_step(PORT)
+state("gate move", [g8.moves[PORT]["step"], "Vlan%d:%s" % (ANCHOR, PORT) in
+                    " ".join(k for k in STORE["APPL_DB"] if k.startswith("VLAN_MEMBER_TABLE:"))])
+gate_l2.mapped.add(200)
+g8.move_step(PORT)
+state("gate move mapped", [g8.moves.get(PORT, {}).get("step"), any(
+    k == "VLAN_MEMBER_TABLE:Vlan%d:%s" % (ANCHOR, PORT) for k in STORE["APPL_DB"])])
 shutil.rmtree(TMP, ignore_errors=True)
