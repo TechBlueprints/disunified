@@ -122,3 +122,34 @@ stat/sta[mac=<real mac>].sw_mac / .sw_port              # where the LAN actually
 If `uplink_mac` is empty after two inform cycles and the reachability fields
 read back correctly, the MAC is not being seen; nothing else in the payload
 will fix that.
+
+## 5. A gateway filed under a switch (the controller's doing, no report of ours)
+
+Seen on Network 11.0.99 to 11.0.104 between a real UniFi gateway and a real
+UniFi switch joined by a three-port LACP aggregate. No bridged device was in
+the chain, so check this before suspecting a driver when the map roots at the
+wrong device.
+
+- **What it looks like.** The gateway's record gains `uplink.uplink_mac` =
+  the switch, `uplink_remote_port` = a member of the switch's aggregate that
+  is not its primary port, `uplink_source: lldp_downlink` and a
+  `parent_device`. The switch lists the gateway in `downlink_lldp_macs`
+  while its own uplink is still, correctly, the gateway. The v2 topology
+  (`/proxy/network/v2/api/site/<site>/topology`) keeps one edge between the
+  two, switch -> gateway, so the map draws the switch as the root with the
+  ISP above it and the gateway as one of its children.
+- **What sets it.** The controller drops the switch's uplink edge
+  (`server.log`: `WARN topology - removed topology link <child> -> <parent>`)
+  while a non-primary member still lists the gateway by LLDP. Seen after a
+  restart of the switch, and after a port save that bounced the aggregate's
+  primary port. A reboot of the gateway did not set it, and neither did
+  weeks with all three members up.
+- **What clears it.** Take the non-primary members down and leave the
+  primary up: about 100 s after the switch lists the gateway on its uplink
+  port only, the parent is gone, and it stays gone when the members come
+  back. A restart of the Network application keeps the wrong parent. It
+  returns at the next event of the kind that set it.
+- **For a bridged switch.** One with an aggregate to the gateway reports the
+  same shape (the gateway by LLDP on every member). That has not caused
+  this (one two-port aggregate, over the same weeks). The gateway's
+  `uplink_source` and `parent_device` say which device's LLDP table did it.
