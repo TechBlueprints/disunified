@@ -14,6 +14,9 @@ import (
 
 var installRe = regexp.MustCompile(`^t=\$\(mktemp\) && echo (\S+) \| base64 -d > "\$t" && sudo install -D -m (\d+) "\$t" (\S+) && rm -f "\$t"$`)
 
+// confTakenRe is confTakenWait's line.
+var confTakenRe = regexp.MustCompile(`^for i in \$\(seq 50\); do \[ "\$\(cat ` + regexp.QuoteMeta(l2dConfTaken) + ` 2>/dev/null\)" = ([0-9a-f]{64}) \] && break; sleep 0\.1; done$`)
+
 func (f *FixtureRunner) l2Inst() l2Inst {
 	in := parseL2Inst(f.section("l2d"))
 	if in.Files == nil {
@@ -53,10 +56,19 @@ func (f *FixtureRunner) applyL2(script string) error {
 	if !in.present {
 		return fmt.Errorf("disunified-l2: the capture has no l2d section")
 	}
+	// taken: the config l2d took in this script (a reload or a restart
+	// makes it read l2.json as it is then, and name it in l2dConfTaken).
+	taken := ""
 	for _, line := range strings.Split(script, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case line == "" || line == "set -e":
+		case confTakenRe.MatchString(line):
+			// The switch would wait up to 5 s and go on; a test wants the
+			// wait to end at once, on a config l2d was given in this script.
+			if d := confTakenRe.FindStringSubmatch(line)[1]; d != taken {
+				return fmt.Errorf("disunified-l2: waiting for l2d to take config %s, which it was not given (it took %q)", d[:12], taken)
+			}
 		case installRe.MatchString(line):
 			m := installRe.FindStringSubmatch(line)
 			body, err := base64.StdEncoding.DecodeString(m[1])
@@ -95,6 +107,7 @@ func (f *FixtureRunner) applyL2(script string) error {
 				return fmt.Errorf("Unit disunified-l2d.service not found")
 			}
 			in.Service = "active"
+			taken = sha(f.L2Files[l2ConfPath])
 		case line == holdSet:
 			if in.Hold == nil {
 				return fmt.Errorf("disunified-l2: the capture has no hold state")
@@ -120,6 +133,7 @@ func (f *FixtureRunner) applyL2(script string) error {
 			if in.Service != "active" {
 				return fmt.Errorf("disunified-l2d.service is not active, cannot reload")
 			}
+			taken = sha(f.L2Files[l2ConfPath])
 		default:
 			return fmt.Errorf("disunified-l2: unexpected line %q", line)
 		}

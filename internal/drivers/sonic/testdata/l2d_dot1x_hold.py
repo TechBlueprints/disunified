@@ -513,6 +513,7 @@ STORE["STATE_DB"][l2d.DOT1X_TABLE + "|" + PORT] = {"mode": "mac_based", "authori
 gt = l2d.Dot1xGuard(g.l2d)
 gt.teardown()
 state("learn", STORE["APPL_DB"]["PORT_TABLE:" + PORT].get("learn_mode"))
+state("rows", sorted(k for k in STORE["STATE_DB"] if k.startswith(l2d.DOT1X_TABLE)))
 
 step("dynvlan off")
 reset_switch()

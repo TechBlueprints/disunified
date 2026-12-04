@@ -133,6 +133,10 @@ MAP_WAIT = 2.0
 # l2d restart must keep them.
 STP_RETIRED = "/run/disunified-l2d/stp-retired"
 STP_REPAIR = "/run/disunified-l2d/stp-repair"  # the id an unmap is under way for
+# The sha256 of the l2.json this daemon last finished a pass with: the driver
+# removes the RADIUS secrets only once it names a config without 802.1X, so no
+# pass that still has 802.1X looks for them (11.26.17).
+CONF_TAKEN = "/run/disunified-l2d/conf"
 RETIRE_SETTLE = 4.0  # seconds after a VLAN went before its id is unmapped
 # The holding instance (sonic-swss 0006 in the image kit, docs/drivers/sonic.md
 # 11.45): while CONFIG_DB STP_EXTERNAL|GLOBAL hold=enabled, orchagent creates
@@ -243,11 +247,23 @@ def save_retired(retired):
         log("cannot write %s: %s" % (STP_RETIRED, e), syslog.LOG_WARNING)
 
 
-def load_conf():
+def read_conf():
+    """l2.json's bytes (b"" when it cannot be read)."""
     try:
-        with open(CONF) as f:
-            c = json.load(f)
-    except (OSError, ValueError):
+        with open(CONF, "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
+def load_conf(raw=None):
+    if raw is None:
+        raw = read_conf()
+    try:
+        c = json.loads(raw.decode())
+        if not isinstance(c, dict):
+            c = {}
+    except ValueError:
         c = {}
     stp = c.get("stp") or {}
     guard = c.get("loop_guard") or {}
@@ -740,6 +756,8 @@ class L2d(object):
         self.db = DB()
         self.mstp = Mstp()
         self.conf = load_conf()
+        self.taken = None  # the digest CONF_TAKEN holds, as this daemon wrote it
+        self.taken_failed = False
         self.reload = False
         self.resync = False
         self.pending = {}  # VLAN id in CONFIG_DB, not mapped yet -> first seen (11.44)
@@ -1646,7 +1664,8 @@ class L2d(object):
         # sync runs wakes the next one instead of being lost (the driver writes
         # the config twice for one push: the bridge, then the ports).
         self.reload = False
-        self.conf = load_conf()
+        raw = read_conf()
+        self.conf = load_conf(raw)
         want = self.conf["stp"]["enabled"]
         if want and not self.stp_on:
             self.stp_on = self.stp_up()
@@ -1687,6 +1706,26 @@ class L2d(object):
         self.dhcp.configure(self.conf["dhcp_rate"])
         for d in self.detectors:
             d.sync(self.conf)
+        self.take_conf(hashlib.sha256(raw).hexdigest() if raw else "")
+
+    def take_conf(self, digest):
+        """This pass is done with the config whose digest is given: say so in
+        CONF_TAKEN (11.26.17). Only a pass that is over is named, so once the
+        file names a config, no pass that read an earlier one is still running."""
+        if digest == self.taken:
+            return
+        try:
+            os.makedirs(os.path.dirname(CONF_TAKEN), mode=0o755, exist_ok=True)
+            tmp = CONF_TAKEN + ".tmp"
+            wr(tmp, digest + "\n")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, CONF_TAKEN)
+            self.taken = digest
+        except OSError as e:
+            if not self.taken_failed:
+                self.taken_failed = True
+                log("cannot write %s: %s (the driver waits 5 s before it removes the RADIUS secrets)" % (CONF_TAKEN, e),
+                    syslog.LOG_WARNING)
 
     def main(self):
         syslog.openlog("disunified-l2d", syslog.LOG_PID, syslog.LOG_DAEMON)
@@ -2477,7 +2516,7 @@ class MacLockGuard(object):
             now = time.time()
             if now - self.logged.get((n, src), 0) > MACLOCK_LOG_EVERY:
                 self.logged[(n, src)] = now
-                log("MAC locking: %s on %s is not on its list; dropped (%d on this port since boot)" %
+                log("MAC locking: %s on %s is not on its list; dropped (%d on this port while it is controlled)" %
                     (src, n, self.drops[n]), syslog.LOG_WARNING)
 
     def teardown(self):
@@ -2815,8 +2854,11 @@ class Dot1xGuard(object):
       own, so only the admitted ones pass;
     - AP-STA-DISCONNECTED <mac>: the admission goes;
     - CTRL-EVENT-EAP-FAILURE2 <mac>: a failed attempt, counted for the port
-      (STATE_DB DUI_DOT1X_TABLE|<port> failures, since boot; the anomaly 128
-      the driver reports).
+      (STATE_DB DUI_DOT1X_TABLE|<port> failures, while the port is
+      controlled, over this daemon's restarts too; the anomaly 128 the
+      driver reports). A port that leaves 802.1X loses its row and its count
+      once nothing of it is left (its hosts, a VLAN move back), so a port
+      controlled again counts from zero (11.26.17).
 
     The chain DUI_DOT1X (from INPUT and FORWARD, ahead of MAC locking's)
     accepts the port's EAPOL, passes the admitted sources and drops the rest
@@ -3009,8 +3051,9 @@ class Dot1xGuard(object):
         # kernel's drop is still there), then loses its hosts.
         self.auth_ports = {p for p, m in want.items() if m in DOT1X_AUTH_MODES and servers}
         self.mab_ports = mab
-        # a port leaving the config: its row keeps its count, not its mode
-        self.dirty |= set(self.want) - set(want)
+        # A port leaving the config, or one an l2d before this one left a row
+        # for: its row goes once nothing of it is left (publish, 11.26.17).
+        self.dirty |= (set(self.want) | set(self.last_fail)) - set(want)
         self.want = {p: m for p, m in self.want.items() if p in want}
         self.learn_sync(close_only=True)
         for port in sorted(set(self.mab) - mab):
@@ -3346,6 +3389,7 @@ class Dot1xGuard(object):
                 (port, place_text(target), mv["step"], MOVE_WAIT), syslog.LOG_WARNING)
             del self.moves[port]
             self.placed.pop(port, None)
+            self.dirty.add(port)
 
     def after_move(self, port):
         """What waited for the port's VLANs: its hosts' FDB entries, their
@@ -3404,7 +3448,7 @@ class Dot1xGuard(object):
         self.last_fail[port] = mac
         self.quiet[(port, mac)] = time.time() + MAB_QUIET
         self.dirty.add(port)
-        log("802.1X: %s refused on %s: %s (%d failures on this port since boot)" %
+        log("802.1X: %s refused on %s: %s (%d failures on this port while it is controlled)" %
             (mac, port, why, self.failures[port]), syslog.LOG_WARNING)
 
     def release_all(self, limit=30.0):
@@ -3660,7 +3704,7 @@ class Dot1xGuard(object):
                 self.last_fail[port] = mac
                 self.quiet[(port, mac)] = now + MAB_QUIET
                 self.dirty.add(port)
-                log("802.1X: %s refused by its MAC address on %s (%d failures on this port since boot)" %
+                log("802.1X: %s refused by its MAC address on %s (%d failures on this port while it is controlled)" %
                     (mac, port, self.failures[port]), syslog.LOG_WARNING)
         self.publish()
 
@@ -4122,8 +4166,28 @@ class Dot1xGuard(object):
         ok = eb_restore(eb_chain(DOT1X_CHAIN, rules, jumps, True))
         self.written = rules if ok else None
 
+    def holds(self, port):
+        """Something of the port is still this daemon's: admitted hosts (an
+        earlier l2d's too), MAC-authenticated ones, or a VLAN placement."""
+        return bool(self.holders(port) or self.mab.get(port) or port in self.placed or port in self.moves)
+
+    def forget(self, port):
+        """The port is no longer controlled and nothing of it is left: its
+        row goes, and its count with it, so a port controlled again counts
+        from zero -- a count back at its old value after the row was gone
+        would read as growth, a false anomaly 128 (11.26.17)."""
+        self.failures.pop(port, None)
+        self.last_fail.pop(port, None)
+        self.heard.pop(port, None)
+        self.port_vlan.pop(port, None)
+        if self.db.hgetall(self.db.state, DOT1X_TABLE + "|" + port):
+            self.st._del(port)
+
     def publish(self):
         for port in sorted(self.dirty | set(self.want)):
+            if port not in self.want and not self.holds(port):
+                self.forget(port)
+                continue
             row = [("mode", self.want.get(port, "")),
                    ("authorized", ",".join(sorted(self.admitted.get(port, ())))),
                    ("failures", str(self.failures.get(port, 0))),
@@ -4186,7 +4250,7 @@ class Dot1xGuard(object):
             self.failures[port] = self.failures.get(port, 0) + 1
             self.last_fail[port] = mac
             self.dirty.add(port)
-            log("802.1X: %s failed to authenticate on %s (%d on this port since boot)" %
+            log("802.1X: %s failed to authenticate on %s (%d on this port while it is controlled)" %
                 (mac, port, self.failures[port]), syslog.LOG_WARNING)
 
     def stopping(self):
@@ -4202,7 +4266,8 @@ class Dot1xGuard(object):
     def teardown(self):
         """Every authenticator stopped, every admission removed, the chain and
         the trap gone; the ports stay closed (CONFIG_DB keeps learn_mode drop).
-        The counts stay: they are since boot."""
+        The rows go, their counts with them (11.26.17): nothing is controlled
+        any more, and a port controlled again counts from zero."""
         self.auth_ports, self.mab_ports = set(), set()
         # The learn modes an earlier l2d set (a fresh --teardown process has
         # none of its own): each port in a row back to its CONFIG_DB mode
@@ -4245,15 +4310,12 @@ class Dot1xGuard(object):
         self.written = None
         self.write_chain([])
         self.copp(False)
-        for port in sorted(set(self.failures)):
-            put(self.st, port, [("mode", ""), ("authorized", ""), ("failures", str(self.failures[port])),
-                                ("last_failed_mac", self.last_fail.get(port, "")), ("mab", "")])
-            row = self.db.hgetall(self.db.state, DOT1X_TABLE + "|" + port)
-            for f in ("vlan", "vlans"):
-                if f in row:
-                    self.st.hdel(port, f)
-        self.mab = {}
-        self.write_heard()
+        # The rows last: the learn modes and the placements above were read
+        # from them.
+        for k in self.db.keys(self.db.state, DOT1X_TABLE + "|*"):
+            self.st._del(k.split("|", 1)[1])
+        self.failures, self.last_fail, self.heard, self.port_vlan = {}, {}, {}, {}
+        self.mab, self.dirty = {}, set()
 
 
 def splitlist(s):

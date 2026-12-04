@@ -1588,6 +1588,12 @@ was restarted.
   - **The MAC filter's plan deletes every static FDB entry it does not
     want**: l2d's admitted hosts (`DUI_DOT1X_TABLE` `authorized`) are
     wanted while their port is controlled.
+  - **A port's row and its count go together when it leaves 802.1X**
+    (§11.26.17): the session compares `Dot1XFailures` with the last inform
+    only, so a row that is gone reads 0, and the old count written back on
+    the port's return would read as growth, a false anomaly 128. The
+    secrets file goes only after l2d names the new config in
+    `/run/disunified-l2d/conf`.
   - **802.1X's `drop` is not a MAC filter on the read side**: read as one
     (`port_security_enabled` with no allowed MACs), the controller's port
     panel shows the port Disabled, its own rule for an empty list (§11.26.11).

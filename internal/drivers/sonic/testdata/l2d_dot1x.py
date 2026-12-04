@@ -174,6 +174,10 @@ class Hostapd(object):
     def __init__(self, path):
         self.path, self.listener, self.authorized = path, None, False
         self.s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            os.unlink(path)  # a killed hostapd's socket file, as hostapd removes it at its start
+        except OSError:
+            pass
         self.s.bind(path)
         threading.Thread(target=self.serve, daemon=True).start()
 
@@ -396,4 +400,29 @@ state("input", CHAINS["INPUT"])
 state("copp", STORE["CONFIG_DB"].get("COPP_TRAP|" + l2d.COPP_EAPOL_KEY))
 state("row", STORE["STATE_DB"].get(l2d.DOT1X_TABLE + "|Ethernet120"))
 state("hostapd", sorted(HOSTAPDS))
+
+# 11.26.17: the port controlled again counts from zero (its old count back
+# after the row was gone would read as growth: a false anomaly 128), then
+# two refusals; a restart keeps them while the port is controlled, and one
+# whose config no longer controls it removes the row it finds.
+step("controlled again")
+g.sync(CONF)
+pump(g)
+state("row", STORE["STATE_DB"].get(l2d.DOT1X_TABLE + "|Ethernet120"))
+failed = [e for e in events["run_hostapd"] if "EAP-FAILURE2" in e][0]
+for _ in range(2):
+    HOSTAPDS["Ethernet120"][1].send(failed)
+    pump(g, 0.1)
+pump(g)
+
+step("restart, still controlled")
+g = l2d.Dot1xGuard(l2)
+g.sync(CONF)
+pump(g)
+state("row", STORE["STATE_DB"].get(l2d.DOT1X_TABLE + "|Ethernet120"))
+
+step("restart, no longer controlled")
+g = l2d.Dot1xGuard(l2)
+g.sync({"dot1x": {}})
+state("row", STORE["STATE_DB"].get(l2d.DOT1X_TABLE + "|Ethernet120"))
 shutil.rmtree(TMP, ignore_errors=True)

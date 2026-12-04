@@ -150,11 +150,12 @@ func TestL2dDot1XHoldVLAN(t *testing.T) {
 		t.Errorf("%s: the MAC-authenticated host placed again, its entry written again:\n%s", s, show(s))
 	}
 	if s := "teardown"; stateOf(s, "appl") != `["VLAN_MEMBER_TABLE:Vlan4093:Ethernet8"]` || stateOf(s, "kernel") != "[[4093, false]]" ||
-		strings.Contains(stateOf(s, "row"), `"vlans"`) {
-		t.Errorf("%s: the port back in its CONFIG_DB VLAN:\n%s", s, show(s))
+		stateOf(s, "row") != "{}" || index(s, "DEL DUI_DOT1X_TABLE|Ethernet8") < index(s, "PST VLAN_MEMBER_TABLE Vlan4093:Ethernet8") {
+		t.Errorf("%s: the port back in its CONFIG_DB VLAN, then its row gone with its count (§11.26.17):\n%s", s, show(s))
 	}
-	if s := "teardown, a fresh process"; stateOf(s, "learn") != `"drop"` {
-		t.Errorf("%s: an earlier l2d's cpu_trap back to CONFIG_DB's drop before the chain goes:\n%s", s, show(s))
+	if s := "teardown, a fresh process"; stateOf(s, "learn") != `"drop"` || stateOf(s, "rows") != "[]" ||
+		index(s, "DEL DUI_DOT1X_TABLE|Ethernet8") < index(s, "PST PORT_TABLE Ethernet8 learn_mode=drop") {
+		t.Errorf("%s: an earlier l2d's cpu_trap back to CONFIG_DB's drop before the chain goes, the row read first and removed last:\n%s", s, show(s))
 	}
 	if s := "dynvlan off"; !has(s, "ASIC Ethernet8 pvid=4094 members=4094u bp=1") || !strings.Contains(show(s), "(the port's own VLANs)") {
 		t.Errorf("%s: an accept's VLAN is ignored, the port's own VLANs:\n%s", s, show(s))

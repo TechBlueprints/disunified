@@ -144,7 +144,7 @@ func TestL2dMABRestart(t *testing.T) {
 		t.Errorf("idle: C (last frame %.2f, restart %.2f) went at %.2f; want 40-42 s after its last frame, before restart + 40 s", seen[c], restart, revoked)
 	}
 
-	if !strings.Contains(show("refused after restart"), "LOG 802.1X: "+b+" refused by its MAC address on "+port+" (2 failures on this port since boot)") {
+	if !strings.Contains(show("refused after restart"), "LOG 802.1X: "+b+" refused by its MAC address on "+port+" (2 failures on this port while it is controlled)") {
 		t.Errorf("refused after restart: the refused host is refused again, its count carried over:\n%s", show("refused after restart"))
 	}
 

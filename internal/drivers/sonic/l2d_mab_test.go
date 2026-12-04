@@ -110,8 +110,8 @@ func TestL2dMAB(t *testing.T) {
 	u := "unwatched"
 	if !has(u, "PST PORT_TABLE Ethernet120 learn_mode=drop") || !has(u, "STATE chain null") || !has(u, "STATE fdb []") ||
 		index(u, "PST PORT_TABLE Ethernet120") > index(u, "LOG 802.1X: kernel bridge rules removed") ||
-		!has(u, `STATE row {"authorized": "", "failures": "1", "last_failed_mac": "02:00:00:00:0a:02", "mab": "", "mode": ""}`) ||
-		!has(u, `STATE row 112 {"authorized": "", "failures": "0", "last_failed_mac": "", "mab": "", "mode": ""}`) {
-		t.Errorf("unwatched: the learn mode back before the chain goes, the admissions gone, the counts kept, no mode left:\n%s", show(u))
+		!has(u, "STATE row null") || !has(u, "STATE row 112 null") ||
+		index(u, "DEL DUI_DOT1X_TABLE|Ethernet120") < index(u, "LOG 802.1X: 02:00:00:00:0a:01 no longer authorised on Ethernet120") {
+		t.Errorf("unwatched: the learn mode back before the chain goes, the admissions gone, then the rows (§11.26.17):\n%s", show(u))
 	}
 }
