@@ -38,17 +38,26 @@ var (
 	buildMstpdScript string
 	//go:embed build-hostapd.sh
 	buildHostapdScript string
+	//go:embed leave-pre-check.sh
+	leavePreCheckScript string
+	//go:embed disunified-leave.service
+	leaveUnit string
 )
 
 // Where the pieces live on the switch. /etc/sonic survives an image
 // upgrade (the config); the rest lives in the image's overlay and is
 // installed again after one.
 const (
-	l2dPath      = "/usr/local/sbin/disunified-l2d"
-	bridgeSTP    = "/usr/sbin/bridge-stp" // the kernel calls /sbin/bridge-stp; /sbin is usr/sbin on Debian 12
-	l2dUnitPath  = "/etc/systemd/system/disunified-l2d.service"
-	l2ConfPath   = "/etc/sonic/disunified/l2.json"
-	mstpdBuildIn = "/var/lib/disunified/mstpd-build"
+	l2dPath     = "/usr/local/sbin/disunified-l2d"
+	bridgeSTP   = "/usr/sbin/bridge-stp" // the kernel calls /sbin/bridge-stp; /sbin is usr/sbin on Debian 12
+	l2dUnitPath = "/etc/systemd/system/disunified-l2d.service"
+	// Leaving before a planned stop (docs/drivers/sonic.md §11.47): the
+	// unit whose stop runs `disunified-l2d --leave`, and the marker line
+	// that makes a platform's platform_reboot_pre_check ours to replace.
+	leaveUnitPath = "/etc/systemd/system/disunified-leave.service"
+	leaveMarker   = "\n# disunified-leave:"
+	l2ConfPath    = "/etc/sonic/disunified/l2.json"
+	mstpdBuildIn  = "/var/lib/disunified/mstpd-build"
 	// The 802.1X authenticator (§11.26): hostapd built on the switch as
 	// mstpd is, and the RADIUS secrets l2d hands it -- root's alone, never
 	// in l2.json (which collect.py reads as the login user).
@@ -214,8 +223,30 @@ type l2Inst struct {
 	STPState    string  `json:"stp_state"`
 	Conf        *l2Conf `json:"conf"`
 	// Hold is the VLAN hold (§11.45); nil in a capture from before it.
-	Hold    *l2Hold `json:"hold"`
-	present bool    // the section was in the capture
+	Hold *l2Hold `json:"hold"`
+	// Leave is the stop hooks (§11.47); nil in a capture from before them.
+	Leave   *l2Leave `json:"leave"`
+	present bool     // the section was in the capture
+}
+
+// l2Leave is what collect.py reads of the hooks that take the ports down
+// before a planned stop (docs/drivers/sonic.md §11.47): the platform's
+// reboot pre-check (its path, "" when the platform directory is not
+// there; its sha256, "" when absent; whether it carries leaveMarker), the
+// leave unit's state, and l2d's leave marker, if one is there.
+type l2Leave struct {
+	PreCheck     string     `json:"pre_check"`
+	PreCheckSHA  string     `json:"pre_check_sha"`
+	PreCheckOurs bool       `json:"pre_check_ours"`
+	Unit         string     `json:"unit"`
+	Swss         string     `json:"swss"`
+	Syncd        string     `json:"syncd"`
+	Mark         *leaveMark `json:"mark"`
+}
+
+type leaveMark struct {
+	Time float64 `json:"time"`
+	Why  string  `json:"why"`
 }
 
 // l2Hold is CONFIG_DB STP_EXTERNAL|GLOBAL's hold, running and saved, and the
@@ -717,18 +748,24 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 		{l2dPath, "0755", l2dScript},
 		{bridgeSTP, "0755", bridgeSTPScript},
 		{l2dUnitPath, "0644", l2dUnit},
+		{leaveUnitPath, "0644", leaveUnit},
 	}
-	unitChanged := false
+	unitChanged, leaveChanged := false, false
 	for _, f := range files {
 		if in.Files[f.path] == sha(f.body) {
 			continue
 		}
 		steps = append(steps, installFile(f.path, f.mode, f.body))
 		unitChanged = unitChanged || f.path == l2dUnitPath
+		leaveChanged = leaveChanged || f.path == leaveUnitPath
+	}
+	if unitChanged || leaveChanged {
+		steps = append(steps, "sudo systemctl daemon-reload")
 	}
 	if unitChanged {
-		steps = append(steps, "sudo systemctl daemon-reload", "sudo systemctl enable disunified-l2d >/dev/null 2>&1")
+		steps = append(steps, "sudo systemctl enable disunified-l2d >/dev/null 2>&1")
 	}
+	steps = append(steps, c.leaveSteps(in, leaveChanged)...)
 	// The RADIUS secrets: written whenever this bridge has not written
 	// these since it started (nothing on the switch that the bridge can
 	// read derives from them, so there is nothing to compare against).
@@ -830,6 +867,7 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 			}
 			next.l2.Hold = &h
 		}
+		next.l2.Leave = leaveAfter(in.Leave)
 		c.state = next
 	}
 	c.mu.Unlock()
@@ -839,6 +877,66 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 		}
 	}
 	return 1, nil
+}
+
+// leaveSteps are the batch's steps for the stop hooks (docs/drivers/sonic.md
+// §11.47): the leave unit enabled when its file is new or changed, and
+// started where it is not running while swss and syncd both run (its start
+// does nothing; its stop is the leave, so it is never restarted -- a changed
+// unit file takes effect at the daemon-reload). In a swss or syncd restart
+// the unit is down by design (PartOf) and swss's start brings it back
+// (WantedBy): a start from here then raced the restart's own jobs (the lab
+// VS, 2026-12-03: "Job for ... failed" while swss stopped). The platform's
+// reboot pre-check is written where there is none or it is ours and differs;
+// one that is not ours is left alone, with a warning.
+func (c *Collector) leaveSteps(in l2Inst, unitChanged bool) []string {
+	var steps []string
+	lv := in.Leave
+	// reenable: a changed [Install] section leaves the old unit's wants
+	// link behind with a plain enable (the first build's WantedBy=sonic.target
+	// was an ordering cycle that stopped the boot, §11.47.4)
+	if unitChanged {
+		steps = append(steps, "sudo systemctl reenable disunified-leave >/dev/null 2>&1")
+	}
+	if leaveStart(lv) {
+		// --no-block: a swss restart or config reload that began after this
+		// collect cancels a waiting start ("Job for disunified-leave.service
+		// canceled", the lab VS) and held the batch for seconds; queued, the
+		// start runs once swss's stop is over, which does no harm
+		steps = append(steps, "sudo systemctl start --no-block disunified-leave")
+	}
+	if lv == nil || lv.PreCheck == "" {
+		return steps
+	}
+	switch {
+	case lv.PreCheckSHA == sha(leavePreCheckScript):
+	case lv.PreCheckSHA == "" || lv.PreCheckOurs:
+		steps = append(steps, installFile(lv.PreCheck, "0755", leavePreCheckScript))
+	default:
+		c.warnOnce("leave pre-check "+lv.PreCheckSHA, "sonic: %s is not the bridge's (no disunified-leave marker); left as it is, so a reboot through SONiC's reboot script stops syncd with the ports still up (docs/drivers/sonic.md §11.47)", lv.PreCheck)
+	}
+	return steps
+}
+
+// leaveStart: the leave unit is to be started (down while swss and syncd run).
+func leaveStart(lv *l2Leave) bool {
+	return lv != nil && lv.Swss == "active" && lv.Syncd == "active" &&
+		(lv.Unit == "inactive" || lv.Unit == "failed" || lv.Unit == "")
+}
+
+// leaveAfter is the hooks' state once leaveSteps ran.
+func leaveAfter(lv *l2Leave) *l2Leave {
+	if lv == nil {
+		return nil
+	}
+	next := *lv
+	if leaveStart(lv) {
+		next.Unit = "active"
+	}
+	if lv.PreCheck != "" && (lv.PreCheckSHA == "" || lv.PreCheckOurs) {
+		next.PreCheckSHA, next.PreCheckOurs = sha(leavePreCheckScript), true
+	}
+	return &next
 }
 
 // confirmL2 dials the switch afresh once spanning tree is up and, if it
