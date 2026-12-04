@@ -16,3 +16,7 @@
 - `collect-leave.txt`: `collect.py` with the leave hooks installed by the bridge (the l2d
   section's `leave`); `config-help.txt`: this image's `config ... --help` texts, for the
   contract tests that start the driver on every capture.
+- `join-runs-20261204.txt`: the join's lab runs (docs/drivers/sonic.md §11.48.3) with
+  `contrib/sonic-image/vs-stp-hold/join-rig.sh`, reduced by `join-report.py`: per run, l2d's gate,
+  join and mstpd lines, the far ends' carrier, the APPL_DB admin states of the rig's ports, and the
+  first BPDU from the switch after each plain far end's link-up; seconds after the gate's start.

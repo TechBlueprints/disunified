@@ -1,0 +1,707 @@
+# The join on the lab VS (docs/drivers/sonic.md 11.48.3), 2026-12-04 UTC.
+# Image igmp-202511.20261203-0d916cddb under KVM on the build host; the
+# bridge stopped, l2d.py of the join branch at /usr/local/sbin/disunified-l2d,
+# contrib/sonic-image/vs-stp-hold/join-rig.sh (its header has the rig):
+#   Ethernet0 -- nbr1 (a host), Ethernet8 -- nbra (the neighbour's plain leg),
+#   PortChannel1 = Ethernet20 + Ethernet24 == bond1 (the neighbour's aggregate),
+#   the neighbour nbr0 run by the switch's own mstpd, the switch the root (4096).
+# Each run reduced by join-report.py from the run's watch.log (carrier and
+# APPL_DB admin state every 20 ms), journal and tcpdump of the far ends;
+# seconds after l2d's "every port blocking" line (the gate's start). Per-port
+# kernel state lines and the 0 s BPDU line are left out. Run order:
+#   boot-agg        orchagent held 15 s; the first l2d (no carrier mirror, no
+#                   early hold, no wait for the hold in the chip)
+#   boot-agg2       the same boot with the early hold, the gate's wait and the
+#                   rig's carrier mirror
+#   boot-nohold     no orchagent hold (the VS's own timing), the poll alone
+#   boot-nohold2    the same with the PORT_TABLE subscription
+#   boot-noagg      the bond's links down: no aggregate
+#   swss-restart    systemctl restart swss (the leave first): the first l2d of
+#                   that day (a join released before the gate); collected
+#                   before the second gate's release
+#   swss-restart2   the same with the fix; before it, an l2d restart with
+#                   mstpd running (the adoption, no hold)
+#   kill-gate       orchagent held 15 s, l2d SIGKILLed 3 s into the gate
+#   gatemax         orchagent held 130 s: the gate's 120 s deadline
+
+== boot-agg
+-- gate 1; mstpd started +13.01 s
+  -15.50  rig: carrier bond1 1
+  -15.50  rig: carrier nbr1 1
+  -15.50  rig: carrier nbra 1
+  -15.43  systemd[1]: Starting swss.service - switch state service...
+  -14.26  systemd[1]: Started swss.service - switch state service.
+  -14.26  systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+  -14.26  systemd[1]: Starting syncd.service - syncd service...
+  -13.13  systemd[1]: Started syncd.service - syncd service.
+  -13.13  systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+   -6.76  rig: admin Ethernet0 up
+   -6.76  rig: admin Ethernet20 up
+   -6.76  rig: admin Ethernet24 up
+   -6.76  rig: admin Ethernet8 up
+   -6.51  rig: carrier nbr1 0
+   -6.47  rig: carrier nbra 0
+   -6.36  rig: carrier bond1 0
+   -5.65  rig: carrier nbr1 1
+   -5.61  rig: carrier nbra 1
+   -5.58  rig: orchagent stopped (SIGSTOP)
+   -5.54  rig: carrier bond1 1
+   -0.01  l2d: started
+   +0.00  l2d: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+   +0.01  l2d: join: 30 plain ports down in the chip until spanning tree speaks on them (2 had link already: Ethernet0, Ethernet8); 2 aggregate members stay up (11.48)
+   +9.44  rig: orchagent continued (SIGCONT)
+  +10.58  rig: admin Ethernet0 down
+  +10.58  rig: admin Ethernet8 down
+  +10.60  rig: carrier nbr1 0
+  +10.62  rig: carrier nbra 0
+  +13.01  l2d: spanning tree: the chip complete after 13.0 s (31 linked ports; 31 bridge ports, 31 VLAN members, 2 aggregate members enabled, 31 STP ports, 1 VLANs in their own instance, the BPDU trap; the last to arrive: VLANs in their own
+  +13.03  l2d: spanning tree on: rstp, priority 4096
+  +16.65  l2d: PortChannel1: first forwarding in the chip 3.62 s after mstpd started
+  +16.67  l2d: join: PortChannel1 forwarding 3.6 s after mstpd started
+  +22.83  rig: admin Ethernet0 up
+  +22.83  rig: admin Ethernet8 up
+  +22.83  rig: carrier nbr1 1
+  +22.83  rig: carrier nbra 1
+  +22.84  l2d: join: 30 plain ports held 22.8 s, released (every linked aggregate settled (PortChannel1), the last 6.1 s ago): 30 back up
+  +23.05  l2d: BPDUs 10 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/7 Designated discarding; Ethernet8 1/7 Designated discarding; PortChannel1 1/8 Designated forwarding
+  +24.78  l2d: Ethernet8: first forwarding in the chip 11.75 s after mstpd started
+  +34.78  l2d: Ethernet4: first forwarding in the chip 21.75 s after mstpd started
+  +43.04  l2d: BPDUs 30 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/18 Designated forwarding; Ethernet8 3/19 Designated forwarding; PortChannel1 1/20 Designated forwarding
+nbr1: linked at the gate's start (before l2d's hold reached the chip), lost +10.60, before mstpd's start
+nbr1: carrier up +22.83
+   carrier +22.83 (20 ms poll): first BPDU from the switch +1.950 s from it
+nbra: linked at the gate's start (before l2d's hold reached the chip), lost +10.62, before mstpd's start
+nbra: carrier up +22.83
+   carrier +22.83 (20 ms poll): first BPDU from the switch -0.001 s from it
+bond1 (the aggregate): carrier kept through the gate; first BPDU from the switch after mstpd's start +0.015 s after it
+neighbour at the end: bond1 Root forwarding; nbra Alternate discarding
+
+== boot-agg2
+-- gate 1; mstpd started +12.99 s
+  -14.53  rig: carrier bond1 1
+  -14.53  rig: carrier nbr1 1
+  -14.53  rig: carrier nbra 1
+  -14.51  systemd[1]: Starting swss.service - switch state service...
+  -13.24  systemd[1]: Started swss.service - switch state service.
+  -13.22  systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+  -13.22  systemd[1]: Starting syncd.service - syncd service...
+  -12.05  systemd[1]: Started syncd.service - syncd service.
+  -12.04  systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+   -6.60  rig: admin Ethernet0 up
+   -6.60  rig: admin Ethernet20 up
+   -6.60  rig: admin Ethernet24 up
+   -6.60  rig: admin Ethernet8 up
+   -6.50  rig: switch carrier Ethernet24 0
+   -6.33  rig: carrier nbr1 0
+   -6.29  rig: carrier nbra 0
+   -6.17  rig: switch carrier Ethernet20 0
+   -6.15  rig: carrier bond1 0
+   -5.50  rig: carrier nbr1 1
+   -5.48  rig: switch carrier Ethernet20 1
+   -5.48  rig: switch carrier Ethernet24 1
+   -5.46  rig: carrier nbra 1
+   -5.43  rig: orchagent stopped (SIGSTOP)
+   -5.41  rig: carrier bond1 1
+   -5.29  l2d: join: 30 plain ports down in the chip until spanning tree speaks on them (2 had link already: Ethernet0, Ethernet8); 2 aggregate members stay up (11.48)
+   -0.00  l2d: started
+   +0.00  l2d: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+   +0.05  rig: switch carrier Ethernet0 1
+   +0.23  l2d: join: admin_status rewritten for Ethernet0, Ethernet12, Ethernet16, Ethernet100, Ethernet104, Ethernet108, Ethernet112, Ethernet116, Ethernet120, Ethernet124: down again
+   +0.43  l2d: join: admin_status rewritten for Ethernet4, Ethernet28, Ethernet32, Ethernet36, Ethernet40, Ethernet44, Ethernet48, Ethernet52, Ethernet56, Ethernet60, Ethernet64, Ethernet68 and 1 more: down again
+   +0.46  rig: switch carrier Ethernet8 1
+   +0.64  l2d: join: admin_status rewritten for Ethernet8, Ethernet76, Ethernet80, Ethernet84, Ethernet88, Ethernet92, Ethernet96: down again
+   +9.59  rig: orchagent continued (SIGCONT)
+  +10.68  rig: admin Ethernet0 down
+  +10.68  rig: admin Ethernet8 down
+  +10.68  rig: carrier nbr1 0
+  +10.68  rig: switch carrier Ethernet0 0
+  +10.71  rig: carrier nbra 0
+  +10.71  rig: switch carrier Ethernet8 0
+  +12.99  l2d: spanning tree: the chip complete after 13.0 s (29 linked ports; 31 bridge ports, 31 VLAN members, 2 aggregate members enabled, 31 STP ports, 1 VLANs in their own instance, the BPDU trap; the last to arrive: the BPDU trap, 10.
+  +13.02  l2d: spanning tree on: rstp, priority 4096
+  +16.78  l2d: PortChannel1: first forwarding in the chip 3.76 s after mstpd started
+  +16.96  l2d: join: PortChannel1 forwarding 3.9 s after mstpd started
+  +23.04  l2d: BPDUs 10 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/7 Designated discarding; PortChannel1 2/8 Designated forwarding
+  +23.11  l2d: join: 30 plain ports held 28.4 s, released (every linked aggregate settled (PortChannel1), the last 6.1 s ago): 30 back up
+  +23.12  rig: admin Ethernet0 up
+  +23.12  rig: admin Ethernet8 up
+  +23.12  rig: carrier nbr1 1
+  +23.12  rig: carrier nbra 1
+  +23.12  rig: switch carrier Ethernet0 1
+  +23.12  rig: switch carrier Ethernet8 1
+  +23.12  l2d: Ethernet8: first forwarding in the chip 10.10 s after mstpd started
+  +34.94  l2d: Ethernet4: first forwarding in the chip 21.92 s after mstpd started
+  +43.03  l2d: BPDUs 30 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/18 Designated forwarding; Ethernet8 1/13 Designated forwarding; PortChannel1 2/20 Designated forwarding
+nbr1: linked at the gate's start (before l2d's hold reached the chip), lost +10.68, before mstpd's start
+nbr1: carrier up +23.12
+   carrier +23.12 (20 ms poll): first BPDU from the switch -0.004 s from it
+nbra: linked at the gate's start (before l2d's hold reached the chip), lost +10.71, before mstpd's start
+nbra: carrier up +23.12
+   carrier +23.12 (20 ms poll): first BPDU from the switch -0.002 s from it
+bond1 (the aggregate): carrier kept through the gate; first BPDU from the switch after mstpd's start +0.020 s after it
+neighbour at the end: bond1 Root forwarding; nbra Alternate discarding
+
+== boot-nohold
+-- gate 1; mstpd started +3.04 s
+  -14.79  rig: carrier bond1 1
+  -14.79  rig: carrier nbr1 1
+  -14.79  rig: carrier nbra 1
+  -14.69  systemd[1]: Starting swss.service - switch state service...
+  -13.42  systemd[1]: Started swss.service - switch state service.
+  -13.41  systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+  -13.41  systemd[1]: Starting syncd.service - syncd service...
+  -12.65  systemd[1]: Started syncd.service - syncd service.
+  -12.64  systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+   -6.75  rig: admin Ethernet0 up
+   -6.75  rig: admin Ethernet20 up
+   -6.75  rig: admin Ethernet24 up
+   -6.75  rig: admin Ethernet8 up
+   -6.68  rig: switch carrier Ethernet24 0
+   -6.49  rig: carrier nbr1 0
+   -6.44  rig: carrier nbra 0
+   -6.40  rig: carrier bond1 0
+   -6.35  rig: switch carrier Ethernet20 0
+   -5.66  rig: carrier nbr1 1
+   -5.63  rig: switch carrier Ethernet20 1
+   -5.63  rig: switch carrier Ethernet24 1
+   -5.60  rig: carrier nbra 1
+   -5.56  rig: carrier bond1 1
+   -5.53  l2d: join: 30 plain ports down in the chip until spanning tree speaks on them (2 had link already: Ethernet0, Ethernet8); 2 aggregate members stay up (11.48)
+   -4.72  rig: admin Ethernet0 down
+   -4.72  rig: admin Ethernet8 down
+   -4.72  rig: carrier nbr1 0
+   -4.69  rig: carrier nbra 0
+   -0.09  rig: switch carrier Ethernet0 0
+   -0.06  rig: admin Ethernet0 up
+   -0.06  rig: carrier nbr1 1
+   -0.06  rig: switch carrier Ethernet0 1
+   -0.00  l2d: started
+   +0.00  l2d: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+   +0.04  l2d: join: admin_status rewritten for Ethernet0, Ethernet100, Ethernet104, Ethernet108, Ethernet112: down again
+   +0.06  rig: admin Ethernet0 down
+   +0.06  rig: carrier nbr1 0
+   +0.06  rig: switch carrier Ethernet0 0
+   +0.26  l2d: join: admin_status rewritten for Ethernet4, Ethernet12, Ethernet16, Ethernet28, Ethernet32, Ethernet36, Ethernet40, Ethernet44, Ethernet116, Ethernet120, Ethernet124: down again
+   +0.40  rig: admin Ethernet8 up
+   +0.40  rig: carrier nbra 1
+   +0.40  rig: switch carrier Ethernet8 1
+   +0.45  rig: admin Ethernet8 down
+   +0.46  l2d: join: admin_status rewritten for Ethernet8, Ethernet48, Ethernet52, Ethernet56, Ethernet60, Ethernet64, Ethernet68, Ethernet72, Ethernet76, Ethernet80, Ethernet84, Ethernet88 and 1 more: down again
+   +0.48  rig: carrier nbra 0
+   +0.48  rig: switch carrier Ethernet8 0
+   +0.66  l2d: join: admin_status rewritten for Ethernet96: down again
+   +3.04  l2d: spanning tree: the chip complete after 3.0 s (29 linked ports; 31 bridge ports, 31 VLAN members, 2 aggregate members enabled, 31 STP ports, 1 VLANs in their own instance, the BPDU trap; the last to arrive: STP ports, 0.8 s in
+   +3.07  l2d: spanning tree on: rstp, priority 4096
+   +6.84  l2d: PortChannel1: first forwarding in the chip 3.77 s after mstpd started
+   +7.02  l2d: join: PortChannel1 forwarding 4.0 s after mstpd started
+  +13.08  l2d: BPDUs 10 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/7 Designated discarding; PortChannel1 2/8 Designated forwarding
+  +13.18  l2d: join: 30 plain ports held 18.7 s, released (every linked aggregate settled (PortChannel1), the last 6.1 s ago): 30 back up
+  +13.18  rig: admin Ethernet0 up
+  +13.18  rig: admin Ethernet8 up
+  +13.18  rig: carrier nbr1 1
+  +13.18  rig: carrier nbra 1
+  +13.18  rig: switch carrier Ethernet0 1
+  +13.18  rig: switch carrier Ethernet8 1
+  +13.18  l2d: Ethernet8: first forwarding in the chip 10.11 s after mstpd started
+  +24.71  l2d: Ethernet4: first forwarding in the chip 21.64 s after mstpd started
+  +33.08  l2d: BPDUs 30 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/18 Designated forwarding; Ethernet8 1/13 Designated forwarding; PortChannel1 2/20 Designated forwarding
+nbr1: linked at the gate's start (before l2d's hold reached the chip), lost +0.06, before mstpd's start
+nbr1: carrier up +13.18
+   carrier +13.18 (20 ms poll): first BPDU from the switch -0.005 s from it
+nbra: carrier up +0.40, +13.18
+   FAULT: linked before mstpd started at +0.40
+   carrier +13.18 (20 ms poll): first BPDU from the switch -0.003 s from it
+bond1 (the aggregate): carrier kept through the gate; first BPDU from the switch after mstpd's start +0.016 s after it
+neighbour at the end: bond1 Root forwarding; nbra Alternate discarding
+
+== boot-nohold2
+-- gate 1; mstpd started +3.27 s
+  -14.63  rig: carrier bond1 1
+  -14.63  rig: carrier nbr1 1
+  -14.63  rig: carrier nbra 1
+  -14.56  systemd[1]: Starting swss.service - switch state service...
+  -13.35  systemd[1]: Started swss.service - switch state service.
+  -13.34  systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+  -13.34  systemd[1]: Starting syncd.service - syncd service...
+  -12.35  systemd[1]: Started syncd.service - syncd service.
+  -12.34  systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+   -6.70  rig: admin Ethernet0 up
+   -6.70  rig: admin Ethernet20 up
+   -6.70  rig: admin Ethernet24 up
+   -6.70  rig: admin Ethernet8 up
+   -6.62  rig: switch carrier Ethernet24 0
+   -6.42  rig: carrier nbr1 0
+   -6.40  rig: carrier nbra 0
+   -6.30  rig: carrier bond1 0
+   -6.30  rig: switch carrier Ethernet20 0
+   -5.68  rig: carrier nbr1 1
+   -5.65  rig: switch carrier Ethernet20 1
+   -5.65  rig: switch carrier Ethernet24 1
+   -5.63  l2d: join: 30 plain ports down in the chip until spanning tree speaks on them (0 had link already); 2 aggregate members stay up (11.48)
+   -5.63  rig: carrier nbra 1
+   -5.57  rig: carrier bond1 1
+   -4.95  rig: admin Ethernet0 down
+   -4.95  rig: admin Ethernet8 down
+   -4.95  rig: carrier nbr1 0
+   -4.92  rig: carrier nbra 0
+   -0.00  l2d: started
+   +0.00  l2d: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+   +0.06  rig: switch carrier Ethernet0 0
+   +0.09  rig: admin Ethernet0 up
+   +0.09  rig: carrier nbr1 1
+   +0.09  rig: switch carrier Ethernet0 1
+   +0.10  l2d: join: admin_status taken up for Ethernet0, Ethernet100: down again
+   +0.12  rig: admin Ethernet0 down
+   +0.12  rig: carrier nbr1 0
+   +0.12  rig: switch carrier Ethernet0 0
+   +0.12  l2d: join: admin_status taken up for Ethernet104: down again
+   +0.15  l2d: join: admin_status taken up for Ethernet108: down again
+   +0.17  l2d: join: admin_status taken up for Ethernet112: down again
+   +0.18  l2d: join: admin_status taken up for Ethernet116: down again
+   +0.20  l2d: join: admin_status taken up for Ethernet12: down again
+   +0.22  l2d: join: admin_status taken up for Ethernet120: down again
+   +0.24  l2d: join: admin_status taken up for Ethernet124: down again
+   +0.26  l2d: join: admin_status taken up for Ethernet16: down again
+   +0.28  l2d: join: admin_status taken up for Ethernet28: down again
+   +0.38  l2d: join: admin_status taken up for Ethernet4, Ethernet32, Ethernet36, Ethernet40, Ethernet44: down again
+   +0.39  l2d: join: admin_status taken up for Ethernet48: down again
+   +0.41  l2d: join: admin_status taken up for Ethernet52: down again
+   +0.42  l2d: join: admin_status taken up for Ethernet56: down again
+   +0.43  l2d: join: admin_status taken up for Ethernet60: down again
+   +0.45  l2d: join: admin_status rewritten for Ethernet64: down again
+   +0.48  l2d: join: admin_status taken up for Ethernet68: down again
+   +0.50  l2d: join: admin_status taken up for Ethernet72: down again
+   +0.52  l2d: join: admin_status taken up for Ethernet76: down again
+   +0.53  rig: switch carrier Ethernet8 0
+   +0.55  l2d: join: admin_status taken up for Ethernet8, Ethernet80: down again
+   +0.56  rig: admin Ethernet8 up
+   +0.56  rig: carrier nbra 1
+   +0.56  rig: switch carrier Ethernet8 1
+   +0.57  l2d: join: admin_status taken up for Ethernet84: down again
+   +0.59  rig: admin Ethernet8 down
+   +0.59  rig: carrier nbra 0
+   +0.59  rig: switch carrier Ethernet8 0
+   +0.61  l2d: join: admin_status taken up for Ethernet88, Ethernet92: down again
+   +0.62  l2d: join: admin_status taken up for Ethernet96: down again
+   +3.27  l2d: spanning tree: the chip complete after 3.3 s (29 linked ports; 31 bridge ports, 31 VLAN members, 2 aggregate members enabled, 31 STP ports, 1 VLANs in their own instance, the BPDU trap; the last to arrive: STP ports, 1.1 s in
+   +3.29  l2d: spanning tree on: rstp, priority 4096
+   +6.85  l2d: PortChannel1: first forwarding in the chip 3.56 s after mstpd started
+   +6.85  l2d: join: PortChannel1 forwarding 3.6 s after mstpd started
+  +13.00  l2d: join: 30 plain ports held 18.6 s, released (every linked aggregate settled (PortChannel1), the last 6.1 s ago): 30 back up
+  +13.01  rig: admin Ethernet0 up
+  +13.01  rig: admin Ethernet8 up
+  +13.01  rig: carrier nbr1 1
+  +13.01  rig: carrier nbra 1
+  +13.01  rig: switch carrier Ethernet0 1
+  +13.01  rig: switch carrier Ethernet8 1
+  +13.01  l2d: Ethernet8: first forwarding in the chip 9.72 s after mstpd started
+  +13.31  l2d: BPDUs 10 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet0 0/1 Designated discarding; Ethernet4 0/7 Designated discarding; Ethernet8 1/2 Designated forwarding; PortChannel1 2/9 Designated forwarding
+  +24.67  l2d: Ethernet4: first forwarding in the chip 21.39 s after mstpd started
+  +33.30  l2d: BPDUs 30 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/18 Designated forwarding; Ethernet8 1/13 Designated forwarding; PortChannel1 2/20 Designated forwarding
+nbr1: carrier up +0.09, +13.01
+   FAULT: linked before mstpd started at +0.09
+   carrier +13.01 (20 ms poll): first BPDU from the switch -0.005 s from it
+nbra: carrier up +0.56, +13.01
+   FAULT: linked before mstpd started at +0.56
+   carrier +13.01 (20 ms poll): first BPDU from the switch -0.002 s from it
+bond1 (the aggregate): carrier kept through the gate; first BPDU from the switch after mstpd's start +0.006 s after it
+neighbour at the end: bond1 Root forwarding; nbra Alternate discarding
+
+== boot-noagg
+-- gate 1; mstpd started +3.25 s
+  -60.38  rig: carrier nbr1 0
+  -60.38  rig: admin Ethernet0 down
+  -60.38  rig: admin Ethernet20 down
+  -60.38  rig: admin Ethernet24 down
+  -60.38  rig: admin Ethernet8 down
+  -60.38  rig: switch carrier Ethernet0 0
+  -60.35  rig: carrier nbra 0
+  -60.35  rig: switch carrier Ethernet20 0
+  -60.35  rig: switch carrier Ethernet24 0
+  -60.35  rig: switch carrier Ethernet8 0
+  -60.28  rig: carrier bond1 0
+  -17.69  systemd[1]: Starting rig-join-boot.service - join rig: the far ends' links before swss...
+  -14.66  rig: carrier bond1 0
+  -14.66  rig: carrier nbr1 1
+  -14.66  rig: carrier nbra 1
+  -14.59  systemd[1]: Starting swss.service - switch state service...
+  -13.27  systemd[1]: Started swss.service - switch state service.
+  -13.26  systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+  -13.25  systemd[1]: Starting syncd.service - syncd service...
+  -12.42  systemd[1]: Started syncd.service - syncd service.
+  -12.42  systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+   -6.70  rig: admin Ethernet0 up
+   -6.70  rig: admin Ethernet20 up
+   -6.70  rig: admin Ethernet24 up
+   -6.70  rig: admin Ethernet8 up
+   -6.60  rig: switch carrier Ethernet24 1
+   -6.42  rig: carrier nbr1 0
+   -6.38  rig: carrier nbra 0
+   -6.27  rig: switch carrier Ethernet20 1
+   -5.58  rig: carrier nbr1 1
+   -5.54  l2d: join: 30 plain ports down in the chip until spanning tree speaks on them (0 had link already); 2 aggregate members stay up (11.48)
+   -5.54  rig: carrier nbra 1
+   -4.63  rig: admin Ethernet0 down
+   -4.63  rig: admin Ethernet8 down
+   -4.63  rig: carrier nbr1 0
+   -4.60  rig: carrier nbra 0
+   -0.03  rig: switch carrier Ethernet0 0
+   -0.01  l2d: started
+   +0.00  l2d: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+   +0.01  rig: admin Ethernet0 up
+   +0.01  rig: carrier nbr1 1
+   +0.01  rig: switch carrier Ethernet0 1
+   +0.04  l2d: join: admin_status set up again (Ethernet100 queued or taken by the last look; Ethernet0 taken by orchagent, seen at once): down again
+   +0.04  rig: admin Ethernet0 down
+   +0.07  rig: carrier nbr1 0
+   +0.07  rig: switch carrier Ethernet0 0
+   +0.26  l2d: join: admin_status set up again (Ethernet12, Ethernet16, Ethernet28, Ethernet104, Ethernet108, Ethernet112, Ethernet116, Ethernet120, Ethernet124 taken by orchagent, seen at once): down again
+   +0.46  l2d: join: admin_status set up again (Ethernet72 queued or taken by the last look; Ethernet4, Ethernet32, Ethernet36, Ethernet40, Ethernet44, Ethernet48, Ethernet52, Ethernet56, Ethernet60, Ethernet64, Ethernet68 taken by orchagen
+   +0.50  rig: admin Ethernet8 up
+   +0.50  rig: carrier nbra 1
+   +0.50  rig: switch carrier Ethernet8 1
+   +0.53  rig: admin Ethernet8 down
+   +0.53  rig: carrier nbra 0
+   +0.53  rig: switch carrier Ethernet8 0
+   +0.66  l2d: join: admin_status set up again (Ethernet8, Ethernet76, Ethernet80, Ethernet84, Ethernet88, Ethernet92, Ethernet96 taken by orchagent, seen at once): down again
+   +3.25  l2d: spanning tree: the chip complete after 3.2 s (28 linked ports; 31 bridge ports, 31 VLAN members, 0 aggregate members enabled, 31 STP ports, 1 VLANs in their own instance, the BPDU trap; the last to arrive: STP ports, 1.1 s in
+   +3.28  l2d: spanning tree on: rstp, priority 4096
+   +3.33  rig: admin Ethernet0 up
+   +3.33  rig: admin Ethernet8 up
+   +3.33  rig: carrier nbr1 1
+   +3.33  rig: switch carrier Ethernet0 1
+   +3.34  l2d: join: 30 plain ports held 8.9 s, released (no aggregate has link): 30 back up
+   +3.36  rig: carrier nbra 1
+   +3.36  rig: switch carrier Ethernet8 1
+   +6.84  l2d: Ethernet8: first forwarding in the chip 3.56 s after mstpd started
+  +13.30  l2d: BPDUs 10 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/7 Designated discarding; Ethernet8 2/7 Designated forwarding
+nbr1: carrier up +0.01, +3.33
+   FAULT: linked before mstpd started at +0.01
+   carrier +3.33 (20 ms poll): first BPDU from the switch -0.001 s from it
+nbra: carrier up +0.50, +3.36
+   FAULT: linked before mstpd started at +0.50
+   carrier +3.36 (20 ms poll): first BPDU from the switch -0.002 s from it
+bond1 (the aggregate): no carrier at the gate's start (no aggregate)
+neighbour at the end: bond1 Disabled discarding; nbra Root forwarding
+
+== swss-restart
+-- gate 1; mstpd started +3.24 s
+  -41.79  rig: admin Ethernet0 up
+  -41.79  rig: admin Ethernet20 up
+  -41.79  rig: admin Ethernet24 up
+  -41.79  rig: admin Ethernet8 up
+  -41.79  rig: carrier bond1 1
+  -41.79  rig: carrier nbr1 1
+  -41.79  rig: carrier nbra 1
+  -41.79  rig: switch carrier Ethernet0 1
+  -41.79  rig: switch carrier Ethernet20 1
+  -41.79  rig: switch carrier Ethernet24 1
+  -41.79  rig: switch carrier Ethernet8 1
+  -40.61  l2d: PortChannel1: first forwarding in the chip 40.45 s after mstpd started
+  -36.82  systemd[1]: Stopping disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+  -36.67  rig: admin Ethernet0 down
+  -36.67  rig: admin Ethernet20 down
+  -36.67  rig: admin Ethernet24 down
+  -36.67  rig: admin Ethernet8 down
+  -36.67  rig: carrier nbr1 0
+  -36.67  rig: switch carrier Ethernet0 0
+  -36.67  rig: switch carrier Ethernet20 0
+  -36.67  rig: switch carrier Ethernet24 0
+  -36.65  rig: carrier nbra 0
+  -36.65  rig: switch carrier Ethernet8 0
+  -36.59  l2d: leave (stop): 32 ports down in the chip in 0.12 s; the 4 that had link have none now
+  -36.59  systemd[1]: Stopped disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops.
+  -36.59  systemd[1]: Stopping swss.service - switch state service...
+  -36.56  rig: carrier bond1 0
+  -18.70  systemd[1]: Stopping syncd.service - syncd service...
+  -14.79  systemd[1]: Stopped syncd.service - syncd service.
+  -14.78  systemd[1]: Stopped swss.service - switch state service.
+  -14.78  systemd[1]: Starting swss.service - switch state service...
+  -13.36  systemd[1]: Started swss.service - switch state service.
+  -12.99  systemd[1]: Starting syncd.service - syncd service...
+  -12.13  systemd[1]: Started syncd.service - syncd service.
+   -6.97  rig: admin Ethernet0 up
+   -6.97  rig: admin Ethernet20 up
+   -6.97  rig: admin Ethernet24 up
+   -6.97  rig: admin Ethernet8 up
+   -6.91  rig: switch carrier Ethernet24 0
+   -6.77  rig: switch carrier Ethernet20 0
+   -6.06  rig: carrier nbr1 1
+   -6.03  rig: switch carrier Ethernet20 1
+   -6.03  rig: switch carrier Ethernet24 1
+   -6.01  rig: carrier bond1 1
+   -6.01  rig: carrier nbra 1
+   -4.27  l2d: join: 30 plain ports down in the chip until spanning tree speaks on them (2 had link already: Ethernet0, Ethernet8); 2 aggregate members stay up (11.48)
+   -4.26  l2d: leave over (syncd started again since the leave (stop)): 0 ports back to their configured admin state; held down still: Ethernet0, Ethernet4, Ethernet8, Ethernet12, Ethernet16, Ethernet28, Ethernet32, Ethernet36, Ethernet40, 
+   -4.25  rig: admin Ethernet0 down
+   -4.25  rig: admin Ethernet8 down
+   -4.25  rig: carrier nbr1 0
+   -4.25  rig: carrier nbra 0
+   -4.25  systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+   -4.23  rig: admin Ethernet0 up
+   -4.23  rig: carrier nbr1 1
+   -4.23  rig: switch carrier Ethernet0 1
+   -4.21  rig: admin Ethernet8 up
+   -4.21  rig: carrier nbra 1
+   -4.21  rig: switch carrier Ethernet8 1
+   -4.10  l2d: join: 30 plain ports held 0.2 s, released (no aggregate has link): 30 back up
+   -0.00  l2d: Bridge was recreated (swss restart?): re-enabling spanning tree
+   +0.00  l2d: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+   +0.01  l2d: join: 30 plain ports down in the chip until spanning tree speaks on them (2 had link already: Ethernet0, Ethernet8); 2 aggregate members stay up (11.48)
+   +0.03  l2d: 802.1X: swss restarted; the controlled ports are placed again
+   +0.03  rig: admin Ethernet0 down
+   +0.03  rig: admin Ethernet8 down
+   +0.03  rig: carrier nbr1 0
+   +0.03  rig: switch carrier Ethernet0 0
+   +0.04  l2d: join: admin_status set up again (Ethernet120 queued or taken by the last look): down again
+   +0.11  rig: carrier nbra 0
+   +0.11  rig: switch carrier Ethernet8 0
+   +0.26  l2d: join: admin_status set up again (Ethernet52 queued or taken by the last look; Ethernet4, Ethernet16, Ethernet28, Ethernet32, Ethernet36, Ethernet40, Ethernet44, Ethernet48, Ethernet124 taken by orchagent, seen at once): down 
+   +0.47  l2d: join: admin_status set up again (Ethernet8, Ethernet56, Ethernet60, Ethernet64, Ethernet68, Ethernet72, Ethernet76, Ethernet80, Ethernet84, Ethernet88, Ethernet92, Ethernet96 taken by orchagent, seen at once): down again
+   +3.24  l2d: spanning tree: the chip complete after 3.2 s (29 linked ports; 31 bridge ports, 31 VLAN members, 2 aggregate members enabled, 31 STP ports, 1 VLANs in their own instance, the BPDU trap; the last to arrive: STP ports, 1.0 s in
+   +3.27  l2d: spanning tree on: rstp, priority 4096
+nbr1: linked at the gate's start (before l2d's hold reached the chip), lost +0.03, before mstpd's start
+nbr1: carrier up never
+nbra: linked at the gate's start (before l2d's hold reached the chip), lost +0.11, before mstpd's start
+nbra: carrier up never
+bond1 (the aggregate): carrier kept through the gate; first BPDU from the switch after mstpd's start +0.017 s after it
+neighbour at the end: bond1 Root forwarding; nbra Disabled discarding
+
+== swss-restart2
+-- gate 1; mstpd started +3.50 s
+  -47.81  rig: admin Ethernet0 up
+  -47.81  rig: admin Ethernet20 up
+  -47.81  rig: admin Ethernet24 up
+  -47.81  rig: admin Ethernet8 up
+  -47.81  rig: carrier bond1 1
+  -47.81  rig: carrier nbr1 1
+  -47.81  rig: carrier nbra 1
+  -47.81  rig: switch carrier Ethernet0 1
+  -47.81  rig: switch carrier Ethernet20 1
+  -47.81  rig: switch carrier Ethernet24 1
+  -47.81  rig: switch carrier Ethernet8 1
+  -42.84  systemd[1]: Stopping disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+  -42.70  rig: admin Ethernet0 down
+  -42.70  rig: admin Ethernet20 down
+  -42.70  rig: admin Ethernet24 down
+  -42.70  rig: admin Ethernet8 down
+  -42.70  rig: carrier nbr1 0
+  -42.70  rig: switch carrier Ethernet0 0
+  -42.66  rig: switch carrier Ethernet20 0
+  -42.66  rig: switch carrier Ethernet24 0
+  -42.63  rig: carrier nbra 0
+  -42.63  rig: switch carrier Ethernet8 0
+  -42.61  rig: carrier bond1 0
+  -42.59  l2d: leave (stop): 32 ports down in the chip in 0.13 s; the 4 that had link have none now
+  -42.59  systemd[1]: Stopped disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops.
+  -34.38  systemd[1]: Stopping swss.service - switch state service...
+  -17.17  systemd[1]: Stopping syncd.service - syncd service...
+  -14.13  systemd[1]: Stopped syncd.service - syncd service.
+  -14.12  systemd[1]: Stopped swss.service - switch state service.
+  -14.12  systemd[1]: Starting swss.service - switch state service...
+  -13.29  systemd[1]: Started swss.service - switch state service.
+  -13.19  systemd[1]: Starting syncd.service - syncd service...
+  -12.75  systemd[1]: Started syncd.service - syncd service.
+   -6.98  rig: admin Ethernet0 up
+   -6.98  rig: admin Ethernet20 up
+   -6.98  rig: admin Ethernet24 up
+   -6.98  rig: admin Ethernet8 up
+   -6.89  rig: switch carrier Ethernet24 0
+   -6.78  rig: switch carrier Ethernet20 0
+   -6.12  rig: carrier nbr1 1
+   -6.10  rig: switch carrier Ethernet20 1
+   -6.10  rig: switch carrier Ethernet24 1
+   -6.07  rig: carrier nbra 1
+   -6.05  rig: carrier bond1 1
+   -6.04  l2d: join: 30 plain ports down in the chip until spanning tree speaks on them (2 had link already: Ethernet0, Ethernet8); 2 aggregate members stay up (11.48)
+   -6.03  l2d: leave over (syncd started again since the leave (stop)): 0 ports back to their configured admin state; held down still: Ethernet0, Ethernet4, Ethernet8, Ethernet12, Ethernet16, Ethernet28, Ethernet32, Ethernet36, Ethernet40, 
+   -5.75  systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+   -5.31  rig: carrier nbr1 0
+   -5.31  rig: admin Ethernet0 down
+   -5.31  rig: admin Ethernet8 down
+   -5.29  rig: carrier nbra 0
+   -0.18  rig: switch carrier Ethernet0 0
+   -0.01  l2d: join: admin_status set up again (Ethernet124 queued or taken by the last look; Ethernet0, Ethernet12, Ethernet100, Ethernet104, Ethernet108, Ethernet112, Ethernet116, Ethernet120 taken by orchagent, seen at once): down again
+   -0.00  l2d: Bridge was recreated (swss restart?): re-enabling spanning tree
+   +0.00  l2d: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+   +0.04  l2d: 802.1X: swss restarted; the controlled ports are placed again
+   +0.05  l2d: join: admin_status set up again (Ethernet16 queued or taken by the last look): down again
+   +0.27  l2d: join: admin_status set up again (Ethernet4, Ethernet28, Ethernet32, Ethernet36, Ethernet40, Ethernet44 taken by orchagent, seen at once): down again
+   +0.46  l2d: join: admin_status set up again (Ethernet48, Ethernet52, Ethernet56, Ethernet60, Ethernet64, Ethernet68, Ethernet72, Ethernet76 taken by orchagent, seen at once): down again
+   +0.49  rig: admin Ethernet8 up
+   +0.49  rig: carrier nbra 1
+   +0.49  rig: switch carrier Ethernet8 1
+   +0.52  rig: admin Ethernet8 down
+   +0.52  rig: carrier nbra 0
+   +0.52  rig: switch carrier Ethernet8 0
+   +0.67  l2d: join: admin_status set up again (Ethernet8, Ethernet80, Ethernet84, Ethernet88, Ethernet92, Ethernet96 taken by orchagent, seen at once): down again
+   +3.50  l2d: spanning tree: the chip complete after 3.5 s (29 linked ports; 31 bridge ports, 31 VLAN members, 2 aggregate members enabled, 31 STP ports, 1 VLANs in their own instance, the BPDU trap; the last to arrive: STP ports, 1.3 s in
+   +3.53  l2d: spanning tree on: rstp, priority 4096
+   +7.09  l2d: PortChannel1: first forwarding in the chip 3.56 s after mstpd started
+   +7.27  l2d: join: PortChannel1 forwarding 3.7 s after mstpd started
+  +13.44  rig: carrier nbr1 1
+  +13.44  rig: admin Ethernet0 up
+  +13.44  rig: admin Ethernet8 up
+  +13.44  rig: switch carrier Ethernet0 1
+  +13.44  l2d: join: 30 plain ports held 19.5 s, released (every linked aggregate settled (PortChannel1), the last 6.1 s ago): 30 back up
+  +13.47  rig: carrier nbra 1
+  +13.47  rig: switch carrier Ethernet8 1
+  +13.47  l2d: Ethernet8: first forwarding in the chip 9.94 s after mstpd started
+  +13.54  l2d: BPDUs 10 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet0 0/1 Designated discarding; Ethernet4 0/7 Designated discarding; Ethernet8 1/2 Designated forwarding; PortChannel1 2/9 Designated forwarding
+  +25.23  l2d: Ethernet4: first forwarding in the chip 21.71 s after mstpd started
+nbr1: carrier up +13.44
+   carrier +13.44 (20 ms poll): first BPDU from the switch -0.002 s from it
+nbra: carrier up +0.49, +13.47
+   FAULT: linked before mstpd started at +0.49
+   carrier +13.47 (20 ms poll): first BPDU from the switch -0.002 s from it
+bond1 (the aggregate): carrier kept through the gate; first BPDU from the switch after mstpd's start +0.016 s after it
+neighbour at the end: bond1 Root forwarding; nbra Alternate discarding
+(before this run, systemctl restart disunified-l2d with mstpd running:)
+disunified-l2d[11915]: spanning tree on: rstp, priority 4096 (mstpd adopted)
+disunified-l2d[11915]: spanning tree adopted: the chip check finds 31 linked ports, every one complete (31 bridge ports, 31 VLAN members, 2 aggregate members enabled, 31 STP ports, 1 VLANs in their ow
+
+== kill-gate
+-- gate 1; mstpd started never
+  -14.83  rig: carrier bond1 1
+  -14.83  rig: carrier nbr1 1
+  -14.83  rig: carrier nbra 1
+  -14.75  systemd[1]: Starting swss.service - switch state service...
+  -13.50  systemd[1]: Started swss.service - switch state service.
+  -13.50  systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+  -13.50  systemd[1]: Starting syncd.service - syncd service...
+  -12.40  systemd[1]: Started syncd.service - syncd service.
+  -12.40  systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+   -6.84  rig: admin Ethernet0 up
+   -6.84  rig: admin Ethernet20 up
+   -6.84  rig: admin Ethernet24 up
+   -6.84  rig: admin Ethernet8 up
+   -6.75  rig: switch carrier Ethernet24 0
+   -6.58  rig: carrier nbr1 0
+   -6.53  rig: carrier nbra 0
+   -6.43  rig: switch carrier Ethernet20 0
+   -6.41  rig: carrier bond1 0
+   -5.77  rig: carrier nbr1 1
+   -5.74  rig: carrier nbra 1
+   -5.74  rig: switch carrier Ethernet20 1
+   -5.74  rig: switch carrier Ethernet24 1
+   -5.72  l2d: join: 30 plain ports down in the chip until spanning tree speaks on them (0 had link already); 2 aggregate members stay up (11.48)
+   -5.68  rig: orchagent stopped (SIGSTOP)
+   -5.66  rig: carrier bond1 1
+   -0.12  rig: switch carrier Ethernet0 1
+   -0.00  l2d: started
+   +0.00  l2d: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+   +0.02  l2d: join: admin_status set up again (Ethernet0, Ethernet12, Ethernet100, Ethernet104, Ethernet108, Ethernet112, Ethernet116, Ethernet120 queued or taken by the last look): down again
+   +0.22  l2d: join: admin_status set up again (Ethernet4, Ethernet16, Ethernet28, Ethernet32, Ethernet36, Ethernet40, Ethernet44, Ethernet48, Ethernet52, Ethernet56, Ethernet60, Ethernet124 queued or taken by the last look): down again
+   +0.29  rig: switch carrier Ethernet8 1
+   +0.42  l2d: join: admin_status set up again (Ethernet8, Ethernet64, Ethernet68, Ethernet72, Ethernet76, Ethernet80, Ethernet84, Ethernet88, Ethernet92, Ethernet96 queued or taken by the last look): down again
+   +3.03  rig: l2d killed (SIGKILL) pid 1921
+   +6.13  systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+   +6.25  l2d: started
+nbr1: linked at the gate's start (before l2d's hold reached the chip), lost +10.46, before mstpd's start
+nbr1: carrier up never
+nbra: linked at the gate's start (before l2d's hold reached the chip), lost +10.48, before mstpd's start
+nbra: carrier up never
+bond1 (the aggregate): carrier kept through the gate; first BPDU from the switch after mstpd's start none
+-- gate 2; mstpd started +6.52 s
+   -3.23  rig: l2d killed (SIGKILL) pid 1921
+   -0.13  systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+   -0.00  l2d: started
+   +0.00  l2d: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+   +0.00  l2d: join: the hold of 30 ports kept, taken 12.0 s ago: spanning tree starts again
+   +3.09  rig: orchagent continued (SIGCONT)
+   +4.20  rig: admin Ethernet0 down
+   +4.20  rig: admin Ethernet8 down
+   +4.20  rig: carrier nbr1 0
+   +4.20  rig: switch carrier Ethernet0 0
+   +4.23  rig: carrier nbra 0
+   +4.23  rig: switch carrier Ethernet8 0
+   +6.52  l2d: spanning tree: the chip complete after 6.5 s (29 linked ports; 31 bridge ports, 31 VLAN members, 2 aggregate members enabled, 31 STP ports, 1 VLANs in their own instance, the BPDU trap; the last to arrive: the BPDU trap, 4.2 
+   +6.55  l2d: spanning tree on: rstp, priority 4096
+  +10.23  l2d: PortChannel1: first forwarding in the chip 3.68 s after mstpd started
+  +10.29  l2d: join: PortChannel1 forwarding 3.7 s after mstpd started
+  +16.40  rig: admin Ethernet0 up
+  +16.40  rig: admin Ethernet8 up
+  +16.40  rig: carrier nbr1 1
+  +16.40  rig: switch carrier Ethernet0 1
+  +16.40  l2d: join: 30 plain ports held 28.4 s, released (every linked aggregate settled (PortChannel1), the last 6.1 s ago): 30 back up
+  +16.42  rig: carrier nbra 1
+  +16.42  rig: switch carrier Ethernet8 1
+  +16.42  l2d: Ethernet8: first forwarding in the chip 9.88 s after mstpd started
+  +16.57  l2d: BPDUs 10 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet0 0/1 Designated discarding; Ethernet4 0/7 Designated discarding; Ethernet8 1/2 Designated forwarding; PortChannel1 2/9 Designated forwarding
+  +28.19  l2d: Ethernet4: first forwarding in the chip 21.65 s after mstpd started
+nbr1: linked at the gate's start (before l2d's hold reached the chip), lost +4.20, before mstpd's start
+nbr1: carrier up +16.40
+   carrier +16.40 (20 ms poll): first BPDU from the switch -0.001 s from it
+nbra: linked at the gate's start (before l2d's hold reached the chip), lost +4.23, before mstpd's start
+nbra: carrier up +16.42
+   carrier +16.42 (20 ms poll): first BPDU from the switch +0.000 s from it
+bond1 (the aggregate): carrier kept through the gate; first BPDU from the switch after mstpd's start +0.020 s after it
+neighbour at the end: bond1 Root forwarding; nbra Alternate discarding
+
+== gatemax
+-- gate 1; mstpd started +120.03 s
+  -14.76  rig: carrier nbr1 1
+  -14.76  rig: carrier nbra 1
+  -14.76  rig: carrier bond1 1
+  -14.67  systemd[1]: Starting swss.service - switch state service...
+  -13.41  systemd[1]: Started swss.service - switch state service.
+  -13.41  systemd[1]: Started disunified-l2d.service - disunified spanning tree and loop protection (mstpd, StpOrch glue).
+  -13.40  systemd[1]: Starting syncd.service - syncd service...
+  -12.50  systemd[1]: Started syncd.service - syncd service.
+  -12.50  systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+   -6.82  rig: admin Ethernet0 up
+   -6.82  rig: admin Ethernet20 up
+   -6.82  rig: admin Ethernet24 up
+   -6.82  rig: admin Ethernet8 up
+   -6.74  rig: switch carrier Ethernet24 0
+   -6.57  rig: carrier nbr1 0
+   -6.53  rig: carrier nbra 0
+   -6.48  rig: carrier bond1 0
+   -6.43  rig: switch carrier Ethernet20 0
+   -5.75  rig: carrier nbr1 1
+   -5.72  rig: switch carrier Ethernet20 1
+   -5.72  rig: switch carrier Ethernet24 1
+   -5.70  rig: carrier nbra 1
+   -5.69  l2d: join: 30 plain ports down in the chip until spanning tree speaks on them (0 had link already); 2 aggregate members stay up (11.48)
+   -5.67  rig: orchagent stopped (SIGSTOP)
+   -5.63  rig: carrier bond1 1
+   -0.08  rig: switch carrier Ethernet0 1
+   -0.00  l2d: started
+   +0.00  l2d: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+   +0.01  l2d: join: admin_status set up again (Ethernet0, Ethernet100, Ethernet104, Ethernet108 queued or taken by the last look): down again
+   +0.22  l2d: join: admin_status set up again (Ethernet4, Ethernet12, Ethernet16, Ethernet28, Ethernet32, Ethernet36, Ethernet40, Ethernet112, Ethernet116, Ethernet120, Ethernet124 queued or taken by the last look): down again
+   +0.36  rig: switch carrier Ethernet8 1
+   +0.42  l2d: join: admin_status set up again (Ethernet8, Ethernet44, Ethernet48, Ethernet52, Ethernet56, Ethernet60, Ethernet64, Ethernet68, Ethernet72, Ethernet76, Ethernet80, Ethernet84 and 3 more queued or taken by the last look): down
+  +30.09  l2d: spanning tree: still waiting for the chip after 30 s: Ethernet0: no bridge port, VLAN members 4094 missing; Ethernet100: no bridge port, VLAN members 4094 missing; Ethernet104: no bridge port, VLAN members 4094 missing; Ether
+  +60.17  l2d: spanning tree: still waiting for the chip after 60 s: Ethernet0: no bridge port, VLAN members 4094 missing; Ethernet100: no bridge port, VLAN members 4094 missing; Ethernet104: no bridge port, VLAN members 4094 missing; Ether
+  +90.25  l2d: spanning tree: still waiting for the chip after 90 s: Ethernet0: no bridge port, VLAN members 4094 missing; Ethernet100: no bridge port, VLAN members 4094 missing; Ethernet104: no bridge port, VLAN members 4094 missing; Ether
+ +120.03  l2d: spanning tree: the chip not complete after 120 s (0 bridge ports, 0 VLAN members, 0 aggregate members enabled, 0 STP ports, 0 VLANs in their own instance, no BPDU trap); missing: Ethernet0: no bridge port, VLAN members 4094 m
+ +120.05  l2d: spanning tree on: rstp, priority 4096
+ +124.36  rig: orchagent continued (SIGCONT)
+ +125.54  rig: admin Ethernet0 down
+ +125.54  rig: admin Ethernet8 down
+ +125.54  rig: carrier nbr1 0
+ +125.54  rig: switch carrier Ethernet0 0
+ +125.57  rig: carrier nbra 0
+ +125.57  rig: switch carrier Ethernet8 0
+ +130.06  l2d: BPDUs 10 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/7 Designated discarding; PortChannel1 2/8 Designated forwarding
+ +131.64  l2d: PortChannel1: first forwarding in the chip 11.59 s after mstpd started
+ +131.83  l2d: join: PortChannel1 forwarding 11.8 s after mstpd started
+ +137.99  l2d: join: 30 plain ports held 143.7 s, released (every linked aggregate settled (PortChannel1), the last 6.1 s ago): 30 back up
+ +137.99  rig: admin Ethernet0 up
+ +137.99  rig: admin Ethernet8 up
+ +137.99  rig: carrier nbr1 1
+ +137.99  rig: switch carrier Ethernet0 1
+ +138.02  rig: carrier nbra 1
+ +138.02  rig: switch carrier Ethernet8 1
+ +138.02  l2d: Ethernet8: first forwarding in the chip 17.96 s after mstpd started
+ +141.52  l2d: Ethernet4: first forwarding in the chip 21.46 s after mstpd started
+ +150.07  l2d: BPDUs 30 s after mstpd started (rx/tx, role, state, non-edge linked ports): Ethernet4 0/18 Designated forwarding; Ethernet8 1/9 Designated forwarding; PortChannel1 2/20 Designated forwarding
+nbr1: linked at the gate's start (before l2d's hold reached the chip), lost +125.54 -- FAULT: after mstpd's start
+nbr1: carrier up +137.99
+   carrier +137.99 (20 ms poll): first BPDU from the switch -0.002 s from it
+nbra: linked at the gate's start (before l2d's hold reached the chip), lost +125.57 -- FAULT: after mstpd's start
+nbra: carrier up +138.02
+   carrier +138.02 (20 ms poll): first BPDU from the switch -0.002 s from it
+bond1 (the aggregate): carrier kept through the gate; first BPDU from the switch after mstpd's start +0.007 s after it
+neighbour at the end: bond1 Root forwarding; nbra Alternate discarding

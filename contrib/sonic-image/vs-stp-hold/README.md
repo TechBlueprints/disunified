@@ -56,3 +56,18 @@ The leave (docs/drivers/sonic.md §11.47):
   the bridge's deb first: it installs the leave unit and the platform's reboot pre-check itself.
 - `leave-capture.py` (on the VS, `python3 - < leave-capture.py`): what the leave reads, for the
   scrubber and `internal/drivers/sonic/testdata/l2d_leave.py`.
+
+The join (docs/drivers/sonic.md §11.48):
+
+- `join-rig.sh setup | arm <label> [hold=<s>] [noagg] [kill=<s>] [nocarrier] | collect <label> |
+  teardown` (on the VS): a host on Ethernet0, a neighbour with a plain leg (Ethernet8) and an LACP
+  aggregate (PortChannel1 = Ethernet20 + Ethernet24), both run by the switch's mstpd; a watcher
+  logging the far ends' carrier and the ports' APPL_DB admin states every 20 ms, holding orchagent
+  back (`hold`), killing l2d in the gate (`kill`), and mirroring each far end's carrier onto the
+  switch's netdev as hardware has it (off with `nocarrier`); tcpdump of BPDUs on the far ends from
+  the boot. A swss restart: `arm <label>`, `sudo systemctl restart rig-join-watch`, start the
+  tcpdumps by hand, restart swss. `setup` stops the bridge; put the l2d under test at
+  `/usr/local/sbin/disunified-l2d` first, and back the bridge's own one up to put it back.
+- `join-report.py <run dir>` (on the Mac): the timeline from the rig's start, any plain far end
+  linked between the gate's start and mstpd's, and the first switch BPDU after each link-up.
+  Output: `docs/fixtures/sonic-vs-igmp-202511.20261203-0d916cddb/join-runs-20261204.txt`.

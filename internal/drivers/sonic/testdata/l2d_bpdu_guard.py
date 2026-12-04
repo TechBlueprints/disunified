@@ -170,6 +170,7 @@ def fresh():
     d.stp_on = True
     d.ports = {p: 0 for p in report}  # every bridge port, disabled
     d.changes, d.blocked, d.bpdu_held, d.bpdu_stale = {}, {}, {}, {}
+    d.join = None  # no join hold (11.48)
     return d
 
 

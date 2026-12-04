@@ -1268,6 +1268,37 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   - **The VS's SAI takes a port's host link down with its admin state**: a
     veth peer of `ethN` is a far end that sees link-down
     (`contrib/sonic-image/vs-stp-hold/leave-rig.sh`).
+- **The plain ports stay dark until spanning tree speaks (`l2d.py` "join",
+  `docs/drivers/sonic.md` §11.48, 2026-12-04; proven on the lab VS, not yet
+  on the DX010).** A DX010 boot with the ring closed: the far end of the
+  plain redundant leg saw that port linked and silent through the gate, took
+  it for an edge port, and re-synced 23 of its ports for about 50 s once the
+  root's first BPDU came (no loop; the hosts behind it lost the gateway). l2d
+  now holds every plain port (a CONFIG_DB VLAN member outside an aggregate)
+  admin down in APPL_DB from `PortInitDone` until mstpd runs and the linked
+  aggregates have settled + 6 s (none linked: at once; 30 s after mstpd at
+  most; 180 s cap), marker `/run/disunified-l2d/join`. Facts that cost time:
+  - **portmgrd copies CONFIG_DB's admin state up more than once at a boot**
+    (and around the Bridge's creation): a poll undoes it only after
+    orchagent took it (0.08-0.12 s of link on the VS); APPL_DB `PORT_TABLE`
+    subscribed cuts it to ~0.03 s. Check the producer's pending
+    `_PORT_TABLE:<port>` too, which a later write replaces.
+  - **A busy orchagent takes the hold late**: the gate waits for ASIC_DB's
+    `SAI_PORT_ATTR_ADMIN_STATE false` on every held port.
+  - **After a swss restart the new Bridge comes seconds after `PortInitDone`**
+    (4.3 s on the VS) while mstpd still holds the old one: a hold taken at the
+    leave's end must wait for its gate, or the release finds no aggregate and
+    lets the plain ports up silent (the lab's first run).
+  - **The VS's host netdevs keep carrier whatever the port's admin state**;
+    on hardware portsorch's `updatePortOperStatus` sets it from the port. The
+    rig (`join-rig.sh`) mirrors each far end's carrier onto the netdev
+    (`ip link set dev EthernetN carrier on|off` works on the VS's taps).
+  - **mstpd sends its first BPDU at a port's enable** (0.2.0 `PTSM_run`:
+    `TRANSMIT_INIT` keeps `newInfo` while disabled): 2-5 ms after the far
+    end's carrier on the VS; a port that never lost carrier waits for the
+    next hello.
+  - **Bonding brings a slave up when it enslaves it**: a rig wanting the
+    aggregate down sets the members down after `master bond1`.
 - **A deleted VLAN's STP instance can come back with no VLAN (`l2d.py`
   `forget_vlan`, `repair_orphans`, `unmap_instance`; `docs/drivers/sonic.md`
   §11.35, 2026-11-15).** portsorch's `removeVlan` removes the instance and
