@@ -13103,6 +13103,11 @@ MaxAge while the chip could carry no BPDU on the aggregates, and its
 verdict reached each port about a second after the chip held it. The fix is
 in l2d alone: no image change, no CONFIG_DB change, no new option.
 
+Since 2026-12-04 the gate also keeps the plain ports (front-panel bridge
+ports outside an aggregate) down in the chip from before it begins until the
+aggregates have settled, and opens only once that hold is in the chip, so no
+far end sees a linked port that says nothing (the join, §11.48).
+
 #### 11.46.1 What l2d does
 
 **The gate.** Where mstpd does not hold Bridge when spanning tree is to be
@@ -13531,6 +13536,244 @@ the reboot that looped. From one wired host the gateway missed pings for
 38 s; the last has no matching line in any log and is not explained.
 
 Check 3, the reboot with the ring closed, has not been run.
+
+### 11.48 The plain ports join after spanning tree speaks (the join, 2026-12-04)
+
+**The fault (a DX010 boot with the ring closed, 2026-12-04 UTC, the leave
+installed).** The way down was clean (§11.47.4). The way up was not. The
+times below are seconds after the far end of the switch's plain redundant
+leg (a plain port, not an aggregate) logged that port's link up, from that
+neighbour's own log; the switch's lines are corrected by its boot clock
+offset (9.84 s that boot, §11.46):
+
+| | |
+|---|---|
+| 0 | the neighbour logs its port toward the switch linked |
+| 4.0 | it puts that port forwarding: four seconds with no BPDU, an edge port to it. The switch's chip blocks the port during the gate (§11.46), so nothing loops |
+| 12.1 | the gate opens ("the chip complete after 11.8 s ... starting mstpd"); the switch's first BPDUs go out on every leg |
+| 12.2-35.4 | that neighbour logs 23 of its ports "STP status Blocking", about one a second, its aggregate toward the gateway among them |
+| 39.5-62.5 | the same ports forwarding again |
+| 45.3, 58.5 | the switches behind it elect themselves root; the DX010 again at 52.5 and 63.4 |
+| 32.5-60.5 | a wired host behind it cannot reach the gateway |
+
+On the switch: that leg Designated discarding with BPDUs received/sent 5/9
+ten seconds after mstpd started and 13/19 at thirty, first forwarding in the
+chip 23.4 s after mstpd started; no MAC move and no looped-frame line
+anywhere. So no loop: that neighbour churned for about 50 s. The earlier
+ring-closed boot the same night shows the same pattern (15 Blocking and 22
+Forwarding lines over 48 s). Two boots with that leg disabled at its far end
+show none of it: the neighbour logged no spanning-tree line while the switch
+came up and took the root back over its aggregates. Nor does the leg enabled
+later, with the switch long up as root (seen twice): link-up, the switch's
+side Designated discarding then forwarding 24 s later, the neighbour logging
+nothing but the link-up, nobody losing a ping.
+
+**What is measured and what is read into it.** Measured: the times above,
+the neighbour's port forwarding 4 s after its link-up with the switch
+silent, its blocking lines from the switch's first BPDU on, the gateway lost
+behind it, no loop on the switch, and the two contrasts (the leg off at the
+boot; the leg enabled after the boot). Read into it: the neighbour took the
+linked, silent port for an edge port and opened it; the root's first BPDU on
+a port it had opened as an edge port threw it into a long re-sync of every
+port. What that neighbour's firmware does inside is not known and not this
+project's to change. The cure on the switch's side: never a linked, silent
+plain port. A plain leg that speaks from its link-up, once the root is
+already known over the aggregates, is harmless (the contrast).
+
+#### 11.48.1 What l2d does
+
+**The hold.** Whenever the gate begins (a boot, a swss restart's new Bridge,
+mstpd dead, a first enable: wherever mstpd does not hold Bridge, §11.46.1),
+l2d takes every plain port down in the chip: APPL_DB `PORT_TABLE`
+`admin_status down` through the producer, the mechanism of the protections'
+holds (§11.28) and of the leave (§11.47). CONFIG_DB and the saved config are
+never written. A plain port is a CONFIG_DB `VLAN_MEMBER` among the
+front-panel ports orchagent has (an APPL_DB `PORT_TABLE` row with lanes) that
+is no `PORTCHANNEL_MEMBER`. Aggregate members stay up: LACP needs link, and
+the gate waits for their members to be enabled. At a boot the hold is taken
+as soon as APPL_DB has `PortInitDone`, while l2d still waits for vlanmgrd's
+Bridge (seconds after the ports came up), and the gate adds any plain port it
+finds later. The ports may already have linked for a second or two before
+that: accepted. The link-down then erases what a far end made of the
+silence, and the switch's first BPDU on that port comes at its next link-up.
+The log says how many had link when the hold was taken:
+
+```
+join: 30 plain ports down in the chip until spanning tree speaks on them (2 had link already: Ethernet0, Ethernet8); 2 aggregate members stay up (11.48)
+```
+
+**Kept.** portmgrd copies CONFIG_DB's admin state into APPL_DB whenever a
+port's CONFIG_DB row is written, and at a boot it does so for every port,
+more than once. l2d keeps the held ports down three ways:
+
+- every 0.2 s (`JOIN_POLL`) it reads each held port's pending row in the
+  producer's queue (`_PORT_TABLE:<port>`, which a later write of the same key
+  replaces before orchagent takes it) and the taken one, and writes down
+  where either says otherwise;
+- it subscribes to APPL_DB `PORT_TABLE` (the consumer writes the row as
+  orchagent pops it) and writes a held port down again the moment orchagent
+  has taken an up. Under the poll alone such an up reached the chip for
+  0.08-0.12 s on the lab VS, and with the subscription for about 0.03 s, the
+  watcher's resolution (§11.48.3);
+- the gate does not open until ASIC_DB says `SAI_PORT_ATTR_ADMIN_STATE false`
+  for every held port ("the join's ports not yet down in the chip: ..." in
+  its waiting line). A busy orchagent takes the hold's writes late, as it
+  takes everything late at a boot; without this condition mstpd's first BPDU
+  could reach a port that was still linked and silent.
+
+**Released.** Once mstpd runs and every linked aggregate has settled
+(forwarding in the chip, or Alternate or Backup in mstpd's report) for
+`JOIN_MARGIN` (`SETTLE`, 6 s: three hellos of the root over every
+aggregate, so the switches behind them know the root before a plain leg
+links); at once when no aggregate has link; and at `JOIN_MAX`, 30 s after
+mstpd started, whatever the aggregates do (a designated port with no
+agreement forwards MaxAge 20 + HelloTime 2 s after the start, plus the
+settle guard's 6 s). Each held port goes back to CONFIG_DB's admin state,
+except the ports another hold keeps down (loop protection, BPDU guard, a
+leave under way, §11.47); a port admin up whose netdev is down (mstpd's BPDU
+guard shuts it) gets its netdev up. mstpd then sees each port link and
+speaks on it at once: mstpd 0.2.0's port transmit machine stays in
+`TRANSMIT_INIT` with `newInfo` set while the port is disabled and sends as
+soon as the enabled port has its role (`mstp.c` `PTSM_run`). One line:
+
+```
+join: 30 plain ports held 18.7 s, released (every linked aggregate settled (PortChannel1), the last 6.1 s ago): 30 back up
+```
+
+**Never dark for good.** The hold is recorded in `/run/disunified-l2d/join`
+(tmpfs, like the leave's marker: the time, the ports, how many had link,
+mstpd's start, each aggregate's settling). An l2d restarted mid-gate keeps
+it ("the hold of 30 ports kept, taken 10.0 s ago"); one restarted after
+mstpd started adopts mstpd and releases by the same rule, counted from the
+start the marker recorded. `JOIN_CAP` (`GATE_MAX` + 60 s, 180 s) ends a hold
+whatever mstpd does, at WARNING. Spanning tree switched off by the
+controller, `--teardown` and the dead-man end it with spanning tree. Where
+the gate does not run, nothing is held: an l2d restart that adopts a running
+mstpd with no marker, and loop protection without spanning tree (no gate at
+all). With `options.l2d: off` the bridge writes nothing to l2d (§11.5) and
+the running l2d ends a hold by its own rule; nothing is left held.
+
+**A swss restart** runs the leave first (§11.47): every port is down when
+the new syncd starts, and the new orchagent brings them up from CONFIG_DB as
+soon as it has them. l2d hears APPL_DB's `PortInitDone` come back through
+the same subscription, ends the leave at once (not at its next 2 s pass) and
+takes the join first, so the plain ports stay dark from the leave into the
+gate. vlanmgrd's new Bridge comes seconds later (4.3 s on the lab VS), and
+until it does mstpd still holds the old one: a hold taken ahead of its gate
+is kept until that gate begins (`JOIN_MAX` at most, at WARNING, should no
+new Bridge come). The lab's first swss restart ran without that rule: the
+release found no linked aggregate and let the plain ports up for 4 s of
+silence before the gate took them again (§11.48.3).
+
+**Which ports, and why.**
+
+- *An 802.1X-controlled port* is a CONFIG_DB member of the hold VLAN
+  (§11.26.15): a bridge port spanning tree runs on, whose far end can be
+  anything. Held. hostapd sees the link come up at the release and starts
+  its exchange then, which it would do at a boot anyway.
+- *A MAC-filter port* (`learn_mode drop` plus static FDB entries) is a bridge
+  port like any other. Held.
+- *The lanes of a split cage with a lane switch attached* are bridge ports of
+  the parent's Bridge with the cage's STP settings (§11.25.1); a lane in a
+  lane aggregate is that aggregate's member and stays up, the others are
+  held. The lane switch reads its lanes from the parent's snapshot, so they
+  read down for the hold, as they do through any boot.
+- *A routed port* is in no VLAN: no bridge port, nothing of spanning tree's.
+  Not held.
+- *A port CONFIG_DB has admin down* is written down and goes back down.
+
+A switch whose only path to its gateway is a plain port is unreachable for
+the hold as well as the gate.
+
+#### 11.48.2 Tests
+
+`internal/drivers/sonic/l2d_join_test.go`, in the gate's model of the
+DX010's boot of 2026-12-03 (§11.46.3; `testdata/l2d_gate.py`, now with each
+front port's admin state and carrier: a port links 1 s after it is admin up
+in the chip with its far end there, orchagent takes a port write 0.3 s after
+it is queued, portmgrd copies CONFIG_DB's admin state up 2 s into l2d's run).
+Seconds after the switch create; l2d starts at 18.98:
+
+| Scenario | Result |
+|---|---|
+| boot | 33 plain ports held at 18.98 (none linked yet), portmgrd's copy undone; mstpd at 44.29 (the gate's checks still hold); the aggregates forward at 47.89 and 66.35; released at 72.35 (the last + 6 s), 33 back; every plain port links at 73.65 and hears mstpd's first BPDU then |
+| the hold removed (mutation) | the plain ports link at 21.0-37.2, 7-23 s silent before mstpd: fails |
+| no aggregate links | released as mstpd starts, "no aggregate has link" |
+| deadline (one aggregate's members never enabled) | mstpd at 139.07 (GATE_MAX); released 30 s later naming the aggregate |
+| l2d killed in the gate, and 3 s after mstpd started | the new l2d keeps the hold (taken once), releases by the same rule |
+| swss restart | the hold again at the new gate, released by the rule |
+| a BPDU-guard hold, a leave under way, on a plain port | that port kept down at the release, 32 back |
+| restart with mstpd running; loop protection alone | no port written, no join line |
+| orchagent takes port writes 40 s late | the plain ports link before the hold reaches the chip; the gate waits for it ("the join's ports not yet down in the chip") and starts mstpd at 61.00 with every one dark; without that wait (mutation) mstpd starts at 44.50 with seven of them linked and silent: fails |
+
+| swss restart after the leave, the far ends still there, the new Bridge 4 s after `PortInitDone` | the join taken at the leave's end holds the plain ports into the new gate; a hold released by the rule before the gate (the lab's first run, the mutation) lets them link silent: fails |
+
+`TestL2dJoinConstants` holds the test to l2d.py's `JOIN_MARGIN`, `JOIN_MAX`
+and `JOIN_CAP`.
+
+#### 11.48.3 The lab runs
+
+On the VS (`contrib/sonic-image/vs-stp-hold/join-rig.sh`; the bridge
+stopped, the branch's l2d.py installed by hand): a host on Ethernet0, a
+neighbour with a plain leg on Ethernet8 and a two-member LACP aggregate on
+Ethernet20 + Ethernet24 (the ring closed), the neighbour run by the switch's
+own mstpd, the switch the root. The VS's host netdevs keep carrier whatever
+the port's admin state; on hardware orchagent sets each host interface's
+oper status from its port's (`portsorch.cpp` `updatePortOperStatus`), so the
+rig mirrors each far end's carrier onto the switch's netdev (from run 2 on),
+as a DX010 port would have it. `join-report.py` reduces each run; the record
+is `docs/fixtures/sonic-vs-igmp-202511.20261203-0d916cddb/join-runs-20261204.txt`.
+Seconds after the gate's start (l2d's "every port blocking"); the far ends'
+carrier is read every 20 ms:
+
+| Run | orchagent | hold taken | the plain far ends linked before the hold reached the chip | mstpd started | released | the plain far ends link, first BPDU from the switch |
+|---|---|---|---|---|---|---|
+| 1 boot-agg (the first l2d: hold at the gate, no wait for it, no mirror) | stopped 15 s from -5.6 | +0.01 | -5.6 to +10.6: the hold waited in orchagent's queue | +13.01 | +22.84, the aggregate settled | +22.83; nbra at once, nbr1 1.95 s later (its netdev never lost carrier: the next hello) |
+| 2 boot-agg2 (hold before the Bridge, the gate's wait, the mirror) | stopped 15 s from -5.4 | -5.29 | -5.5 to +10.7: the same queue; mstpd waited for it | +12.99 | +23.11, the aggregate settled | +23.12, BPDU at once (2-4 ms) |
+| 3 boot-nohold (the VS's own timing, the poll alone) | -- | -5.53 | -5.6 to -4.7 (the ports' creation, before the hold); portmgrd's copies 0.12 s (Ethernet0) and 0.08 s (Ethernet8) | +3.04 | +13.18 | +13.18, at once |
+| 4 boot-nohold2 (the subscription) | -- | -5.63 | -5.7 to -4.9; the copies about 0.03 s each | +3.27 | +13.00 | +13.01, at once |
+| 5 boot-noagg (the bond's links down) | -- | -5.54 | -5.6 to -4.6; copies 0.06 s and 0.03 s | +3.25 | +3.34, "no aggregate has link" | +3.33, at once; the neighbour's root port its plain leg |
+| 6 swss-restart (the first l2d of the day: a hold ahead of the gate released by the rule) | swss restarted | -4.27, at the leave's end | -6.1 to -4.3 (the new orchagent, the leave ended at the next pass); then released at -4.10 ("no aggregate has link": mstpd held the old Bridge), **up and silent -4.2 to +0.1**, held again at the gate | +3.24 | (collected before the release) | -- |
+| 7 swss-restart2 (the fix, the `PortInitDone` event) | swss restarted | -6.04, at the leave's end | -6.1 to -5.3; a copy 0.03 s at +0.49 | +3.50 | +13.44, the aggregate settled | +13.44, at once |
+| 8 kill-gate (l2d SIGKILLed at +3.03) | stopped 15 s from -5.7 | -5.72; the next l2d at +6.25: "the hold of 30 ports kept, taken 12.0 s ago" | -5.8 to +10.5 (the queue) | +12.78 | +22.66, the aggregate settled | +22.66, at once |
+| 9 gatemax | stopped 130 s from -5.7 | -5.69 | **-5.7 to +125.5**: orchagent took nothing | +120.03 (ERR: the gate's deadline) | +137.99, the aggregate settled (11.8 s after mstpd, its members enabled at +125) | +137.99, at once |
+
+In every run with the aggregate the neighbour ended with the aggregate as its
+root port and its plain leg Alternate; no run shows the neighbour's plain leg
+forwarding. Before run 7, `systemctl restart disunified-l2d` with mstpd
+running: "spanning tree on: rstp, priority 4096 (mstpd adopted)" and no join
+line, nothing written to a port.
+
+What the runs show: the hold is taken before the Bridge exists, 5.3-5.7 s
+before the gate; the gate does not open before the held ports are dark in
+ASIC_DB (runs 2, 8: mstpd 2.3 s after the hold reached the chip); the
+release follows the aggregate (6.1 s after its first forwarding) or comes at
+once without one; each plain far end hears the switch's first BPDU within
+5 ms of its link-up; a restarted l2d keeps the hold. What they could not
+remove: the ports have link for 0.8-0.9 s between their creation and the
+hold at a boot (accepted, §11.48.1), and portmgrd's copies reach the chip
+for about 0.03 s.
+
+**What the VS cannot show.** Its links come up the instant a port is admin
+up; whether a 0.03 s admin up gives a DX010 port's far end link at all is not
+measured (a port's link training on the DX010 has never been timed here).
+The rig stops orchagent outright; at the DX010's boots it ran late, not
+stopped, so the hold reaches its chip late rather than never (run 9 is the
+limit: an orchagent that takes nothing for the gate's 120 s leaves the plain
+ports linked and silent until it runs again, and the join cannot help). The
+neighbour shares the switch's mstpd and has auto edge off; the far end of the
+DX010's plain leg runs its own firmware, whose behaviour toward a linked,
+silent port is the fault itself and is not modelled.
+
+#### 11.48.4 Waits for the hardware
+
+One DX010 boot with the ring closed (the plain redundant leg enabled at its
+far end), with Clint's yes: in that neighbour's log no port blocked and
+nobody behind it losing the gateway, and in the switch's log the join's two
+lines (how many plain ports had link when the hold was taken, how long it
+held and why it was released), the plain leg's first forwarding after the
+release, and the far end's link-up after the release, against the switch's
+clock (subtract its offset first, §11.46).
 
 ## 12. The bridge on the switch itself (2026-11-02)
 
