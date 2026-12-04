@@ -179,7 +179,7 @@ type FixtureRunner struct {
 	// HoldPatch: the capture's image has sonic-swss 0006, so orchagent
 	// publishes a holding instance while CONFIG_DB's hold row is on (§11.45).
 	HoldPatch bool
-	Nudges         int // l2dNudge lines run
+	Nudges    int // l2dNudge lines run
 
 	mu sync.Mutex // Run may be called from the locate blink's goroutine
 }
