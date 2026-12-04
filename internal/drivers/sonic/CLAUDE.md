@@ -1244,8 +1244,10 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     unless `--utc`**; the DX010's recording was UTC.
 - **Every port goes down in the chip before a planned stop takes the chip's
   software (`l2d.py` "leave", `leave-pre-check.sh`, `disunified-leave.service`,
-  `docs/drivers/sonic.md` §11.47, 2026-12-03; proven on the lab VS, the far
-  ends' link-down on the DX010 not yet seen).** A reboot's
+  `docs/drivers/sonic.md` §11.47, 2026-12-03; proven on the lab VS, and on the DX010
+  2026-12-04 with the plain redundant leg off: the far ends lost link at the
+  leave, 1.25 s before syncd's stop, and stayed down until the next boot,
+  §11.47.4; a reboot with the ring closed not yet run).** A reboot's
   `syncd_request_shutdown --cold` detaches the chip with its ports up some
   50 s before the board resets; on 2026-12-04 the LAN looped through the
   silent switch. `disunified-l2d --leave` writes APPL_DB `admin_status down`

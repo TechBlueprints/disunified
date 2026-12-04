@@ -13477,8 +13477,9 @@ detached.
 
 **What the VS cannot show.** Its data plane is the kernel and its "chip"
 is the VS's SAI: a far end there is a veth peer, and the SAI's host-link
-down is its whole model of a port going down. Three hardware checks are
-left, each a DX010 reboot with Clint's yes:
+down is its whole model of a port going down. Three hardware checks were
+left at the end of the lab work, each a DX010 reboot with Clint's yes (the
+first two have since been run, §11.47.4):
 
 1. *The far ends log link-down at the leave*: a neighbour on an aggregate
    and one on a plain port each log their port down within a second of
@@ -13490,6 +13491,46 @@ left, each a DX010 reboot with Clint's yes:
 3. *The LAN through a reboot with the ring closed* (the plain redundant leg
    enabled at its far end): no "own address as source address" lines, no
    unreachable gateway, the root handed over once.
+
+#### 11.47.4 On the DX010 (2026-12-04)
+
+The build was installed on the DX010 (the bridge installed the unit and the
+pre-check at its first reconcile and restarted l2d, which adopted mstpd:
+every port's state and change count as before, no ping lost) and the switch
+rebooted once with `sudo reboot`, the plain redundant leg disabled at its
+far end beforehand (the arrangement that had not looped without the leave,
+so the run could only show the links). Seconds after the reboot request,
+the switch's own log:
+
+| | |
+|---|---|
+| 3.5 | "leave (reboot): 38 ports down in the chip in 0.68 s; the 12 that had link have none now" |
+| 4.8 | "Stopping syncd process" (1.25 s after the leave was done) |
+| 9.5 | "soc_shutdown: all units detached" |
+| 21.6 | "Issuing OS-level reboot" |
+| 160 | the switch answers again (the release gate: the chip complete after 11.6 s, the aggregates forwarding 3.6 s after mstpd started, no MAC move) |
+
+The far ends, from their own logs:
+
+- a cabled host's two interfaces logged "Lost carrier" at 2.7 (its clock);
+- the neighbour on the aggregate had the aggregate down from the leave
+  (its spanning tree's "port down too long" 6 s later) and logged its three
+  members "oper state set from down to up" only at 148.4, the next boot's
+  port initialisation;
+- the gateway's two ports toward the switch logged "Link is Up" at 147.5 and
+  nothing before it.
+
+So checks 1 and 2 hold: **the far ends lose link at the leave, before syncd
+is asked to stop, and no link comes back through `soc_shutdown`, the OS
+reboot and the board's reset** until the new boot brings the ports up. The
+root was handed over once (the first neighbours elected the next root 6.8 s
+after the request, the rest by 15) and back once at the boot; the whole LAN
+logged one "own address as source address" line, against several hundred in
+the reboot that looped. From one wired host the gateway missed pings for
+2 s twice during the handover (5 and 10 s after the request) and for 5 s at
+38 s; the last has no matching line in any log and is not explained.
+
+Check 3, the reboot with the ring closed, has not been run.
 
 ## 12. The bridge on the switch itself (2026-11-02)
 
