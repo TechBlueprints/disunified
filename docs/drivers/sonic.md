@@ -13537,9 +13537,11 @@ the reboot that looped. From one wired host the gateway missed pings for
 
 Check 3, the reboot with the ring closed, ran the same night (the plain
 redundant leg enabled at its far end; seconds after the reboot request):
-the leave at 5.6, the cabled host's interfaces down at 6.0 and the gateway's
-two ports "Link is Down" at 7.8, the next root elected by the first
-neighbours at 12.6 and by the rest at 20.7, once. No "own address as source
+the leave logged at 4.2 (38 ports in 1.65 s, the 13 that had link without
+it), 1.5 s before "Stopping syncd process"; the cabled host's interfaces
+down at 2.6 and the gateway's two ports "Link is Down" at 4.3 (their
+clocks); the next root elected by the first neighbours at 9.1 and by the
+rest at 17.3, once. No "own address as source
 address" line anywhere in the LAN and no ping to the gateway lost while the
 switch was down. **The way down holds with the ring closed.** The way back
 up in that boot was not clean, for another reason: the plain leg, linked and
