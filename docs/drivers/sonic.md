@@ -13782,15 +13782,54 @@ neighbour shares the switch's mstpd and has auto edge off; the far end of the
 DX010's plain leg runs its own firmware, whose behaviour toward a linked,
 silent port is the fault itself and is not modelled.
 
-#### 11.48.4 Waits for the hardware
+#### 11.48.4 On the DX010 (2026-12-04)
 
-One DX010 boot with the ring closed (the plain redundant leg enabled at its
-far end), with Clint's yes: in that neighbour's log no port blocked and
-nobody behind it losing the gateway, and in the switch's log the join's two
-lines (how many plain ports had link when the hold was taken, how long it
-held and why it was released), the plain leg's first forwarding after the
-release, and the far end's link-up after the release, against the switch's
-clock (subtract its offset first, §11.46).
+One boot with the ring closed (the plain redundant leg enabled at its far
+end), on Clint's word, the leave of §11.47 and the join both installed.
+Times are the neighbours' (UTC); the switch's own are its boot clock less
+the 10.13 s chrony took off later (§11.46).
+
+| time | what |
+|---|---|
+| 14:04:14.96 | the reboot request, by the switch's log |
+| 14:04:20.19 | `leave (reboot): 38 ports down in the chip in 2.22 s; the 13 that had link have none now` |
+| 14:04:19.5-20.3 | every neighbour logs link down (the gateway's two members, the aggregate's three, the plain leg) |
+| 14:04:21.59 | `Stopping syncd process...` |
+| 14:06:43.4 | orchagent sets the plain leg admin up from the config; l2d starts the gate and writes the join's hold 0.3 s later: `join: 33 plain ports down in the chip until spanning tree speaks on them (0 had link already); 5 aggregate members stay up` |
+| 14:06:44.5 | the far end of the plain leg has link; 14:06:48.5 it logs the port Forwarding (a silent link) |
+| 14:06:53.9 | orchagent reaches the hold: `Set port ... admin status to down`, 10.3 s after l2d wrote it; the far end logs link down at 14:06:56.3 |
+| 14:06:56.5 | `the chip complete after 12.8 s (2 linked ports ...)`: mstpd starts; both aggregates forward 3.3 s later |
+| 14:07:06.2 | `join: 33 plain ports held 22.6 s, released (every linked aggregate settled ..., the last 6.2 s ago): 33 back up` |
+| 14:07:09.6 | the far end of the plain leg has link again, and logs nothing more |
+| 14:07:31.5 | the plain leg and the two other non-edge plain ports forward in the chip (35-36 s after mstpd started: no BPDU comes back on them, so the timers run) |
+
+**What the far end saw.** In the 3.5 minutes after the boot the switch on
+the plain leg logged one spanning-tree line, and each switch behind it
+one. The boot before the join, same ring, same window, gave 46 lines on
+that switch (23 ports Blocking, then Forwarding again) and 3 to 6 on most
+switches behind it, and a host there lost the gateway for 28 s. This time a
+host there pinged the gateway once a second through the whole reboot and
+lost none, on the way down or the way up. The one neighbour that logs root changes logged one each way. orchagent recorded no MAC move.
+
+**The ports were not dark from the start.** The hold is written when
+PortInitDone arrives, which is when orchagent begins to apply the config's
+own admin up; orchagent was working through the boot's backlog and reached
+the hold 10.3 s later. In between the plain leg was lit and its far end
+had link for 11.8 s, forwarding into a switch whose every port was still
+blocking in the chip and that sent nothing. What made the earlier boots
+churn was the first BPDU arriving on such a port; here the link dropped
+first, and that order does not depend on timing: the gate does not open,
+so mstpd does not start, until ASIC_DB shows every held port admin down
+(§11.48.1). The far end took a link-down and, 13 s later, a link-up with
+the root's BPDU on it.
+
+**The cost, measured.** Edge plain ports had link about 13 s after mstpd
+started instead of before it. The non-edge ones forwarded 36 s after
+mstpd started instead of 30.
+
+Not run: an swss restart or an mstpd death on the hardware with hosts
+linked (the hold then finds ports with link; the lab runs of §11.48.3
+cover it).
 
 ## 12. The bridge on the switch itself (2026-11-02)
 
