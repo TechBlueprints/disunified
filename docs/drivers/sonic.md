@@ -13685,6 +13685,13 @@ silence before the gate took them again (§11.48.3).
 A switch whose only path to its gateway is a plain port is unreachable for
 the hold as well as the gate.
 
+**What it costs.** Every host on a plain port loses link for the hold, not
+only at a boot: switching spanning tree on in UniFi, mstpd dying and a swss
+restart run the gate too. In the model of the DX010's boot the hosts link
+about 36-52 s later than before (73.65 against 21.0-37.2 after the switch
+create); on the lab VS, 13-23 s after the gate began. A first enable's
+dead-man timer (180 s, §11.5) outlasts a hold that ends by its rule.
+
 #### 11.48.2 Tests
 
 `internal/drivers/sonic/l2d_join_test.go`, in the gate's model of the
