@@ -171,6 +171,8 @@ def daemon(blocked=()):
     d.db = FakeDB()
     d.blocked = {p: clock.now + 100 for p in blocked}
     d.bpdu_held = {}
+    d.join = None  # no join hold (11.48)
+    d.conf = {"stp": {"enabled": False}}  # the join's steps turn it on
     return d
 
 

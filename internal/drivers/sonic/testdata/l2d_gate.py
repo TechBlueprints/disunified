@@ -79,6 +79,8 @@ cap = json.load(open(sys.argv[2]))
 scenario, tmp = sys.argv[3], sys.argv[4]
 l2d.STP_RETIRED = os.path.join(tmp, "stp-retired")
 l2d.STP_REPAIR = os.path.join(tmp, "stp-repair")
+l2d.JOIN_MARK = os.path.join(tmp, "join")
+l2d.LEAVE_MARK = os.path.join(tmp, "leave")
 
 A = "ASIC_STATE:SAI_OBJECT_TYPE_"
 DT = 0.01
@@ -168,7 +170,8 @@ def reset_dbs(base):
     dbs["COUNTERS_DB"]["COUNTERS_LAG_NAME_MAP"] = {}
     for lb in labels:
         if not lb.startswith("lag"):
-            dbs["APPL_DB"]["PORT_TABLE:" + name(lb)] = {"admin_status": "up"}
+            dbs["CONFIG_DB"]["PORT|" + name(lb)] = {"admin_status": "up"}
+            dbs["APPL_DB"]["PORT_TABLE:" + name(lb)] = {"admin_status": "up", "lanes": "0", "oper_status": "down"}
             dbs["STATE_DB"]["PORT_TABLE|" + name(lb)] = {"state": "ok"}
             dbs["COUNTERS_DB"]["COUNTERS_PORT_NAME_MAP"][name(lb)] = lb
 
@@ -294,11 +297,34 @@ def orch_tick():
             q.append(item)
 
 
+ORCH_PORT = 0.3  # seconds before orchagent takes a PORT_TABLE write (busy at a boot)
+TRAIN = 1.0  # seconds a port takes to link once admin up with its far end there
+
+
+def port_write(key, fvs):
+    """A PORT_TABLE write through the producer: pending in _PORT_TABLE (a
+    later write of the key replaces it), taken by orchagent ORCH_PORT later."""
+    pend = dbs["APPL_DB"].setdefault("_PORT_TABLE:" + key, {})
+    pend.update(dict(fvs))
+    port_writes.append((clock[0], key, dict(fvs).get("admin_status")))
+
+    def take():
+        row = dbs["APPL_DB"].pop("_PORT_TABLE:" + key, None)
+        if row is None:
+            return
+        dbs["APPL_DB"].setdefault("PORT_TABLE:" + key, {}).update(row)
+        carrier_check(key)
+    at(clock[0] + ORCH_PORT, take)
+
+
 class Producer(object):
     def __init__(self, table):
         self.table = table
 
     def set(self, key, fvs):
+        if self.table == "PORT_TABLE":
+            port_write(key, fvs)
+            return
         if self.table == "STP_PORT_STATE_TABLE":
             dbs["APPL_DB"]["%s:%s" % (self.table, key)] = dict(fvs)
             writes.append((clock[0], key, dict(fvs)["state"]))
@@ -398,6 +424,7 @@ class Mstpd(object):
         self.edge = set()
         self.tx = collections.Counter()
         self.gen = 0
+        self.guarded = set()  # ports whose BPDU guard has tripped (mstpd reports the error)
 
     def running(self):
         return self.up
@@ -422,6 +449,7 @@ class Mstpd(object):
                 if p != "dummy" and p in link:
                     set_kernel(p, 4)
                     self.port_up(p)
+                    bpdu_at.setdefault(p, clock[0])
         return True
 
     def port_up(self, p):
@@ -463,7 +491,9 @@ class Mstpd(object):
                 continue
             out.append({"port": p, "oper-edge-port": "yes" if p in self.edge else "no",
                         "num-rx-bpdu": 0, "num-tx-bpdu": int((clock[0] - self.took) / 2) + 1 if p in link else 0,
-                        "role": "Designated", "state": {3: "forwarding", 2: "learning"}.get(kernel.get(p), "discarding")})
+                        "role": "Designated", "state": {3: "forwarding", 2: "learning"}.get(kernel.get(p), "discarding"),
+                        "bpdu-guard-port": "yes" if p in self.guarded else "no",
+                        "bpdu-guard-error": "yes" if p in self.guarded else "no"})
         return out
 
     def json(self, *args):
@@ -487,13 +517,77 @@ def set_kernel(p, s):
         kfwd.setdefault(p, clock[0])
 
 
+# A front port's carrier: its far end there (the recorded link) and its
+# admin state up in the chip, TRAIN seconds after both.
+far = set()  # labels whose far end is there
+carrier = collections.defaultdict(list)  # name -> [(t, up)]
+bpdu_at = {}  # name -> mstpd's first BPDU on it after it took Bridge (its link-up or the start)
+port_writes = []  # (t, port, admin) through the producer
+train = {}  # name -> the generation of its training
+
+
+def admin_up(p):
+    return dbs["APPL_DB"].get("PORT_TABLE:" + p, {}).get("admin_status") == "up"
+
+
+def carrier_check(p):
+    lb = p.split("_", 1)[1]
+    if lb.startswith("lag") or lb not in labels:
+        return
+    want = lb in far and admin_up(p)
+    if not want:
+        train.pop(p, None)
+        if p in link or (carrier[p] and carrier[p][-1][1]):
+            carrier[p].append((clock[0], False))
+            dbs["APPL_DB"]["PORT_TABLE:" + p]["oper_status"] = "down"
+            lag_member_link(lb, False)
+            if p in link:
+                link_event_k(p, False)
+        return
+    if p in link or p in train:
+        return
+    gen = train[p] = object()
+
+    def up():
+        if train.get(p) is not gen:
+            return
+        del train[p]
+        carrier[p].append((clock[0], True))
+        dbs["APPL_DB"]["PORT_TABLE:" + p]["oper_status"] = "up"
+        lag_member_link(lb, True)
+        link_event_k(p, True)
+    at(clock[0] + TRAIN, up)
+
+
+def lag_member_link(lb, up):
+    pass  # an aggregate's link is the recorded one (its members stay up)
+
+
 def link_event(lb, up):
     p = name(lb)
+    if not lb.startswith("lag") and lb in labels:
+        (far.add if up else far.discard)(lb)
+        if up:
+            train.pop(p, None)
+            if admin_up(p):
+                # the recorded link time is the training's end
+                carrier[p].append((clock[0], True))
+                dbs["APPL_DB"]["PORT_TABLE:" + p]["oper_status"] = "up"
+                link_event_k(p, True)
+            return
+        carrier_check(p)
+        return
+    link_event_k(p, up)
+
+
+def link_event_k(p, up):
     if up:
         link.add(p)
         if p in kernel:
             set_kernel(p, 3 if stp_state[0] == "0" else 4)
             mstp.port_up(p)
+            if mstp.bridged:
+                bpdu_at.setdefault(p, clock[0])
     else:
         link.discard(p)
         if p in kernel:
@@ -626,6 +720,14 @@ def boot_at(base, skip=()):
     orch["from"] = base + first_stp
     orch["busy"] = 0.0
 
+    def portmgrd():
+        # portmgrd copies CONFIG_DB's admin state into APPL_DB for every port
+        # (at a boot, as its config arrives): a hold must put them down again
+        for lb in labels:
+            if not lb.startswith("lag"):
+                port_write(name(lb), [("admin_status", "up")])
+    at(base + l2d_start + 2.0, portmgrd)
+
 
 loop = {"nxt": 0.0, "fast": 0.0}
 
@@ -650,6 +752,8 @@ def turn(x):
     if hasattr(x, "release_held"):
         x.release_held()
         x.evidence_tick()
+    if getattr(x, "join", None) is not None:
+        x.join_tick()
 
 
 def run_until(t, x, started_at=0.0):
@@ -669,6 +773,9 @@ for lb in brif:
 kernel["dummy"] = 3
 write_stp_state()
 skip = set()
+GUARDED = "p15"  # a plain port that links early (an edge port at that boot)
+if scenario == "noagg":
+    link_times = {lb: v for lb, v in link_times.items() if not lb.startswith("lag")}
 if scenario == "deadline":
     # one aggregate's members never enabled in the chip
     lag = sorted(lag_members)[-1]
@@ -686,15 +793,48 @@ if scenario == "boot-nogate":
     d.gate_step = nogate
 if scenario == "boot-noguard":
     d.unsettled = lambda p: None
+if scenario == "boot-nojoin":
+    d.join_take = lambda: None
+if scenario == "noagg":
+    pass  # the aggregates' links were left out of the boot (above)
+if scenario == "lpo":
+    # loop protection alone: no spanning tree, no gate, no hold
+    CONF["stp"]["enabled"] = False
+    CONF["loop_guard"]["enabled"] = True
+if scenario == "bpduguard":
+    # a plain port BPDU guard holds since before the boot's l2d (its row
+    # survives in STATE_DB): it stays down when the join lets the others go
+    dbs["STATE_DB"]["DUI_BPDU_GUARD_TABLE|" + name(GUARDED)] = {"state": "held", "since": "x"}
+    mstp.guarded.add(name(GUARDED))
+    d.adopt_guard_state()
+if scenario == "leave":
+    # a leave under way on the same syncd (its stop not yet come) holds a
+    # plain port: the join's release leaves it down
+    l2d.syncd_id = lambda: "101:5000"
+    l2d.write_mark({"time": l2d_start - 1.0, "why": "stop", "syncd": "101:5000", "ports": [name(GUARDED)]})
 end = 200.0 if scenario == "deadline" else 100.0
-run_until(end, d, started_at=l2d_start)
+if scenario in ("kill-gate", "kill-started"):
+    # l2d killed (SIGKILL: nothing undone) and started again: in the gate,
+    # or after mstpd started and before the release
+    if scenario == "kill-gate":
+        run_until(l2d_start + 10.0, d, started_at=l2d_start)
+    else:
+        while mstp.took is None:
+            run_until(clock[0] + 0.1, d, started_at=l2d_start)
+        run_until(clock[0] + 3.0, d)
+    print("KILLED %.2f" % clock[0])
+    d = new_l2d()
+    loop["nxt"] = 0.0
+    run_until(end, d)
+else:
+    run_until(end, d, started_at=l2d_start)
 mark = clock[0]
 took = mstp.took
 
 
 def report(since, took, label=""):
     print("ADDBRIDGE%s %.2f" % (label, took if took is not None else -1))
-    linked_then = [lb for lb in brif if took is not None and any(t + since <= took and s == "up" for t, s in link_times.get(lb, []))]
+    linked_then = [lb for lb in brif if took is not None and linked_at(lb, took, since)]
     req = max([complete_at_hist.get(lb, -1) for lb in linked_then] + [glob_hist[0] or -1]) if took is not None else -1
     print("REQUIRED%s %.2f" % (label, req))
     for lb in brif:
@@ -705,6 +845,37 @@ def report(since, took, label=""):
         op = next((t for t, k, s in writes if t >= since and k.startswith(p + ":") and s in ("3", "4")), None)
         print("PORT %s role=%s link=%.2f complete=%s kfwd=%s open=%s" % (
             p, roles.get(lb, (None,))[0], ups[0], fmt(complete_hist.get(lb)), fmt(kfwd_hist.get(p)), fmt(op)))
+
+
+def linked_at(lb, t, since):
+    """The port had link at t in the model: an aggregate by its recorded link,
+    a front port by its carrier (its admin state counts)."""
+    if lb.startswith("lag"):
+        return any(x + since <= t and s == "up" for x, s in link_times.get(lb, []))
+    last = [up for x, up in carrier[name(lb)] if since <= x <= t]
+    return bool(last) and last[-1]
+
+
+def join_report(since, took):
+    """Each plain port: carrier up while the hold should keep it dark (after
+    l2d's first pass, before mstpd took Bridge), its first carrier after
+    that, and mstpd's first BPDU on it; the aggregate members taken down;
+    the hold's lines."""
+    hold_t = since + l2d_start + 0.5 if since == 0.0 else since
+    for lb in brif:
+        if lb.startswith("lag"):
+            continue
+        p = name(lb)
+        if not any(s == "up" for _, s in link_times.get(lb, [])):
+            continue
+        early = [x for x, up in carrier[p] if up and hold_t <= x < (took if took is not None else 1e9)]
+        first = next((x for x, up in carrier[p] if up and x >= hold_t), None)
+        print("PLAIN %s early=%s first=%s bpdu=%s" % (p, ",".join("%.2f" % x for x in early) or "-", fmt(first),
+                                                     fmt(bpdu_at.get(p))))
+    members = {name(m) for ms in lag_members.values() for m in ms}
+    for t, k, a in port_writes:
+        if t >= since and k in members and a == "down":
+            print("MEMBERDOWN %s %.2f" % (k, t))
 
 
 def fmt(t):
@@ -730,8 +901,10 @@ def freeze(took):
 
 
 freeze(took)
-if scenario in ("boot", "boot-nogate", "boot-noguard", "deadline"):
+if scenario in ("boot", "boot-nogate", "boot-noguard", "deadline", "boot-nojoin", "noagg", "lpo", "bpduguard",
+                "leave", "kill-gate", "kill-started"):
     report(0.0, took)
+    join_report(0.0, took)
 elif scenario == "adopt":
     # an update restarts l2d: a fresh one finds mstpd running with Bridge
     before = {k: s for (t, k, s) in writes}
@@ -745,6 +918,7 @@ elif scenario == "adopt":
     print("ADOPT addbridge=%d setkstate=%d stp_state_writes=%d writes=%d forwarding=%d" % (
         mstp.addbridge - adds, setk[0] - n_setk, len(stp_writes) - n_stp, len(after),
         sum(1 for (t, k, s) in after if s == "4")))
+    print("ADOPT-PORTWRITES %d" % sum(1 for (t, k, a) in port_writes if t >= mark))
     for (t, k, s) in after:
         if before.get(k) != s:
             print("CHANGED %s %s -> %s at +%.2f" % (k, before.get(k), s, t - mark))
@@ -767,6 +941,12 @@ elif scenario == "swss":
         kfwd.clear()
         complete_at.clear()
         glob_at[0] = None
+        far.clear()
+        train.clear()
+        bpdu_at.clear()
+        for p in list(carrier):
+            if carrier[p] and carrier[p][-1][1]:
+                carrier[p].append((clock[0], False))
     at(R, restart)
     boot_at(R, set())
     n_writes = len(writes)
@@ -774,7 +954,10 @@ elif scenario == "swss":
     freeze(mstp.took)
     writes[:] = writes[n_writes:]
     report(R, mstp.took)
+    join_report(R, mstp.took)
 print("SETKSTATE %d STPSTATE %s" % (setk[0], ",".join(stp_writes)))
 for t, prio, msg in logs:
-    if any(w in msg for w in ("spanning tree", "held", "passed to the chip", "BPDUs", "first forwarding", "Bridge was")):
-        print("LOG %s%.2f %s" % ("ERR " if prio == l2d.syslog.LOG_ERR else "", t, msg))
+    if any(w in msg for w in ("spanning tree", "held", "passed to the chip", "BPDUs", "first forwarding", "Bridge was",
+                              "join", "leave")):
+        print("LOG %s%.2f %s" % ({l2d.syslog.LOG_ERR: "ERR ", l2d.syslog.LOG_WARNING: "WARNING "}.get(prio, ""), t, msg))
+print("MARKER %s" % ("none" if l2d.read_join() is None else ",".join(l2d.read_join()["ports"])))

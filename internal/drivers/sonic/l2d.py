@@ -194,6 +194,25 @@ GATE_NOTE = 30.0  # seconds between the gate's "still waiting" lines
 # have crossed the chip both ways); while held it blocks there.
 SETTLE = 6.0
 HELD_POLL = 0.5  # seconds between ASIC_DB reads while a port is held
+# The join (docs/drivers/sonic.md 11.48): while the gate waits, every plain
+# port (a front-panel bridge port that is not an aggregate's member) is down
+# in the chip, so no far end sees a linked port that says nothing (one took
+# it for an edge port, opened it, and re-synced for about 50 s when the
+# root's first BPDU came). Released once mstpd runs and every linked
+# aggregate has settled (forwarding in the chip, or Alternate/Backup in
+# mstpd) for JOIN_MARGIN -- the switches behind the aggregates then know
+# the root before a plain leg links -- at once with no linked aggregate,
+# or JOIN_MAX after mstpd started whatever the aggregates do (a designated
+# port with no agreement forwards MaxAge 20 + HelloTime 2 s after the start,
+# plus the settle guard's 6 s). JOIN_CAP bounds the hold whatever mstpd does
+# (the gate's own deadline, JOIN_MAX, and JOIN_MAX again for an mstpd slow to
+# start): never a switch left dark. The marker in /run tells an l2d
+# restarted mid-hold what it holds.
+JOIN_MARK = "/run/disunified-l2d/join"
+JOIN_MARGIN = SETTLE  # three hellos of the root over every aggregate
+JOIN_MAX = 30.0
+JOIN_CAP = GATE_MAX + 2 * JOIN_MAX
+JOIN_POLL = 0.2  # seconds between looks while the hold lasts (portmgrd rewrites admin_status)
 EVIDENCE_AT = (0.0, 10.0, 30.0)  # mstpd's BPDU counts logged this long after the start
 TRAP_STP = "SAI_HOSTIF_TRAP_TYPE_STP"
 K_BLOCKING = 4  # BR_STATE_BLOCKING
@@ -990,6 +1009,13 @@ class L2d(object):
         self.held = {}  # port whose learning/forwarding the settle guard holds -> since
         self.adopted_pass = False  # the first pass after adopting a running mstpd: no guard
         self.adopt_check = False  # the chip check to log once after adopting (11.46)
+        # The join (11.48): None, or {"t0", "ports", "linked", "started",
+        # "settled": {aggregate: since}}, as JOIN_MARK keeps it.
+        self.join = read_join()
+        self.join_poll = 0.0  # the next look at the held ports
+        self.join_scan = 0.0  # the next look for plain ports to add while the gate waits
+        self.join_seen = False  # this process has taken or kept the hold once
+        self.roles = {}  # bridge port -> its role in mstpd's last report
         self.ifindex = 0
         self.ports = {}  # bridge port known to orchagent -> last kernel state seen
         # bridge port -> changes of its kernel state (disabled, blocking,
@@ -1072,6 +1098,7 @@ class L2d(object):
         put(self.db.st_bridge, BRIDGE, [("enabled", "yes"), ("mstpd", "waiting for the chip")])
         log("spanning tree: every port blocking until the chip holds what each linked port needs; "
             "mstpd starts then (11.46)")
+        self.join_take()
         return True
 
     def gate_step(self):
@@ -1199,6 +1226,16 @@ class L2d(object):
             self.started = time.time()
             self.evidence = list(EVIDENCE_AT)
             self.first_fwd = set()
+        if self.join is not None and (not adopted or not self.join.get("started")):
+            # the release counts from mstpd's start; an l2d restarted while
+            # mstpd ran keeps the start its marker recorded
+            self.join["started"] = self.started or time.time()
+            self.join["settled"] = {}
+            write_join(self.join)
+        if self.join is not None and adopted:
+            log("join: the hold of %d ports kept (taken %.1f s ago, mstpd started %.1f s ago): released by the "
+                "same rule" % (len(self.join["ports"]), time.time() - self.join["t0"],
+                               time.time() - self.join["started"]))
         log("spanning tree on: %s, priority %d%s" % (self.conf["stp"]["version"], self.conf["stp"]["priority"],
                                                     " (mstpd adopted)" if adopted else ""))
         return True
@@ -1853,7 +1890,9 @@ class L2d(object):
         self.held.clear()
         self.complete_since.clear()
         self.chip_missing.clear()
+        self.roles.clear()
         log("spanning tree off: %s" % why)
+        self.join_end("spanning tree off: %s" % why)
 
     def publish(self):
         if not self.stp_on:
@@ -1878,6 +1917,7 @@ class L2d(object):
             ("time_since_topology_change", b.get("time-since-topology-change", "")),
             ("topology_change_port", b.get("last-topology-change-port", "")),
         ])
+        self.roles = {d.get("port", ""): d.get("role", "") for d in ports}
         for d in ports:
             p = d.get("port", "")
             if p not in self.ports:
@@ -1997,12 +2037,16 @@ class L2d(object):
     def members(self, port):
         return self.db.lag_members(port) if port.startswith("PortChannel") else [port]
 
-    def holding(self):
-        """Every interface some hold keeps down."""
+    def guard_holding(self):
+        """Every interface a protection (loop protection, BPDU guard) keeps down."""
         out = set()
         for p in list(self.blocked) + list(self.bpdu_held):
             out.update(self.members(p))
         return out
+
+    def holding(self):
+        """Every interface some hold keeps down: the protections' and the join's."""
+        return self.guard_holding() | set(self.join["ports"] if self.join else ())
 
     def hold_down(self, port):
         for p in self.members(port):
@@ -2032,8 +2076,12 @@ class L2d(object):
         port's netdev goes down again too, so mstpd sees the port disabled
         as it did after the trip (seen 2026-11-15: with the netdev up mstpd
         cleared its error and ran the port as Designated, sending BPDUs into
-        a disabled chip port)."""
-        for p in sorted(self.holding()):
+        a disabled chip port). The join's ports (11.48) keep their netdev:
+        their link is off in the chip, and join_reassert keeps them down
+        more often than this pass does."""
+        if self.join is not None:
+            self.join_reassert()
+        for p in sorted(self.guard_holding()):
             if self.db.hgetall(self.db.appl, "PORT_TABLE:" + p).get("admin_status") != "down":
                 put(self.db.ifport_pst, p, [("admin_status", "down")])
                 log("%s: admin_status was rewritten under a hold: down again" % p, syslog.LOG_WARNING)
@@ -2043,6 +2091,166 @@ class L2d(object):
                 up = 0
             if up:
                 run(["ip", "link", "set", "dev", p, "down"])
+
+    # --- the join: plain ports dark until spanning tree speaks (11.48) ---
+    #
+    # A far end that sees a linked port say nothing may take it for an edge
+    # port and forward on it; the root's first BPDU then throws that switch
+    # into a re-sync of every port. At a start of spanning tree through the
+    # gate the plain ports (front-panel bridge ports outside an aggregate)
+    # go down in the chip as the leave takes them (APPL_DB admin_status
+    # through the producer; CONFIG_DB untouched), and come back once mstpd
+    # runs and the aggregates have settled: mstpd then sees each one link
+    # and speaks on it from its link-up. Aggregate members stay up: LACP
+    # needs link, and the gate waits for their members to be enabled.
+
+    def join_take(self):
+        """The hold, at the gate's start (and the plain ports a gate that
+        waits gains): every plain port down in the chip, recorded in
+        JOIN_MARK before the writes. A hold already recorded (an l2d
+        restarted mid-gate, a gate begun again) is kept and extended, and
+        waits for the new mstpd start."""
+        now = time.time()
+        self.join_scan = now + SYNC
+        ports = plain_ports(self.db)
+        j = self.join
+        if j is None:
+            linked = [p for p in ports if self.db.hgetall(self.db.appl, "PORT_TABLE:" + p).get("oper_status") == "up"]
+            lags = len(self.db.keys(self.db.cfg, "PORTCHANNEL_MEMBER|*"))
+            self.join = j = {"t0": now, "ports": [], "linked": len(linked), "started": 0.0, "settled": {}}
+            log("join: %d plain ports down in the chip until spanning tree speaks on them (%d had link already%s); "
+                "%d aggregate members stay up (11.48)" % (len(ports), len(linked),
+                                                          ": " + names(linked) if linked else "", lags))
+        elif j.get("started") or not self.join_seen:
+            j["started"], j["settled"] = 0.0, {}
+            log("join: the hold of %d ports kept, taken %.1f s ago: spanning tree starts again" %
+                (len(j["ports"]), now - j["t0"]))
+        self.join_seen = True
+        new = [p for p in ports if p not in j["ports"]]
+        if new:
+            j["ports"] = sorted(set(j["ports"]) | set(new), key=port_key)
+        write_join(j)
+        for p in new:
+            put(self.db.ifport_pst, p, [("admin_status", "down")])
+        if new and len(new) != len(ports):
+            log("join: %s added to the hold" % names(new))
+
+    def join_reassert(self):
+        """portmgrd copies CONFIG_DB's admin state into APPL_DB whenever a
+        port's row is written (at a boot, for every port): a held port's
+        admin state goes down again, pending in the producer's queue
+        (_PORT_TABLE, which a later write of the same key replaces before
+        orchagent takes it) or taken."""
+        again = []
+        for p in self.join["ports"]:
+            queued = self.db.hgetall(self.db.appl, "_PORT_TABLE:" + p).get("admin_status")
+            if queued is None:
+                queued = self.db.hgetall(self.db.appl, "PORT_TABLE:" + p).get("admin_status")
+            if queued != "down":
+                put(self.db.ifport_pst, p, [("admin_status", "down")])
+                again.append(p)
+        if again:
+            log("join: admin_status rewritten for %s: down again" % names(again))
+
+    def agg_settled(self, p):
+        """An aggregate spanning tree has placed: forwarding in the chip, or
+        Alternate/Backup in mstpd's last report."""
+        if any(s == "4" for (q, _), s in self.written.items() if q == p):
+            return "forwarding"
+        if self.roles.get(p) in ("Alternate", "Backup"):
+            return self.roles[p]
+        return ""
+
+    def join_ready(self, now):
+        """Why the hold ends now, or None: every linked aggregate settled for
+        JOIN_MARGIN, none linked, or JOIN_MAX since mstpd started."""
+        j = self.join
+        guarded = set(self.blocked) | set(self.bpdu_held)
+        aggs = sorted(p for p in self.ports if p.startswith("PortChannel") and linked(p) and p not in guarded)
+        if not aggs:
+            return "no aggregate has link"
+        for p in aggs:
+            if p not in j["settled"] and self.agg_settled(p):
+                j["settled"][p] = now
+                log("join: %s %s %.1f s after mstpd started" % (p, self.agg_settled(p), now - j["started"]))
+        pending = [p for p in aggs if p not in j["settled"]]
+        if not pending:
+            last = max(j["settled"][p] for p in aggs)
+            if now - last >= JOIN_MARGIN:
+                return "every linked aggregate settled (%s), the last %.1f s ago" % (names(aggs), now - last)
+        if now - j["started"] >= JOIN_MAX:
+            return "%.0f s after mstpd started, %s" % (
+                now - j["started"], "not settled: " + names(pending) if pending else "the margin not over")
+        return None
+
+    def join_tick(self, force=False):
+        """Every turn while a hold lasts (at most every JOIN_POLL): ended by
+        spanning tree off, by JOIN_CAP, or once mstpd runs by join_ready;
+        kept down otherwise."""
+        j = self.join
+        if j is None:
+            return
+        now = time.time()
+        if not force and now < self.join_poll:
+            return
+        self.join_poll = now + JOIN_POLL
+        if not self.conf["stp"]["enabled"]:
+            self.join_end("spanning tree is off")
+            return
+        if now - j["t0"] >= JOIN_CAP:
+            self.join_end("held %.0f s, the most a join holds (mstpd %s)" % (
+                now - j["t0"], "running" if self.stp_on else "not running"), syslog.LOG_WARNING)
+            return
+        if self.stp_on and self.gate is None:
+            if not j.get("started"):  # adopted, the marker without a start: count from now
+                j["started"] = now
+                write_join(j)
+            why = self.join_ready(now)
+            if why:
+                self.join_end(why)
+                return
+        elif self.gate is not None and now >= self.join_scan:
+            self.join_take()
+        self.join_reassert()
+
+    def join_end(self, why, prio=syslog.LOG_INFO):
+        """The hold over: each held port back to CONFIG_DB's admin state, but
+        those another hold keeps down (loop protection, BPDU guard, a leave
+        under way); a port's netdev up where it is admin up and down (mstpd's
+        BPDU guard shuts it, and a guard released during the hold left it to
+        this). The marker goes."""
+        ports = set(self.join["ports"] if self.join else ())
+        m = read_join()
+        if m:
+            ports |= set(m.get("ports") or ())
+        if self.join is None and not m:
+            return
+        t0 = (self.join or m).get("t0") or time.time()
+        self.join = None
+        drop_join()
+        known, _ = front_ports(self.db)
+        still, leaving = self.guard_holding(), self.leaving()
+        back, kept, off = [], [], []
+        for p in sorted(ports & set(known), key=port_key):
+            if p in still or p in leaving:
+                kept.append(p)
+                continue
+            admin = self.db.hgetall(self.db.cfg, "PORT|" + p).get("admin_status", "down")
+            put(self.db.ifport_pst, p, [("admin_status", admin)])
+            if admin != "up":
+                off.append(p)
+                continue
+            back.append(p)
+            try:
+                up = int(rd("%s/%s/flags" % (SYS, p), "0"), 16) & 1
+            except ValueError:
+                up = 1
+            if not up:
+                run(["ip", "link", "set", "dev", p, "up"])
+        log("join: %d plain ports held %.1f s, released (%s): %d back up%s%s" % (
+            len(ports), time.time() - t0, why, len(back),
+            "; admin down in CONFIG_DB: %s" % names(off) if off else "",
+            "; held down still: %s" % names(kept) if kept else ""), prio)
 
     # --- a leave under way, or one whose stop never came (11.47) --------
 
@@ -2083,6 +2291,11 @@ class L2d(object):
             return
         if not self.db.hgetall(self.db.appl, "PORT_TABLE:PortInitDone"):
             return
+        if self.conf["stp"]["enabled"] and self.join is None:
+            # spanning tree starts through the gate on the new chip (a swss
+            # restart's new Bridge): the plain ports stay dark from here,
+            # not up from the leave and down again at the gate (11.48)
+            self.join_take()
         rejoin(self.db, self.holding(), "syncd started again since the leave (%s)" % (m.get("why") or "stop"))
         if os.path.exists(LEAVE_UNIT):
             # a swss restart stops the leave unit (PartOf) and does not start
@@ -2240,6 +2453,7 @@ class L2d(object):
         self.guard_tick()
         self.reassert()
         self.leave_tick()
+        self.join_tick(force=True)
         self.dhcp.configure(self.conf["dhcp_rate"])
         for d in self.detectors:
             d.sync(self.conf)
@@ -2349,6 +2563,8 @@ class L2d(object):
                 self.on_fdb(key, op, fvs)
             self.run_flushes()
             self.release_held()  # the settle guard's held ports (11.46)
+            if self.join is not None:
+                self.join_tick()  # the join's hold (11.48)
             self.evidence_tick()
             self.storm.tick()
             if self.dot1x.moves:
@@ -4958,6 +5174,60 @@ def front_ports(db):
         p = k.split("|", 1)[1]
         (known if db.hgetall(db.appl, "PORT_TABLE:" + p).get("lanes") else unknown).append(p)
     return sorted(known, key=port_key), sorted(unknown, key=port_key)
+
+
+def plain_ports(db):
+    """The ports the join holds (11.48): CONFIG_DB VLAN members among the
+    front-panel ports orchagent has, but an aggregate's members. A routed
+    port is in no VLAN and no bridge port: nothing of spanning tree's."""
+    known, _ = front_ports(db)
+    members = set()
+    for k in db.keys(db.cfg, "VLAN_MEMBER|*"):
+        parts = k.split("|")
+        if len(parts) == 3:
+            members.add(parts[2])
+    lagm = set()
+    for k in db.keys(db.cfg, "PORTCHANNEL_MEMBER|*"):
+        parts = k.split("|")
+        if len(parts) == 3:
+            lagm.add(parts[2])
+    return [p for p in known if p in members and p not in lagm]
+
+
+def read_join():
+    """The join's marker as a hold ({"t0", "ports", ...}), or None."""
+    raw = rd(JOIN_MARK)
+    if not raw:
+        return None
+    try:
+        m = json.loads(raw)
+    except ValueError:
+        m = None
+    if not isinstance(m, dict) or not isinstance(m.get("ports"), list):
+        # unreadable: an empty hold, ended by the next tick (no port is known held)
+        return {"t0": 0.0, "ports": [], "linked": 0, "started": 0.0, "settled": {}}
+    m.setdefault("t0", 0.0)
+    m.setdefault("started", 0.0)
+    m["settled"] = m.get("settled") if isinstance(m.get("settled"), dict) else {}
+    return m
+
+
+def write_join(m):
+    try:
+        os.makedirs(os.path.dirname(JOIN_MARK), mode=0o755, exist_ok=True)
+        tmp = JOIN_MARK + ".tmp"
+        wr(tmp, json.dumps(m, sort_keys=True) + "\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, JOIN_MARK)
+    except OSError as e:
+        log("join: cannot write %s: %s" % (JOIN_MARK, e), syslog.LOG_WARNING)
+
+
+def drop_join():
+    try:
+        os.unlink(JOIN_MARK)
+    except OSError:
+        pass
 
 
 def read_mark():
