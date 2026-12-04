@@ -7,3 +7,12 @@
   `before-3`/`before-4` with main's l2d, `after-2`/`after-3`/`after-4` with the release gate,
   orchagent held 20 s or 35 s at boot (§11.46.3). Times are seconds after the switch create; the
   VS's names only.
+- `leave-runs-20261203.txt`: the leave's lab runs (docs/drivers/sonic.md §11.47.3) with
+  `contrib/sonic-image/vs-stp-hold/leave-rig.sh`: the switch's log lines, the far ends' carrier and
+  ASIC_DB's port admin states for `sudo reboot`, `systemctl reboot`, a swss restart, `config
+  reload`, an aborted reboot and the fast-reboot argument.
+- `leave-before.txt`, `leave-after.txt`: `contrib/sonic-image/vs-stp-hold/leave-capture.py` before a
+  leave and right after one (`internal/drivers/sonic/testdata/l2d_leave.py`).
+- `collect-leave.txt`: `collect.py` with the leave hooks installed by the bridge (the l2d
+  section's `leave`); `config-help.txt`: this image's `config ... --help` texts, for the
+  contract tests that start the driver on every capture.

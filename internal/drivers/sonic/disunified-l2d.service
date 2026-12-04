@@ -8,7 +8,10 @@ ExecStart=/usr/bin/python3 /usr/local/sbin/disunified-l2d
 ExecReload=/bin/kill -HUP $MAINPID
 # Stopping leaves mstpd running and the ASIC as it is; the next start adopts
 # both, so a restart never runs the LAN without spanning tree. Turning STP off
-# is the controller's setting, or `disunified-l2d --teardown`.
+# is the controller's setting, or `disunified-l2d --teardown`. Taking the
+# ports down before a reboot is disunified-leave.service's stop and the
+# platform's reboot pre-check (`disunified-l2d --leave`, 11.47); this daemon
+# ends a leave whose stop never came.
 KillMode=process
 Restart=always
 RestartSec=3

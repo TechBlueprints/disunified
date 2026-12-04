@@ -26,7 +26,8 @@ func (f *FixtureRunner) l2Inst() l2Inst {
 }
 
 // CurrentL2d makes the capture's installed disunified-l2d files the ones
-// this build ships (l2d.py, the bridge-stp hook, the unit), as on a switch
+// this build ships (l2d.py, the bridge-stp hook, the units, the reboot
+// pre-check where it is ours or absent), as on a switch
 // that runs this build. A replay of the controller's pushes uses it: a
 // capture taken under an older l2d.py would otherwise ask every reconcile to
 // install the new one, which is no fault of the pushes.
@@ -37,10 +38,18 @@ func (f *FixtureRunner) CurrentL2d() {
 	if !in.present {
 		return
 	}
-	for path, body := range map[string]string{l2dPath: l2dScript, bridgeSTP: bridgeSTPScript, l2dUnitPath: l2dUnit} {
+	for path, body := range map[string]string{l2dPath: l2dScript, bridgeSTP: bridgeSTPScript, l2dUnitPath: l2dUnit, leaveUnitPath: leaveUnit} {
 		if in.Files[path] != "" {
 			in.Files[path] = sha(body)
 		}
+	}
+	// the leave unit (§11.47) came with l2d's build: a capture from before
+	// it has l2d alone, and this build would have installed the unit with it
+	if in.Files[l2dPath] != "" && in.Files[leaveUnitPath] == "" {
+		in.Files[leaveUnitPath] = sha(leaveUnit)
+	}
+	if in.Leave != nil && in.Leave.PreCheck != "" && (in.Leave.PreCheckSHA == "" || in.Leave.PreCheckOurs) {
+		in.Leave.PreCheckSHA, in.Leave.PreCheckOurs = sha(leavePreCheckScript), true
 	}
 	f.setL2Inst(in)
 }
@@ -89,7 +98,28 @@ func (f *FixtureRunner) applyL2(script string) error {
 				in.Conf = &c
 				continue
 			}
+			if in.Leave != nil && in.Leave.PreCheck != "" && m[3] == in.Leave.PreCheck {
+				// the platform's reboot pre-check (§11.47): never one that is not ours
+				if in.Leave.PreCheckSHA != "" && !in.Leave.PreCheckOurs {
+					return fmt.Errorf("disunified-l2: %s overwritten, and it was not the bridge's", m[3])
+				}
+				in.Leave.PreCheckSHA = sha(string(body))
+				in.Leave.PreCheckOurs = strings.Contains(string(body), leaveMarker)
+				continue
+			}
 			in.Files[m[3]] = sha(string(body))
+		case line == "sudo systemctl reenable disunified-leave >/dev/null 2>&1":
+			if in.Files[leaveUnitPath] == "" {
+				return fmt.Errorf("Failed to enable unit: Unit file disunified-leave.service does not exist.")
+			}
+		case line == "sudo systemctl start --no-block disunified-leave":
+			if in.Files[leaveUnitPath] == "" {
+				return fmt.Errorf("Failed to start disunified-leave.service: Unit disunified-leave.service not found.")
+			}
+			if in.Leave == nil {
+				in.Leave = &l2Leave{}
+			}
+			in.Leave.Unit = "active"
 		case line == "sudo rm -f "+dot1xSecretPath:
 			delete(f.L2Files, dot1xSecretPath)
 			has := false

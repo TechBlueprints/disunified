@@ -1,0 +1,29 @@
+# Installed by the disunified bridge's sonic driver (docs/drivers/sonic.md 11.47).
+# Its stop takes every front-panel port down in the chip before syncd and
+# swss stop, for the stops that never run SONiC's reboot script (and its
+# pre-check): systemctl reboot, shutdown, poweroff, a swss or syncd stop or
+# restart, config reload. Ordered after syncd and swss, so it is stopped
+# before them; part of both, so stopping either stops it first; wanted by
+# swss, so every start of swss (a boot, a restart, config reload's restart
+# of sonic.target) starts it again. Never WantedBy=sonic.target: a target is
+# ordered after the units it wants, swss is ordered after sonic.target, and
+# that cycle made systemd drop sonic.target's start at boot (the lab VS,
+# 2026-12-03: no swss, no syncd). A warm or fast restart keeps the ports up
+# (l2d checks STATE_DB), and so does a stop with syncd already gone (the
+# reboot script's own leave ran before).
+[Unit]
+Description=disunified leave: front-panel ports down in the chip before syncd stops
+After=database.service swss.service syncd.service
+PartOf=swss.service syncd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+# only an l2d that has --leave (an older one, after a rollback, would run as a
+# second daemon until the timeout)
+ExecStop=/bin/sh -c 'grep -q "^def leave_main" /usr/local/sbin/disunified-l2d && exec /usr/bin/python3 /usr/local/sbin/disunified-l2d --leave stop; exit 0'
+TimeoutStopSec=20
+
+[Install]
+WantedBy=swss.service

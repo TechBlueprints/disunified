@@ -1,0 +1,283 @@
+# disunified-l2d's leave on the lab VS (docs/drivers/sonic.md 11.47), 2026-12-03.
+# The rig: contrib/sonic-image/vs-stp-hold/leave-rig.sh (far ends nbr1/nbr3/nbr6 = veth peers of
+# Ethernet0/Ethernet8/Ethernet20's host links; asic = ASIC_DB's front-panel port admin states up/down,
+# APPL_DB's oper-up count and syncd's pid every 0.2 s). Switch log in local time (MST, UTC-7), rig logs
+# in UTC. sudo lines and the rig's own unit lines left out; port state lines of l2d left out.
+
+######## i-reboot
+# (i) sudo reboot (build leave2); the switch's lines from syslog (the journal was not yet persistent)
+== syslog (local time, MST)
+2026 Dec  3 21:55:33.475586 SONiCSeastone-DX010 NOTICE root: User requested rebooting device ...
+2026 Dec  3 21:55:34.231941 SONiCSeastone-DX010 INFO disunified-l2d[6969]: leave (reboot): 32 ports down in the chip in 0.12 s; the 3 that had link have none now
+2026 Dec  3 21:55:34.539621 SONiCSeastone-DX010 NOTICE root: Stopping syncd process...
+2026 Dec  3 21:55:34.593632 SONiCSeastone-DX010 NOTICE syncd#syncd_request_shutdown: :- send: requested COLD shutdown
+2026 Dec  3 21:55:40.812575 SONiCSeastone-DX010 NOTICE root: Issuing OS-level reboot ...
+2026 Dec  3 21:55:40.845251 SONiCSeastone-DX010 INFO systemd[1]: Stopping disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+2026 Dec  3 21:56:19.803286 SONiCSeastone-DX010 WARNING systemd[1]: swss.service: Found left-over process 1956 (docker) in control group while starting unit. Ignoring.
+2026 Dec  3 21:56:19.804593 SONiCSeastone-DX010 INFO systemd[1]: Started swss.service - switch state service.
+2026 Dec  3 21:56:19.814710 SONiCSeastone-DX010 INFO systemd[1]: Starting syncd.service - syncd service...
+2026 Dec  3 21:56:19.858824 SONiCSeastone-DX010 NOTICE root[1973]: Starting syncd service...
+2026 Dec  3 21:56:20.863745 SONiCSeastone-DX010 NOTICE root[1973]: Started syncd service...
+2026 Dec  3 21:56:20.902718 SONiCSeastone-DX010 INFO systemd[1]: Started syncd.service - syncd service.
+2026 Dec  3 21:56:20.904501 SONiCSeastone-DX010 INFO systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+2026 Dec  3 21:56:20.918762 SONiCSeastone-DX010 INFO systemd[1]: Finished disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops.
+2026 Dec  3 21:56:22.006027 SONiCSeastone-DX010 INFO disunified[3000]: 2026/12/03 21:56:22.005456 disunified 0.0.0+20261204.leave2 starting
+== far ends (UTC)
+2026-12-04 04:55:34.120551092 [2026-12-03T21:55:34.118235] 3: nbr1@eth1: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue state LOWER
+2026-12-04 04:55:34.137939928 [2026-12-03T21:55:34.135059] 7: nbr6@eth6: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue state LOWER
+2026-12-04 04:55:34.149185911 [2026-12-03T21:55:34.146572] 5: nbr3@eth3: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue state LOWER
+== ASIC_DB / APPL_DB every 0.2 s, changes only (UTC)
+04:55:30.740337627 asic_admin_true_false=32 0 appl_oper_up=3 syncd=3346
+04:55:34.206469633 asic_admin_true_false=0 32 appl_oper_up=0 syncd=3346
+
+######## ii-systemctl-reboot
+# (ii) sudo systemctl reboot (build leave2); journalctl -b -1
+== journal (local time)
+Dec 03 21:58:46.695683 SONiCSeastone-DX010 systemd[1]: Stopping disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+Dec 03 21:58:47.084734 SONiCSeastone-DX010 disunified-l2d[7700]: leave (stop): 32 ports down in the chip in 0.14 s; the 3 that had link have none now
+Dec 03 21:58:47.188855 SONiCSeastone-DX010 systemd[1]: disunified-leave.service: Deactivated successfully.
+Dec 03 21:58:47.189034 SONiCSeastone-DX010 systemd[1]: Stopped disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops.
+Dec 03 21:58:48.809616 SONiCSeastone-DX010 systemd[1]: Stopping syncd.service - syncd service...
+Dec 03 21:58:48.831390 SONiCSeastone-DX010 root[8089]: Stopping syncd service...
+Dec 03 21:58:48.936611 SONiCSeastone-DX010 syncd.sh[8122]: requested COLD shutdown
+Dec 03 21:58:50.088075 SONiCSeastone-DX010 root[8439]: Stopping swss service...
+Dec 03 21:58:51.906388 SONiCSeastone-DX010 root[8089]: Stopped syncd service...
+Dec 03 21:58:51.917863 SONiCSeastone-DX010 systemd[1]: Stopped syncd.service - syncd service.
+Dec 03 21:58:56.703615 SONiCSeastone-DX010 root[8439]: Stopped swss service...
+Dec 03 21:58:56.781743 SONiCSeastone-DX010 systemd[1]: Stopped swss.service - switch state service.
+Dec 03 21:58:56.781989 SONiCSeastone-DX010 systemd[1]: Stopped target sonic.target - SONiC services target..
+== ASIC_DB / APPL_DB every 0.2 s, changes only (UTC)
+04:58:40.160210584 admin_up_down=32 0 oper_up=3 syncd=3534
+04:58:47.245490954 admin_up_down=0 32 oper_up=0 syncd=3534
+04:58:50.949793385 admin_up_down=0 32 oper_up=0 syncd=
+04:59:24.696223426 admin_up_down=0 0 oper_up=0 syncd=
+== far ends (UTC)
+2026-12-04 04:58:46.983480148 [2026-12-03T21:58:46.962931] 3: nbr1@eth1: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 04:58:46.995600962 [2026-12-03T21:58:46.979181] 7: nbr6@eth6: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 04:58:47.007162029 [2026-12-03T21:58:46.994742] 5: nbr3@eth3: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 04:59:21.992328751 farend start: nbr1=1 nbr3=1 nbr6=1 
+
+######## iii-swss-restart
+# (iii) sudo systemctl restart swss (build leave3: the bridge starts the leave unit once swss and syncd run)
+== journal (local time)
+Dec 03 22:01:39.046212 SONiCSeastone-DX010 systemd[1]: Stopping disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+Dec 03 22:01:39.277272 SONiCSeastone-DX010 disunified-l2d[20404]: leave (stop): 32 ports down in the chip in 0.12 s; the 3 that had link have none now
+Dec 03 22:01:39.280244 SONiCSeastone-DX010 systemd[1]: disunified-leave.service: Deactivated successfully.
+Dec 03 22:01:39.280627 SONiCSeastone-DX010 systemd[1]: Stopped disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops.
+Dec 03 22:01:46.615316 SONiCSeastone-DX010 systemd[1]: Stopping swss.service - switch state service...
+Dec 03 22:01:46.675540 SONiCSeastone-DX010 root[20820]: Stopping swss service...
+Dec 03 22:01:53.007326 SONiCSeastone-DX010 root[20820]: Stopped swss service...
+Dec 03 22:02:03.892681 SONiCSeastone-DX010 systemd[1]: Stopping syncd.service - syncd service...
+Dec 03 22:02:03.919253 SONiCSeastone-DX010 root[22094]: Stopping syncd service...
+Dec 03 22:02:04.046028 SONiCSeastone-DX010 syncd.sh[22127]: requested COLD shutdown
+Dec 03 22:02:06.888267 SONiCSeastone-DX010 root[22094]: Stopped syncd service...
+Dec 03 22:02:06.901615 SONiCSeastone-DX010 systemd[1]: Stopped syncd.service - syncd service.
+Dec 03 22:02:06.907866 SONiCSeastone-DX010 systemd[1]: Stopped swss.service - switch state service.
+Dec 03 22:02:06.910022 SONiCSeastone-DX010 systemd[1]: Starting swss.service - switch state service...
+Dec 03 22:02:06.972158 SONiCSeastone-DX010 root[22519]: Starting swss service...
+Dec 03 22:02:07.745174 SONiCSeastone-DX010 root[22519]: Started swss service...
+Dec 03 22:02:07.756546 SONiCSeastone-DX010 systemd[1]: Started swss.service - switch state service.
+Dec 03 22:02:07.851676 SONiCSeastone-DX010 systemd[1]: Starting syncd.service - syncd service...
+Dec 03 22:02:07.864874 SONiCSeastone-DX010 root[22934]: Starting syncd service...
+Dec 03 22:02:07.877712 SONiCSeastone-DX010 disunified-l2d[1950]: Vlan4094 is gone: its STP instance keys dropped
+Dec 03 22:02:08.307412 SONiCSeastone-DX010 root[22934]: Started syncd service...
+Dec 03 22:02:08.320659 SONiCSeastone-DX010 systemd[1]: Started syncd.service - syncd service.
+Dec 03 22:02:09.798483 SONiCSeastone-DX010 systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+Dec 03 22:02:09.806071 SONiCSeastone-DX010 systemd[1]: Finished disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops.
+Dec 03 22:02:16.009416 SONiCSeastone-DX010 disunified-l2d[1950]: leave over (syncd started again since the leave (stop)): 0 ports back to their configured admin state
+Dec 03 22:02:20.913462 SONiCSeastone-DX010 disunified-l2d[1950]: Bridge was recreated (swss restart?): re-enabling spanning tree
+Dec 03 22:02:20.919068 SONiCSeastone-DX010 disunified-l2d[1950]: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+Dec 03 22:02:20.927390 SONiCSeastone-DX010 disunified-l2d[1950]: 802.1X: swss restarted; the controlled ports are placed again
+Dec 03 22:02:21.250918 SONiCSeastone-DX010 disunified-l2d[1950]: Vlan4094 in STP instance 4094 (7 ports)
+== ASIC_DB / APPL_DB every 0.2 s, changes only (UTC)
+05:01:39.232167847 admin_up_down=0 32 oper_up=0 syncd=10255
+05:02:05.797194911 admin_up_down=0 32 oper_up=0 syncd=
+05:02:07.182687364 admin_up_down=0 0 oper_up=0 syncd=
+05:02:11.948251655 admin_up_down=0 0 oper_up=0 syncd=24604
+05:02:14.042801285 admin_up_down=0 2 oper_up=0 syncd=24604
+05:02:14.279825416 admin_up_down=0 3 oper_up=0 syncd=24604
+05:02:14.998449973 admin_up_down=32 0 oper_up=3 syncd=24604
+== far ends (UTC)
+2026-12-04 05:01:39.173222929 [2026-12-03T22:01:39.170982] 3: nbr1@eth1: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:01:39.178924742 [2026-12-03T22:01:39.175942] 5: nbr3@eth3: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:01:39.200097263 [2026-12-03T22:01:39.197182] 7: nbr6@eth6: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:02:14.856358736 [2026-12-03T22:02:14.850878] 3: nbr1@eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+2026-12-04 05:02:14.872192954 [2026-12-03T22:02:14.866973] 7: nbr6@eth6: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+2026-12-04 05:02:14.896165409 [2026-12-03T22:02:14.891563] 5: nbr3@eth3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+== APPL_DB admin vs CONFIG_DB
+(none differ above = nothing left down)
+conf
+stp-retired
+active
+
+######## iii-config-reload
+# (iii) sudo config reload -y (build leave3; its blocking start of the unit was canceled by the reload: --no-block since leave4)
+reload tries 8
+Reloading Monit configuration ...
+Reinitializing monit daemon
+Released lock on /etc/sonic/reload.lock
+== journal (local time)
+Dec 03 22:04:08.566522 SONiCSeastone-DX010 switch_trimming[34364]: 'reload' executing with command: config reload -y
+Dec 03 22:04:08.668857 SONiCSeastone-DX010 systemd[1]: Stopping disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+Dec 03 22:04:09.322000 SONiCSeastone-DX010 disunified-l2d[34409]: leave (stop): 32 ports down in the chip in 0.38 s; the 3 that had link have none now
+Dec 03 22:04:09.325172 SONiCSeastone-DX010 systemd[1]: disunified-leave.service: Deactivated successfully.
+Dec 03 22:04:09.325451 SONiCSeastone-DX010 systemd[1]: Stopped disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops.
+Dec 03 22:04:14.677044 SONiCSeastone-DX010 root[35419]: Stopping swss service...
+Dec 03 22:04:16.135752 SONiCSeastone-DX010 systemd[1]: Stopping syncd.service - syncd service...
+Dec 03 22:04:16.166711 SONiCSeastone-DX010 root[35565]: Stopping syncd service...
+Dec 03 22:04:18.191217 SONiCSeastone-DX010 root[35419]: Stopped swss service...
+Dec 03 22:04:18.272873 SONiCSeastone-DX010 disunified[19029]: [vs] 2026/12/03 22:04:18.272819 [02:00:00:00:00:01] apply switch settings: sonic apply l2: bash -s -- disunified-l2: exit status 1: Job for disunified-leave.service canceled.
+Dec 03 22:04:18.340837 SONiCSeastone-DX010 syncd.sh[35717]: requested COLD shutdown
+Dec 03 22:04:21.856162 SONiCSeastone-DX010 root[35565]: Stopped syncd service...
+Dec 03 22:04:21.867445 SONiCSeastone-DX010 systemd[1]: Stopped syncd.service - syncd service.
+Dec 03 22:04:21.879062 SONiCSeastone-DX010 systemd[1]: Stopped swss.service - switch state service.
+Dec 03 22:04:21.880648 SONiCSeastone-DX010 systemd[1]: Stopped target sonic.target - SONiC services target..
+Dec 03 22:04:21.886131 SONiCSeastone-DX010 systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+Dec 03 22:04:21.915201 SONiCSeastone-DX010 systemd[1]: Finished disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops.
+Dec 03 22:04:22.853692 SONiCSeastone-DX010 systemd[1]: Reached target sonic.target - SONiC services target..
+Dec 03 22:04:22.912128 SONiCSeastone-DX010 systemd[1]: Starting swss.service - switch state service...
+Dec 03 22:04:23.039601 SONiCSeastone-DX010 root[36382]: Starting swss service...
+Dec 03 22:04:23.892027 SONiCSeastone-DX010 disunified-l2d[1950]: Vlan4094 is gone: its STP instance keys dropped
+Dec 03 22:04:24.267091 SONiCSeastone-DX010 root[36382]: Started swss service...
+Dec 03 22:04:24.409660 SONiCSeastone-DX010 systemd[1]: Started swss.service - switch state service.
+Dec 03 22:04:24.459032 SONiCSeastone-DX010 systemd[1]: Starting syncd.service - syncd service...
+Dec 03 22:04:24.492904 SONiCSeastone-DX010 root[37067]: Starting syncd service...
+Dec 03 22:04:25.471787 SONiCSeastone-DX010 root[37067]: Started syncd service...
+Dec 03 22:04:25.573786 SONiCSeastone-DX010 systemd[1]: Started syncd.service - syncd service.
+Dec 03 22:04:34.086285 SONiCSeastone-DX010 disunified-l2d[1950]: leave over (syncd started again since the leave (stop)): 0 ports back to their configured admin state
+Dec 03 22:04:38.465613 SONiCSeastone-DX010 disunified-l2d[1950]: Bridge was recreated (swss restart?): re-enabling spanning tree
+Dec 03 22:04:38.479002 SONiCSeastone-DX010 disunified-l2d[1950]: spanning tree: every port blocking until the chip holds what each linked port needs; mstpd starts then (11.46)
+Dec 03 22:04:38.484339 SONiCSeastone-DX010 disunified-l2d[1950]: 802.1X: swss restarted; the controlled ports are placed again
+Dec 03 22:04:38.746761 SONiCSeastone-DX010 disunified-l2d[1950]: Vlan4094 in STP instance 4094 (5 ports)
+== ASIC_DB / APPL_DB every 0.2 s, changes only (UTC)
+05:04:08.121672681 admin_up_down=32 0 oper_up=3 syncd=24604
+05:04:09.177266891 admin_up_down=12 20 oper_up=2 syncd=24604
+05:04:09.534579059 admin_up_down=0 32 oper_up=0 syncd=24604
+05:04:20.667428457 admin_up_down=0 32 oper_up=0 syncd=
+05:04:23.312411463 admin_up_down=0 0 oper_up=0 syncd=
+05:04:29.711097960 admin_up_down=0 0 oper_up=0 syncd=39042
+05:04:31.924852508 admin_up_down=0 1 oper_up=0 syncd=39042
+05:04:32.181609743 admin_up_down=0 3 oper_up=0 syncd=39042
+05:04:33.583485270 admin_up_down=32 0 oper_up=3 syncd=39042
+== far ends (UTC)
+2026-12-04 05:04:08.998365862 [2026-12-03T22:04:08.967376] 3: nbr1@eth1: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:04:09.078510282 [2026-12-03T22:04:09.061788] 7: nbr6@eth6: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:04:09.178662531 [2026-12-03T22:04:09.166212] 5: nbr3@eth3: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:04:33.260414947 [2026-12-03T22:04:33.246316] 3: nbr1@eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+2026-12-04 05:04:33.272107163 [2026-12-03T22:04:33.260961] 7: nbr6@eth6: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+2026-12-04 05:04:33.290785230 [2026-12-03T22:04:33.284520] 5: nbr3@eth3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+== APPL_DB admin vs CONFIG_DB
+(none differ above = nothing left down)
+conf
+stp-retired
+active
+
+######## iii-swss-restart-l2d-starts-unit
+# (iii) sudo systemctl restart swss with the bridge stopped (build leave4: l2d starts the unit after the rejoin)
+Ethernet8 appl=up/up
+== swss restart with the bridge stopped: does l2d start the leave unit again?
+inactive
+== journal (local time)
+Dec 03 22:08:04.043523 SONiCSeastone-DX010 systemd[1]: Stopping disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+Dec 03 22:08:04.300282 SONiCSeastone-DX010 disunified-l2d[55748]: leave (stop): 32 ports down in the chip in 0.13 s; the 3 that had link have none now
+Dec 03 22:08:04.303497 SONiCSeastone-DX010 systemd[1]: disunified-leave.service: Deactivated successfully.
+Dec 03 22:08:04.303853 SONiCSeastone-DX010 systemd[1]: Stopped disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops.
+Dec 03 22:08:12.012358 SONiCSeastone-DX010 systemd[1]: Stopping swss.service - switch state service...
+Dec 03 22:08:12.075136 SONiCSeastone-DX010 root[56179]: Stopping swss service...
+Dec 03 22:08:18.426394 SONiCSeastone-DX010 root[56179]: Stopped swss service...
+Dec 03 22:08:29.787664 SONiCSeastone-DX010 systemd[1]: Stopping syncd.service - syncd service...
+Dec 03 22:08:29.819819 SONiCSeastone-DX010 root[57261]: Stopping syncd service...
+Dec 03 22:08:29.924937 SONiCSeastone-DX010 syncd.sh[57293]: requested COLD shutdown
+Dec 03 22:08:33.438178 SONiCSeastone-DX010 root[57261]: Stopped syncd service...
+Dec 03 22:08:33.448754 SONiCSeastone-DX010 systemd[1]: Stopped syncd.service - syncd service.
+Dec 03 22:08:33.454406 SONiCSeastone-DX010 systemd[1]: Stopped swss.service - switch state service.
+Dec 03 22:08:33.456010 SONiCSeastone-DX010 systemd[1]: Starting swss.service - switch state service...
+Dec 03 22:08:33.515659 SONiCSeastone-DX010 root[57848]: Starting swss service...
+Dec 03 22:08:33.729046 SONiCSeastone-DX010 disunified-l2d[48064]: Vlan4094 is gone: its STP instance keys dropped
+Dec 03 22:08:34.300442 SONiCSeastone-DX010 root[57848]: Started swss service...
+Dec 03 22:08:34.311600 SONiCSeastone-DX010 systemd[1]: Started swss.service - switch state service.
+Dec 03 22:08:34.411252 SONiCSeastone-DX010 systemd[1]: Starting syncd.service - syncd service...
+Dec 03 22:08:34.420230 SONiCSeastone-DX010 root[58269]: Starting syncd service...
+Dec 03 22:08:34.907335 SONiCSeastone-DX010 root[58269]: Started syncd service...
+Dec 03 22:08:34.918827 SONiCSeastone-DX010 systemd[1]: Started syncd.service - syncd service.
+Dec 03 22:08:41.830753 SONiCSeastone-DX010 disunified-l2d[48064]: leave over (syncd started again since the leave (stop)): 0 ports back to their configured admin state
+Dec 03 22:08:41.965896 SONiCSeastone-DX010 systemd[1]: Starting disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops...
+Dec 03 22:08:42.008480 SONiCSeastone-DX010 systemd[1]: Finished disunified-leave.service - disunified leave: front-panel ports down in the chip before syncd stops.
+== ASIC_DB / APPL_DB every 0.2 s, changes only (UTC)
+05:08:04.009668691 admin_up_down=32 0 oper_up=3 syncd=39042
+05:08:04.243125218 admin_up_down=1 31 oper_up=2 syncd=39042
+05:08:04.476370590 admin_up_down=0 32 oper_up=0 syncd=39042
+05:08:32.404576055 admin_up_down=0 32 oper_up=0 syncd=
+05:08:33.790136078 admin_up_down=0 0 oper_up=0 syncd=
+05:08:38.509704674 admin_up_down=0 0 oper_up=0 syncd=59226
+05:08:40.595724056 admin_up_down=0 3 oper_up=0 syncd=59226
+05:08:41.543814411 admin_up_down=32 0 oper_up=3 syncd=59226
+== far ends (UTC)
+2026-12-04 05:08:04.190894070 [2026-12-03T22:08:04.187418] 3: nbr1@eth1: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:08:04.208154459 [2026-12-03T22:08:04.205816] 7: nbr6@eth6: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:08:04.221964396 [2026-12-03T22:08:04.218049] 5: nbr3@eth3: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:08:41.363913461 [2026-12-03T22:08:41.358182] 3: nbr1@eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+2026-12-04 05:08:41.379374473 [2026-12-03T22:08:41.375159] 7: nbr6@eth6: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+2026-12-04 05:08:41.406144820 [2026-12-03T22:08:41.401265] 5: nbr3@eth3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+leave unit: active
+== APPL_DB admin vs CONFIG_DB
+(end)
+
+######## iv-aborted
+# (iv) the reboot pre-check run by hand, no reboot; Ethernet8 held by BPDU guard (build leave4)
+== journal (local time)
+Dec 03 22:06:05.050999 SONiCSeastone-DX010 disunified-l2d[49909]: leave (reboot): 32 ports down in the chip in 0.12 s; the 2 that had link have none now
+Dec 03 22:07:35.531878 SONiCSeastone-DX010 disunified-l2d[48064]: leave over (the reboot did not happen: syncd still runs 91 s after the leave): 31 ports back to their configured admin state (Ethernet0, Ethernet4, Ethernet12, Ethernet16, Et
+== ASIC_DB / APPL_DB every 0.2 s, changes only (UTC)
+05:06:04.205361986 admin_up_down=31 1 oper_up=2 syncd=39042
+05:06:05.142282893 admin_up_down=0 32 oper_up=0 syncd=39042
+05:07:35.729914206 admin_up_down=31 1 oper_up=2 syncd=39042
+== far ends (UTC)
+2026-12-04 05:06:04.940652000 [2026-12-03T22:06:04.937574] 3: nbr1@eth1: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:06:04.960294688 [2026-12-03T22:06:04.957418] 7: nbr6@eth6: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:07:35.518214974 [2026-12-03T22:07:35.513595] 3: nbr1@eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+2026-12-04 05:07:35.531608746 [2026-12-03T22:07:35.526842] 7: nbr6@eth6: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+Ethernet0 appl=up/up cfg=up
+Ethernet8 appl=down/down cfg=up
+Ethernet20 appl=up/up cfg=up
+== APPL_DB admin vs CONFIG_DB
+Ethernet8 appl=down cfg=up
+(end)
+conf
+stp-retired
+{'state': 'held', 'since': '2026-12-04T05:05:53Z'}
+
+######## v-rejoin-and-fast
+# --rejoin by hand, and (v) the pre-check with fast-reboot, warm-reboot, express-reboot (build leave4)
+== --rejoin by hand
+hook exit 0
+rejoin exit 0
+Ethernet0 appl=up/up
+Ethernet8 appl=down/down
+Ethernet20 appl=up/up
+conf
+stp-retired
+== (v) the hook with a fast/warm/express argument
+fast-reboot: hook exit 0
+warm-reboot: hook exit 0
+express-reboot: hook exit 0
+conf
+stp-retired
+== journal (local time)
+Dec 03 22:07:45.122794 SONiCSeastone-DX010 disunified-l2d[54788]: leave (reboot): 32 ports down in the chip in 0.13 s; the 2 that had link have none now
+Dec 03 22:07:46.249457 SONiCSeastone-DX010 disunified-l2d[54881]: leave over (by hand): 31 ports back to their configured admin state (Ethernet0, Ethernet4, Ethernet12, Ethernet16, Ethernet20, Ethernet24, Ethernet28, Ethernet32, Ethernet36,
+Dec 03 22:07:48.319048 SONiCSeastone-DX010 disunified-l2d[54990]: leave: fast-reboot keeps forwarding on purpose: the ports stay up
+Dec 03 22:07:48.332885 SONiCSeastone-DX010 disunified-l2d[54996]: leave: warm-reboot keeps forwarding on purpose: the ports stay up
+Dec 03 22:07:48.344508 SONiCSeastone-DX010 disunified-l2d[55003]: leave: express-reboot keeps forwarding on purpose: the ports stay up
+== ASIC_DB / APPL_DB every 0.2 s, changes only (UTC)
+05:07:44.135694044 admin_up_down=31 1 oper_up=2 syncd=39042
+05:07:45.066246104 admin_up_down=0 32 oper_up=0 syncd=39042
+05:07:46.476258600 admin_up_down=31 1 oper_up=2 syncd=39042
+== far ends (UTC)
+2026-12-04 05:07:45.017735429 [2026-12-03T22:07:45.011096] 3: nbr1@eth1: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:07:45.033995302 [2026-12-03T22:07:45.030751] 7: nbr6@eth6: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue s
+2026-12-04 05:07:46.241584253 [2026-12-03T22:07:46.236748] 3: nbr1@eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+2026-12-04 05:07:46.250090758 [2026-12-03T22:07:46.244134] 7: nbr6@eth6: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP g
+Dec 03 22:07:48.319048 SONiCSeastone-DX010 disunified-l2d[54990]: leave: fast-reboot keeps forwarding on purpose: the ports stay up
+Dec 03 22:07:48.332885 SONiCSeastone-DX010 disunified-l2d[54996]: leave: warm-reboot keeps forwarding on purpose: the ports stay up
+Dec 03 22:07:48.344508 SONiCSeastone-DX010 disunified-l2d[55003]: leave: express-reboot keeps forwarding on purpose: the ports stay up

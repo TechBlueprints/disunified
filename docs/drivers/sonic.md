@@ -13306,6 +13306,191 @@ inter-switch ports (non-zero receive counts on the aggregates are the
 answer to §11.45.5's inference), the held ports, and the neighbours' logs
 against the switch's clock (subtract its offset first).
 
+### 11.47 Leaving before a planned stop (the leave, 2026-12-03)
+
+**The fault (two reboots of the DX010 on 2026-12-04 UTC, both `sudo
+reboot`).** The switch's own log, from the reboot request (seconds after
+it): "User requested rebooting device" (0), "Stopping syncd process"
+(`syncd_request_shutdown --cold`, 3.2), `brcm_sai_shutdown_switch` to
+"soc_shutdown: all units detached" (3.4-7.0), pmon stopped (6.3-17.3),
+"Issuing OS-level reboot" (22.4), then systemd's shutdown; the board resets
+some tens of seconds after that. For about 50 s the chip has no software and
+has not been reset. In that window, as the neighbours' own logs show:
+
+- a neighbour on an aggregate had its three members toward the switch still
+  oper up 8.4-9.4 s after the request; its aggregate went down only at 9.4,
+  when LACP timed out;
+- a neighbour on a plain port logged no link-down for the whole reboot,
+  though it logs one whenever that port is disabled;
+- no BPDU came from the switch after 2.6 (syncd was asked to stop at 3.2);
+- frames looped ("received packet on ... with own address as source
+  address", on the gateway, the access points and a hypervisor) from 16.6 to
+  55; the gateway did not answer from 20.6 to 61.6; at 16.9 several switches
+  elected the dead switch root again.
+
+(Times as each log gives them, the switch's and the neighbours' own.) The
+other reboot the same evening, with the plain redundant leg disabled at
+its far end beforehand: no loop, a clean handover of the root, nothing lost
+but the switch itself.
+
+**What is measured and what is inferred.** Measured: the far ends kept
+their links (the aggregate until LACP timed out, the plain port throughout),
+BPDUs stopped at syncd's shutdown, and the LAN looped until the reset.
+Inferred, not measured: that the detached chip keeps forwarding with its
+ports up, so the neighbours' blocked ports toward it open once its
+information ages out (6 s) and frames loop through it. The other reading
+(stale root information over links that stay up) has the same cure: the far
+ends must see link-down before the chip loses its software, as they would
+if the switch were powered off.
+
+#### 11.47.1 What the leave does
+
+**`disunified-l2d --leave [why]`**, standalone like `--teardown` (the
+daemon need not run). For every port in CONFIG_DB `PORT` that orchagent has
+(an APPL_DB `PORT_TABLE` row with lanes): APPL_DB `admin_status down`
+through the producer, the mechanism of the loop-protection and BPDU-guard
+holds (§11.28). CONFIG_DB and the saved config are never written, so a
+reboot or a `config save` keeps the operator's setting. Then it waits, at
+most 8 s, until ASIC_DB says `SAI_PORT_ATTR_ADMIN_STATE false` for every
+port and every port that had link (APPL_DB `oper_status up`) has none. It
+logs how many ports, how long, and any port that did not confirm ("leave
+(reboot): 32 ports down in the chip in 0.12 s; the 3 that had link have
+none now"), and leaves `/run/disunified-l2d/leave` (tmpfs: the time, the
+reason, syncd's pid and start time, the ports). It does nothing, and says
+so, when syncd is not running (nothing to take the ports down with) or a
+warm or fast restart is under way (STATE_DB `WARM_RESTART_ENABLE_TABLE|system`
+or `|swss`, or `FAST_RESTART_ENABLE_TABLE|system`, `enable true`). It always
+exits 0: a failure is logged at ERR and the stop goes on.
+
+**Where it runs.**
+
+- *SONiC's `reboot` script* calls
+  `/usr/share/sonic/device/<platform>/platform_reboot_pre_check` in
+  `reboot_pre_check`, before `stop_sonic_services` asks syncd to shut down;
+  a non-zero status aborts the reboot. The DX010's platform ships none. The
+  bridge installs `leave-pre-check.sh` there, marked by its
+  `# disunified-leave:` line, and replaces only a file that carries the
+  mark; a foreign one is left alone with a warning (a reboot then stops
+  syncd with the ports up). `pre_reboot_hook` runs after syncd is stopped:
+  too late. `fast-reboot`, `warm-reboot` and `express-reboot` (one script)
+  call the same file with their name as `$1` and keep forwarding on
+  purpose: the hook does nothing for an argument naming them, and logs that.
+- *`disunified-leave.service`*, for the stops that never run that script
+  (`systemctl reboot`, `shutdown`, `poweroff`, a swss or syncd stop or
+  restart, `config reload`): a oneshot whose start does nothing and whose
+  stop is the leave, ordered after `database`, `swss` and `syncd` (so it
+  stops before them: syncd is ordered after swss and stops first), part of
+  swss and syncd (stopping either stops it first), wanted by swss, a 20 s
+  stop timeout. Its stop after the reboot script's own leave finds syncd
+  gone and does nothing.
+- *`soft-reboot`* (kexec) calls no pre-check and stops syncd itself, then
+  `kexec -e` without a systemd shutdown: neither hook runs. Not covered; the
+  driver's Restart and UniFi's never use it.
+- *The driver's Restart* (`device.go` `Reboot`) runs `sudo reboot`, which
+  sudo's `secure_path` resolves to `/usr/local/bin/reboot` (the script)
+  under the local transport too (`bash -c` as the bridge's user, then sudo;
+  checked on the VS): it reaches the pre-check.
+
+**A swss restart and `config reload` leave too.** The chip is detached
+there as well until syncd starts again, so the unit is part of both. swss's
+start flushes APPL_DB and rebuilds it from CONFIG_DB, so the ports come back
+by themselves. A swss restart stops the unit and does not start it again
+(the restart reaches it through `PartOf` as a stop; no start followed on the
+VS); in the `config reload` run a start the bridge had queued started it, so
+whether `sonic.target`'s restart would have is not seen. So l2d starts it
+(`--no-block`) when it ends a leave whose syncd started again, and the bridge
+starts it at its next reconcile whenever it is down while swss and syncd run.
+
+**An aborted stop must not leave the switch dark.** The reboot script can
+still exit after the pre-check (`sonic-installer verify-next-image`). The
+running daemon, each pass: with the marker's syncd still running and the
+marker younger than 90 s, it keeps the ports down (portmgrd copies CONFIG_DB's
+admin state up whenever a port's CONFIG_DB row is written, and a hold
+released in that window does not bring its port up); older than 90 s, the
+stop did not happen: every port goes back to CONFIG_DB's admin state but
+the ports a hold keeps down (loop protection, BPDU guard), the marker goes,
+and a WARNING says so. With syncd gone (a slow shutdown) it does nothing.
+With another syncd (a swss restart), once APPL_DB has `PortInitDone`, the
+same restore at INFO, normally writing nothing. `disunified-l2d --rejoin`
+does the restore by hand.
+
+**The bridge's part** (`l2.go` `leaveSteps`): the unit and the pre-check are
+installed with l2d's files and reported by `collect.py`'s `l2d` section
+(`leave`: the pre-check's path, sha256 and whether it is ours, the unit's
+state, swss's and syncd's, the marker), so a new image, which loses them
+with l2d, gets them again at the first reconcile. A changed unit file is
+`reenable`d (a plain `enable` keeps an old `[Install]` link), never
+restarted: its stop is the leave. Both hooks run l2d only if it has
+`leave_main`: an older l2d (a bridge rolled back, which leaves the hooks in
+place) would take `--leave` for no option and run as a second daemon until
+the timeout.
+
+#### 11.47.2 Facts that cost time on the lab VS
+
+- **Never `WantedBy=sonic.target` for a unit ordered after swss.** A
+  target is ordered after the units it wants, swss is ordered after
+  `sonic.target`, and systemd broke the cycle by deleting `sonic.target`'s
+  start job: the VS booted without swss or syncd ("Found ordering cycle on
+  sonic.target/start ... Job sonic.target/start deleted to break ordering
+  cycle"). Wanted by swss instead. A boot with a new unit's ordering is
+  the test; `systemctl --failed` alone shows nothing.
+- **A blocking `systemctl start` from the bridge races a swss restart or a
+  reload**: the collect saw swss and syncd active and the unit down (its
+  stop had just run), the batch's start waited on swss's stop job and was
+  canceled ("Job for disunified-leave.service canceled"), failing the batch
+  and holding it for seconds. Queued (`--no-block`) it runs once swss's stop
+  is over, harmlessly.
+- **The VS's SAI takes a port's host link down with its admin state**: the
+  rig's far ends (veth peers of the ports' `ethN`) lose carrier within
+  30 ms of the leave's writes, a model of a cabled neighbour.
+- **The shutdown's last lines are not in syslog**: rsyslog stops early in a
+  systemd shutdown, and SONiC's journal is volatile. The rig makes the
+  journal persistent for its runs (`journalctl -b -1`).
+
+#### 11.47.3 The lab runs
+
+On the VS (`contrib/sonic-image/vs-stp-hold/leave-rig.sh`, the kit's image
+`igmp-202511.20261203-0d916cddb`, the branch's deb installed, so the bridge
+installed the hooks itself): three far ends on veth pairs (Ethernet0, 8 and
+20 with link), a logger of their carrier, and one of ASIC_DB's port admin
+states every 0.2 s. The record is
+`docs/fixtures/sonic-vs-igmp-202511.20261203-0d916cddb/leave-runs-20261203.txt`;
+seconds after the reboot request in (i), after the unit's stop began in (ii)
+and (iii), after the leave began in (iv) (ASIC_DB read every 0.2 s, hence
+"by"):
+
+| Run | leave done | ASIC_DB all 32 false | far ends lost carrier | syncd asked to stop | after |
+|---|---|---|---|---|---|
+| (i) `sudo reboot` | 0.76 (a 0.12 s run) | by 0.73 | 0.64-0.67 | 1.06 ("Stopping syncd process") | rebooted |
+| (ii) `sudo systemctl reboot` (the unit's stop) | 0.39 (0.14 s) | by 0.55 | 0.27-0.30 | 2.11 (syncd.service) | rebooted |
+| (iii) `systemctl restart swss` | 0.23 (0.12 s) | by 0.19 | 0.12-0.15 | 24.8 | ports up at 35.8, nothing left down, marker gone, unit active |
+| (iii) `config reload -y` | 0.65 (0.38 s) | by 0.87 | 0.30-0.50 | 7.5 | ports up at 24.6, nothing left down, marker gone, unit active |
+| (iv) the pre-check by hand, no reboot, Ethernet8 held by BPDU guard | 0.12 | by 0.22 | 0.01-0.03 | -- | 90.6: "leave over (the reboot did not happen ...)" at WARNING, 31 ports back, Ethernet8 down (its far end without carrier), marker gone |
+| (v) pre-check with `fast-reboot`, `warm-reboot`, `express-reboot` | nothing written, "keeps forwarding on purpose" logged | | | | |
+
+`--rejoin` by hand after a hand leave: the 31 back in 1.1 s, the held port
+down. A swss restart with the bridge stopped: l2d ended the leave 7 s after
+syncd's start and started the unit 0.14 s later. The swss restarts show the
+ports down for the whole restart (24-37 s here) where before the far ends
+kept link until syncd's stop: the same window, now dark rather than
+detached.
+
+**What the VS cannot show.** Its data plane is the kernel and its "chip"
+is the VS's SAI: a far end there is a veth peer, and the SAI's host-link
+down is its whole model of a port going down. Three hardware checks are
+left, each a DX010 reboot with Clint's yes:
+
+1. *The far ends log link-down at the leave*: a neighbour on an aggregate
+   and one on a plain port each log their port down within a second of
+   "leave (reboot)", before "Stopping syncd process" (subtract the switch's
+   clock offset, §11.46).
+2. *They stay down until the board resets*: no link-up on any far end
+   between the leave and the reset, through `soc_shutdown` (whether the
+   Broadcom SDK's detach keeps a disabled port's serdes off is not known).
+3. *The LAN through a reboot with the ring closed* (the plain redundant leg
+   enabled at its far end): no "own address as source address" lines, no
+   unreachable gateway, the root handed over once.
+
 ## 12. The bridge on the switch itself (2026-11-02)
 
 Once the SONiC switch is the LAN's core, a bridge that reaches it over SSH

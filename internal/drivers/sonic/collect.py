@@ -507,7 +507,8 @@ try:
             return ""
 
     _l2 = {"files": {p: _sha(p) for p in ("/usr/local/sbin/disunified-l2d", "/usr/sbin/bridge-stp",
-                                          "/etc/systemd/system/disunified-l2d.service")}}
+                                          "/etc/systemd/system/disunified-l2d.service",
+                                          "/etc/systemd/system/disunified-leave.service")}}
     _l2["mstpd"] = ""
     if os.access("/usr/local/sbin/mstpd", os.X_OK) and os.access("/usr/local/sbin/mstpctl", os.X_OK):
         _l2["mstpd"] = subprocess.run(["/usr/local/sbin/mstpd", "-V"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -564,6 +565,31 @@ try:
     except Exception:
         pass
     _l2["hold"] = _h
+    # Leaving before a planned stop (11.47): the platform's reboot pre-check
+    # (path, sha256, ours: it carries the marker line), the leave unit's
+    # state, and l2d's leave marker (its time and why; tmpfs).
+    _lv = {"pre_check": "", "pre_check_sha": "", "pre_check_ours": False, "unit": "", "mark": None}
+    try:
+        _plat = (DB.get_all("CONFIG_DB", "DEVICE_METADATA|localhost") or {}).get("platform", "")
+        if _plat and os.path.isdir("/usr/share/sonic/device/%s" % _plat):
+            _lv["pre_check"] = "/usr/share/sonic/device/%s/platform_reboot_pre_check" % _plat
+            _lv["pre_check_sha"] = _sha(_lv["pre_check"])
+            if _lv["pre_check_sha"]:
+                with open(_lv["pre_check"], "rb") as _f:
+                    _lv["pre_check_ours"] = b"\n# disunified-leave:" in _f.read()
+    except Exception:
+        pass
+    _lv["unit"] = _unit("is-active", "disunified-leave")
+    # the units it runs with: the bridge starts it only while both run (11.47)
+    _lv["swss"] = _unit("is-active", "swss")
+    _lv["syncd"] = _unit("is-active", "syncd")
+    try:
+        with open("/run/disunified-l2d/leave") as _f:
+            _m = json.load(_f)
+        _lv["mark"] = {"time": _m.get("time"), "why": _m.get("why")}
+    except Exception:
+        pass
+    _l2["leave"] = _lv
     sys.stdout.write(json.dumps(_l2, sort_keys=True) + "\n")
 except Exception:
     sys.stdout.write("error\n")

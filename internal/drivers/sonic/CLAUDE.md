@@ -1242,6 +1242,30 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     is in the VS's own namespace, run by the same mstpd.
   - **The VS's sairedis.rec is in local time, its journal in local time
     unless `--utc`**; the DX010's recording was UTC.
+- **Every port goes down in the chip before a planned stop takes the chip's
+  software (`l2d.py` "leave", `leave-pre-check.sh`, `disunified-leave.service`,
+  `docs/drivers/sonic.md` §11.47, 2026-12-03; proven on the lab VS, the far
+  ends' link-down on the DX010 not yet seen).** A reboot's
+  `syncd_request_shutdown --cold` detaches the chip with its ports up some
+  50 s before the board resets; on 2026-12-04 the LAN looped through the
+  silent switch. `disunified-l2d --leave` writes APPL_DB `admin_status down`
+  for every port and waits (8 s at most) for ASIC_DB and oper status; always
+  exit 0. Run by the platform's `platform_reboot_pre_check` (SONiC's reboot
+  script calls it before syncd's stop; fast/warm/express pass their name: no-op)
+  and by the leave unit's stop (systemctl reboot, swss/syncd restart, config
+  reload). l2d ends a leave after 90 s if syncd still runs (held ports stay
+  down), or when another syncd runs. Facts that cost time:
+  - **Never `WantedBy=sonic.target` on a unit ordered after swss**: the
+    cycle made systemd delete `sonic.target`'s start, and the VS booted with
+    no swss. Test a new unit's ordering with a boot.
+  - **Start the unit with `--no-block`**: a blocking start raced a swss
+    restart and was canceled, failing the batch.
+  - **A swss restart stops a `PartOf` unit and does not start it again.**
+  - **`soft-reboot` (kexec) runs neither hook**; the driver's Restart is
+    `sudo reboot` = `/usr/local/bin/reboot` (sudo's `secure_path`).
+  - **The VS's SAI takes a port's host link down with its admin state**: a
+    veth peer of `ethN` is a far end that sees link-down
+    (`contrib/sonic-image/vs-stp-hold/leave-rig.sh`).
 - **A deleted VLAN's STP instance can come back with no VLAN (`l2d.py`
   `forget_vlan`, `repair_orphans`, `unmap_instance`; `docs/drivers/sonic.md`
   §11.35, 2026-11-15).** portsorch's `removeVlan` removes the instance and

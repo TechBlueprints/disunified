@@ -46,3 +46,13 @@ The release gate (docs/drivers/sonic.md §11.46):
 - `stp-boot-objects.py <sairedis.rec[.gz]> journal=<journal> utc_offset=<h>` (on the Mac): a boot
   reduced to the chip's spanning-tree objects in order, ports relabelled, for
   `internal/drivers/sonic/testdata/l2d_gate.py`.
+
+The leave (docs/drivers/sonic.md §11.47):
+
+- `leave-rig.sh setup | boot | farend | asic | bpdu <nbr> [count] | teardown` (on the VS): three far
+  ends on veth pairs made before syncd starts (Ethernet0, Ethernet8, Ethernet20 get link), a logger
+  of their carrier and one of ASIC_DB's port admin states every 0.2 s, both stopped after swss and
+  syncd in a shutdown, and a persistent journal; `bpdu nbr3` trips BPDU guard on Ethernet8. Install
+  the bridge's deb first: it installs the leave unit and the platform's reboot pre-check itself.
+- `leave-capture.py` (on the VS, `python3 - < leave-capture.py`): what the leave reads, for the
+  scrubber and `internal/drivers/sonic/testdata/l2d_leave.py`.

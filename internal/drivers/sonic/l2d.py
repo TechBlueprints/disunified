@@ -102,6 +102,22 @@
 # A stop of the service does NOT tear down (mstpd
 # keeps running and the next start adopts it), so a restart never opens a
 # window with no spanning tree.
+#
+# `disunified-l2d --leave [why]` (docs/drivers/sonic.md 11.47): before a
+# planned stop takes the chip's software away (a reboot's syncd shutdown, a
+# swss or syncd stop), every front-panel port goes down in the chip (APPL_DB
+# PORT_TABLE admin_status down through the producer, as the holds do; CONFIG_DB
+# and the saved config untouched) and the run waits, at most LEAVE_WAIT
+# seconds, for ASIC_DB to say so and for every port that had link to lose it,
+# so each far end sees link-down while this switch still runs, as it would at
+# a power-off. A detached chip with its ports up and no BPDUs is what looped
+# the LAN through a reboot. It always exits 0 (a reboot hook's non-zero
+# status aborts the reboot) and leaves LEAVE_MARK in /run. Run by the
+# platform's reboot pre-check (leave-pre-check.sh) and by
+# disunified-leave.service's stop. The daemon ends a leave whose stop never
+# came (the marker older than LEAVE_STALE with the same syncd running: the
+# ports back to CONFIG_DB's admin state, but those a hold keeps down) and
+# one whose syncd started again; `disunified-l2d --rejoin` does it by hand.
 import collections
 import ctypes
 import hashlib
@@ -199,6 +215,14 @@ COPP_GROUP_NAME = "queue4_group1"
 COPP_GROUP_DEFAULT = [("cbs", "6000"), ("cir", "6000"), ("meter_type", "packets"), ("mode", "sr_tcm"),
                       ("queue", "4"), ("red_action", "drop"), ("trap_action", "trap"), ("trap_priority", "4")]
 COPP_CFG = "/etc/sonic/copp_cfg.json"
+# Leaving before a planned stop (11.47): the marker (tmpfs, so a reboot clears
+# it), the wait for the chip to confirm, and the age after which a leave whose
+# syncd still runs is an aborted stop.
+LEAVE_MARK = "/run/disunified-l2d/leave"
+LEAVE_WAIT = 8.0
+LEAVE_POLL = 0.1
+LEAVE_STALE = 90.0
+LEAVE_UNIT = "/etc/systemd/system/disunified-leave.service"
 
 
 def copp_group():
@@ -1994,6 +2018,8 @@ class L2d(object):
             if p in still:
                 continue
             admin = self.db.hgetall(self.db.cfg, "PORT|" + p).get("admin_status", "down")
+            if p in self.leaving():
+                admin = "down"  # a leave under way keeps it down (11.47)
             put(self.db.ifport_pst, p, [("admin_status", admin)])
             if admin == "up":
                 run(["ip", "link", "set", "dev", p, "up"])
@@ -2017,6 +2043,53 @@ class L2d(object):
                 up = 0
             if up:
                 run(["ip", "link", "set", "dev", p, "down"])
+
+    # --- a leave under way, or one whose stop never came (11.47) --------
+
+    def leaving(self):
+        """The ports a leave holds down: those of a marker younger than
+        LEAVE_STALE whose syncd still runs (empty otherwise)."""
+        m = read_mark()
+        if not m:
+            return set()
+        age = time.time() - float(m.get("time") or 0)
+        if 0 <= age < LEAVE_STALE and m.get("syncd") and m.get("syncd") == syncd_id():
+            return set(m.get("ports") or [])
+        return set()
+
+    def leave_tick(self):
+        """Every pass. A leave's syncd still running: within LEAVE_STALE the
+        ports stay down (portmgrd copies CONFIG_DB's admin state up whenever
+        a port's row is written); after it the stop did not happen, and the
+        ports come back but those a hold keeps down. syncd gone: a stop
+        under way, nothing to do. Another syncd: the chip was initialised
+        afresh (a swss or syncd restart); once APPL_DB has its ports again,
+        any port still down from the leave comes back."""
+        m = read_mark()
+        if m is None:
+            return
+        chip = syncd_id()
+        if not chip:
+            return
+        age = time.time() - float(m.get("time") or 0)
+        if chip == m.get("syncd"):
+            if 0 <= age < LEAVE_STALE:
+                for p in m.get("ports") or []:
+                    if self.db.hgetall(self.db.appl, "PORT_TABLE:" + p).get("admin_status", "down") != "down":
+                        put(self.db.ifport_pst, p, [("admin_status", "down")])
+                return
+            rejoin(self.db, self.holding(), "the %s did not happen: syncd still runs %.0f s after the leave" % (
+                m.get("why") or "stop", age), syslog.LOG_WARNING)
+            return
+        if not self.db.hgetall(self.db.appl, "PORT_TABLE:PortInitDone"):
+            return
+        rejoin(self.db, self.holding(), "syncd started again since the leave (%s)" % (m.get("why") or "stop"))
+        if os.path.exists(LEAVE_UNIT):
+            # a swss restart stops the leave unit (PartOf) and does not start
+            # it again; config reload's restart of sonic.target does. Queued,
+            # so the next stop leaves again whatever started swss (the bridge
+            # does the same at its next reconcile)
+            run(["systemctl", "start", "--no-block", "disunified-leave"], check=True)
 
     # --- BPDU guard -------------------------------------------------------
     #
@@ -2166,6 +2239,7 @@ class L2d(object):
         self.gw_port = self.gateway_port()
         self.guard_tick()
         self.reassert()
+        self.leave_tick()
         self.dhcp.configure(self.conf["dhcp_rate"])
         for d in self.detectors:
             d.sync(self.conf)
@@ -4836,6 +4910,188 @@ def saved_hold():
         return False
 
 
+# --- leaving before a planned stop (11.47) ------------------------------
+#
+# A reboot asks syncd to shut the chip down ("all units detached") some
+# tens of seconds before the board resets, and the detached chip keeps its
+# ports up: the far ends keep their links, hear no BPDU, and (inferred)
+# frames loop through the chip until the reset. So the ports go down in
+# the chip first, while orchagent and syncd still run, and the far ends
+# see link-down as at a power-off.
+
+def syncd_id():
+    """The running syncd as "<pid>:<start time>" ("" when none runs): the
+    chip's software instance. A leave belongs to one; another means syncd
+    started again and initialised the chip afresh."""
+    try:
+        pids = sorted(int(p) for p in os.listdir(PROC) if p.isdigit())
+    except OSError:
+        return ""
+    for p in pids:
+        if rd("%s/%d/comm" % (PROC, p)) == "syncd":
+            f = rd("%s/%d/stat" % (PROC, p)).rsplit(")", 1)[-1].split()
+            return "%d:%s" % (p, f[19] if len(f) > 19 else "")  # field 22, starttime
+    return ""
+
+
+def warm_restart(db):
+    """The STATE_DB row that says a warm or fast restart is under way ("" for
+    none): those keep forwarding through the restart on purpose."""
+    for k in ("WARM_RESTART_ENABLE_TABLE|system", "WARM_RESTART_ENABLE_TABLE|swss",
+              "FAST_RESTART_ENABLE_TABLE|system"):
+        if db.hgetall(db.state, k).get("enable") == "true":
+            return k
+    return ""
+
+
+def port_key(name):
+    digits = "".join(c for c in name if c.isdigit())
+    return (name.rstrip("0123456789"), int(digits) if digits else -1, name)
+
+
+def front_ports(db):
+    """CONFIG_DB's ports that orchagent has (an APPL_DB row with lanes), and
+    those it has not (never written: a key for a port orchagent does not
+    know is not a port it can take down)."""
+    known, unknown = [], []
+    for k in db.keys(db.cfg, "PORT|*"):
+        p = k.split("|", 1)[1]
+        (known if db.hgetall(db.appl, "PORT_TABLE:" + p).get("lanes") else unknown).append(p)
+    return sorted(known, key=port_key), sorted(unknown, key=port_key)
+
+
+def read_mark():
+    """The leave marker, or None. An unreadable one is a dict without ports."""
+    raw = rd(LEAVE_MARK)
+    if not raw:
+        return None
+    try:
+        m = json.loads(raw)
+        return m if isinstance(m, dict) else {}
+    except ValueError:
+        return {}
+
+
+def write_mark(m):
+    try:
+        os.makedirs(os.path.dirname(LEAVE_MARK), mode=0o755, exist_ok=True)
+        tmp = LEAVE_MARK + ".tmp"
+        wr(tmp, json.dumps(m, sort_keys=True) + "\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, LEAVE_MARK)
+    except OSError as e:
+        log("leave: cannot write %s: %s" % (LEAVE_MARK, e), syslog.LOG_WARNING)
+
+
+def drop_mark():
+    try:
+        os.unlink(LEAVE_MARK)
+    except OSError:
+        pass
+
+
+def asic_admin(db, oids, port):
+    """ASIC_DB's SAI_PORT_ATTR_ADMIN_STATE for the port ("" unknown)."""
+    oid = oids.get(port)
+    if not oid:
+        return ""
+    return db.hgetall(db.asic, "ASIC_STATE:SAI_OBJECT_TYPE_PORT:" + oid).get("SAI_PORT_ATTR_ADMIN_STATE", "")
+
+
+def names(ports, n=12):
+    return ", ".join(ports[:n]) + (" and %d more" % (len(ports) - n) if len(ports) > n else "")
+
+
+def leave_ports(db, why, wait=LEAVE_WAIT):
+    """Every front-panel port down in the chip, confirmed in ASIC_DB and in
+    each linked port's oper status, within `wait` seconds. Never raises
+    past its own logging; returns what it found for the caller's log."""
+    t0 = time.time()
+    warm = warm_restart(db)
+    if warm:
+        log("leave (%s): a warm or fast restart is under way (%s enable true): the ports stay up" % (why, warm))
+        return "warm"
+    chip = syncd_id()
+    if not chip:
+        log("leave (%s): syncd is not running, the chip has no software to take the ports down with: nothing done" % why)
+        return "nosyncd"
+    ports, unknown = front_ports(db)
+    up = [p for p in ports if db.hgetall(db.appl, "PORT_TABLE:" + p).get("oper_status") == "up"]
+    # the marker first: a leave cut short is still ended by the daemon
+    write_mark({"time": t0, "why": why, "syncd": chip, "ports": ports})
+    for p in ports:
+        put(db.ifport_pst, p, [("admin_status", "down")])
+    oids = {}
+    admin_left, oper_left = list(ports), list(up)
+    while True:
+        if len(oids) < len(ports):
+            oids = db.hgetall(db.counters, "COUNTERS_PORT_NAME_MAP")
+        admin_left = [p for p in admin_left if asic_admin(db, oids, p) != "false"]
+        oper_left = [p for p in oper_left if db.hgetall(db.appl, "PORT_TABLE:" + p).get("oper_status") != "down"]
+        if (not admin_left and not oper_left) or time.time() - t0 >= wait:
+            break
+        time.sleep(LEAVE_POLL)
+    took = time.time() - t0
+    write_mark({"time": t0, "why": why, "syncd": chip, "ports": ports, "took": round(took, 2),
+                "unconfirmed": admin_left, "linked": oper_left})
+    extra = "; not in orchagent, left alone: %s" % names(unknown) if unknown else ""
+    if not admin_left and not oper_left:
+        log("leave (%s): %d ports down in the chip in %.2f s; %s%s" % (
+            why, len(ports), took, "the %d that had link have none now" % len(up) if up else "none had link", extra))
+        return "done"
+    parts = []
+    if admin_left:
+        parts.append("%d of %d not down in ASIC_DB (%s)" % (len(admin_left), len(ports), names(admin_left)))
+    if oper_left:
+        parts.append("%d of the %d with link still linked (%s)" % (len(oper_left), len(up), names(oper_left)))
+    log("leave (%s): after %.2f s %s; the stop goes on%s" % (why, took, " and ".join(parts), extra), syslog.LOG_WARNING)
+    return "partial"
+
+
+def rejoin(db, held, why, prio=syslog.LOG_INFO):
+    """A leave over: each port orchagent has back to CONFIG_DB's admin state,
+    except the ports a hold keeps down (loop protection, BPDU guard). Only a
+    port whose APPL_DB admin state differs is written. The marker goes."""
+    ports, _ = front_ports(db)
+    back, kept = [], []
+    for p in ports:
+        if p in held:
+            kept.append(p)
+            continue
+        want = db.hgetall(db.cfg, "PORT|" + p).get("admin_status", "down")
+        if db.hgetall(db.appl, "PORT_TABLE:" + p).get("admin_status") != want:
+            put(db.ifport_pst, p, [("admin_status", want)])
+            back.append(p)
+    drop_mark()
+    log("leave over (%s): %d ports back to their configured admin state%s%s" % (
+        why, len(back), " (%s)" % names(back) if back else "",
+        "; held down still: %s" % names(kept) if kept else ""), prio)
+    return back
+
+
+def leave_main(why):
+    """--leave: always exits 0, whatever fails."""
+    try:
+        signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+        syslog.openlog("disunified-l2d", syslog.LOG_PID, syslog.LOG_DAEMON)
+        leave_ports(DB(), why)
+    except BaseException as e:  # never abort a stop
+        try:
+            log("leave (%s): failed: %r; the stop goes on" % (why, e), syslog.LOG_ERR)
+        except BaseException:
+            pass
+    finally:
+        os._exit(0)
+
+
+def rejoin_main():
+    """--rejoin: a leave ended by hand (the ports back, the marker gone)."""
+    syslog.openlog("disunified-l2d", syslog.LOG_PID, syslog.LOG_DAEMON)
+    d = L2d()
+    d.adopt_guard_state()
+    rejoin(d.db, d.holding(), "by hand")
+
+
 def teardown():
     syslog.openlog("disunified-l2d", syslog.LOG_PID, syslog.LOG_DAEMON)
     d = L2d()
@@ -4875,7 +5131,11 @@ def deadman():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--teardown"]:
+    if sys.argv[1:2] == ["--leave"]:
+        leave_main(sys.argv[2] if len(sys.argv) > 2 else "stop")
+    elif sys.argv[1:] == ["--rejoin"]:
+        rejoin_main()
+    elif sys.argv[1:] == ["--teardown"]:
         teardown()
     elif sys.argv[1:] == ["--deadman"]:
         deadman()
