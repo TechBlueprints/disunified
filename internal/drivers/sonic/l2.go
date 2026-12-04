@@ -894,7 +894,7 @@ func (c *Collector) leaveSteps(in l2Inst, unitChanged bool) []string {
 	lv := in.Leave
 	// reenable: a changed [Install] section leaves the old unit's wants
 	// link behind with a plain enable (the first build's WantedBy=sonic.target
-	// was an ordering cycle that stopped the boot, §11.47.4)
+	// was an ordering cycle that stopped the boot, §11.47.2)
 	if unitChanged {
 		steps = append(steps, "sudo systemctl reenable disunified-leave >/dev/null 2>&1")
 	}
