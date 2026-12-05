@@ -4,7 +4,13 @@
 # against a recording stand-in for the databases. Prints one line per check:
 # "ok <what>" or "FAIL <what>: <detail>".
 #
-# usage: python3 l2d_dhcp_rate.py <l2d.py> <frames fixture>
+# The CoPP part also runs against a model of coppmgr and orchagent written
+# from the 202511 source (cfgmgr/coppmgr.cpp: the pending group, addTrap,
+# the group cache; orchagent's trap needing its group's action), started
+# from the DX010's rows of 2026-12-05 (the second fixture): the old order
+# must fail as the switch did, the seating must install the copy.
+#
+# usage: python3 l2d_dhcp_rate.py <l2d.py> <frames fixture> <copp fixture>
 import importlib.util
 import struct
 import sys
@@ -141,6 +147,22 @@ class FakeSock(object):
 
 g.open = lambda: setattr(g, "sock", FakeSock())
 conf = l2d.DhcpRate.load({"enabled": True, "threshold": 300, "rate": 600})
+real_time = l2d.time.time
+clock = [5000.0]
+l2d.time.time = lambda: clock[0]
+
+
+def later(sec=l2d.SYNC):
+    clock[0] += sec
+
+
+g.configure(conf)
+sets = [(r[1], r[2]) for r in db.rec if r[0] == "set"]
+check("the group goes alone first", sets == [("COPP_GROUP", "queue3_group1")], sets)
+later(1)
+g.configure(conf)
+check("the trap waits a full sync", len(db.rec) == 1, db.rec)
+later(1)
 g.configure(conf)
 sets = [(r[1], r[2]) for r in db.rec if r[0] == "set"]
 check("the group goes before the trap", sets == [("COPP_GROUP", "queue3_group1"), ("COPP_TRAP", "dhcp_relay")], sets)
@@ -156,30 +178,33 @@ g.configure(conf)
 check("a second sync writes nothing", db.rec == [], db.rec)
 
 # The trap read back 10 s on: coppmgr's and orchagent's STATE_DB report.
-real_time = l2d.time.time
-l2d.time.time = lambda: real_time() + 11
+later(11)
 db.rows["COPP_TRAP_TABLE|dhcp"] = {"hw_status": "installed"}
 g.configure(conf)
 check("the installed copy is logged", any("installed as a copy" in m for m in logs), logs)
 del logs[:]
 g.configure(conf)
 check("the read-back runs once per write", not any("installed" in m for m in logs), logs)
-l2d.time.time = real_time
 
 # The capture's row (the image's trap moved by an earlier l2d) is replaced.
 db.rows["COPP_GROUP|queue3_group1"] = dict(db.rows["COPP_GROUP|queue3_group1"], trap_action="trap")
 db.rows["COPP_TRAP|dhcp_relay"] = {"trap_group": "queue3_group1", "trap_ids": "dhcp,dhcpv6"}
 del db.rec[:]
-g.configure(conf)
-check("an earlier l2d's trapping rows become the copy, the group first",
-      [(r[1], r[3].get("trap_action"), r[3].get("always_enabled")) for r in db.rec] ==
-      [("COPP_GROUP", "copy", None), ("COPP_TRAP", None, "true")], db.rec)
+for _ in range(4):
+    g.configure(conf)
+    later()
+check("an earlier l2d's trapping rows: both out, then the group, then the trap",
+      [(r[0], r[1], r[3].get("trap_action") if r[0] == "set" else None,
+        r[3].get("always_enabled") if r[0] == "set" else None) for r in db.rec] ==
+      [("del", "COPP_TRAP", None, None), ("del", "COPP_GROUP", None, None),
+       ("set", "COPP_GROUP", "copy", None), ("set", "COPP_TRAP", None, "true")], db.rec)
 db.apply()
 db.rows["COPP_TRAP_TABLE|dhcp"] = {"hw_status": "not-installed"}
-l2d.time.time = lambda: real_time() + 11
+later(11)
 del logs[:]
 g.configure(conf)
-check("a refused copy is said", any("not-installed" in m and "forwarded" in m for m in logs), logs)
+check("a refused copy is said once the retry is spent", any("not-installed" in m and "forwarded" in m for m in logs),
+      logs)
 l2d.time.time = real_time
 
 # An asynchronous orchagent: a refused trap would throw in syncd, so
@@ -222,3 +247,254 @@ l2d.time.time = lambda: 1003.0
 g.configure(off)
 check("the group goes after coppmgr moved the trap back", [(r[0], r[1]) for r in db.rec] == [("del", "COPP_GROUP")],
       db.rec)
+
+
+# --- Against coppmgr and orchagent --------------------------------------------
+# A model of the 202511 source's paths these rows take (cfgmgr/coppmgr.cpp:
+# checkTrapGroupPending, isTrapIdDisabled, getTrapGroupTrapIds, addTrap,
+# doCoppGroupTask's cache of the group's fields, doCoppTrapTask's SET and DEL
+# with the init rows restored; orchagent's processCoppRule creating a group
+# from what APPL_DB holds and a trap from its group's action).
+cap = {}
+cur = None
+for line in open(sys.argv[3]):
+    line = line.rstrip("\n")
+    if line.startswith("# ") and ("_DB " in line or line.startswith("# syslog")):
+        cur = line[2:]
+        cap[cur] = []
+    elif cur and not line.startswith("#"):
+        cap[cur].append(line)
+image_q43 = eval(cap["APPL_DB COPP_TABLE:queue4_group3"][0])  # the image's group, as the switch holds it
+image_q43.pop("trap_ids")
+
+
+class Orch(object):
+    def __init__(self, refuse_copy=False):
+        self.groups, self.traps, self.failed, self.refuse_copy = {}, {}, [], refuse_copy
+
+    def group_set(self, g, fv):
+        grp = self.groups.setdefault(g, {})
+        grp.update({k: v for k, v in fv.items() if k != "trap_ids"})
+        if "trap_ids" not in fv:
+            return
+        want = set(i for i in fv["trap_ids"].split(",") if i)
+        for i in [i for i, gg in self.traps.items() if gg[0] == g and i not in want]:
+            del self.traps[i]
+        for i in want:
+            act = grp.get("trap_action")
+            if act is None or (act == "copy" and self.refuse_copy):
+                self.failed.append(i)  # SAI_STATUS_MANDATORY_ATTRIBUTE_MISSING, or the SAI's refusal
+            else:
+                self.traps[i] = (g, act)
+
+    def group_del(self, g):
+        for i in [i for i, gg in self.traps.items() if gg[0] == g]:
+            del self.traps[i]
+        self.groups.pop(g, None)
+
+
+class Coppmgr(object):
+    INIT_TRAPS = {"dhcp_relay": ("queue4_group3", "dhcp,dhcpv6", "false"),
+                  "lldp": ("queue4_group3", "lldp", "true"), "udld": ("queue4_group3", "udld", "true")}
+
+    def __init__(self, cfg, feature=False, refuse_copy=False):
+        self.feature = {"dhcp_relay": feature}
+        self.orch = Orch(refuse_copy)
+        self.appl, self.conf, self.idgroup, self.gfvs = {}, {}, {}, {"queue4_group3": dict(image_q43)}
+        for k, (g, ids, a) in self.INIT_TRAPS.items():  # mergeConfig: the user's row wins
+            self.conf[k] = [g, ids, a]
+        for key, fv in cfg.items():
+            t, name = key.split("|", 1)
+            if t == "COPP_GROUP":
+                self.gfvs[name] = dict(fv)
+            else:
+                self.conf[name] = [fv.get("trap_group", ""), fv.get("trap_ids", ""), fv.get("always_enabled", "false")]
+        for k, c in self.conf.items():
+            for i in c[1].split(","):
+                self.idgroup[i] = c[0]
+        for g, fv in self.gfvs.items():  # start: every group in use goes whole
+            if not self.pending(g):
+                self.appl_set(g, dict(fv, trap_ids=self.ids(g)))
+
+    def disabled(self, i):
+        for k, c in self.conf.items():
+            if i in c[1]:  # the source's find(): a substring
+                if c[2] == "true" or self.feature.get(k):
+                    return False
+        return True
+
+    def pending(self, g):
+        traps = [i for i, gg in self.idgroup.items() if gg == g]
+        return bool(traps) and all(self.disabled(i) for i in traps)
+
+    def ids(self, g):
+        return ",".join(sorted(i for i, gg in self.idgroup.items() if gg == g and not self.disabled(i)))
+
+    def appl_set(self, g, fv):
+        self.appl.setdefault(g, {}).update(fv)
+        self.orch.group_set(g, fv)
+
+    def add_trap(self, ids, g):
+        for i in ids.split(","):
+            self.idgroup[i] = g
+        if not self.pending(g):
+            self.appl_set(g, {"trap_ids": self.ids(g)})  # the trap ids alone
+
+    def group_set(self, g, fv):
+        fv = dict(fv)
+        t = self.ids(g)
+        if t:
+            fv["trap_ids"] = t
+        cached = self.gfvs.get(g)
+        mod = dict(fv) if cached is None else \
+            {k: v for k, v in fv.items() if k == "trap_ids" or k not in cached or cached[k] != v}
+        if not self.pending(g) and mod:
+            self.appl_set(g, mod)
+        self.gfvs.setdefault(g, {}).update({k: v for k, v in fv.items() if k != "trap_ids"})
+
+    def group_del(self, g):
+        if not self.pending(g):
+            self.appl.pop(g, None)
+            self.orch.group_del(g)
+        self.gfvs.pop(g, None)
+
+    def trap_set(self, k, fv):
+        present = k in self.conf
+        g, ids, a = self.conf[k] if present else ("", "", "false")
+        g, ids, a = fv.get("trap_group", g), fv.get("trap_ids", ids), fv.get("always_enabled", a)
+        if present and [g, ids, a] == self.conf[k]:
+            return
+        if present and g == self.conf[k][0] and ids == self.conf[k][1]:
+            self.conf[k][2] = a
+            if a == "true" and not self.feature.get(k):
+                self.add_trap(ids, g)
+            return
+        old = self.conf[k][0] if present else None
+        if present:
+            for i in self.conf[k][1].split(","):
+                self.idgroup.pop(i, None)
+        self.conf[k] = [g, ids, a]
+        self.add_trap(ids, g)
+        if present and old != g and not self.pending(old):
+            self.appl_set(old, {"trap_ids": self.ids(old)})
+
+    def trap_del(self, k):
+        if k in self.conf:
+            g = self.conf.pop(k)
+            for i in g[1].split(","):
+                self.idgroup.pop(i, None)
+            if g[0] and not self.pending(g[0]):
+                self.appl_set(g[0], {"trap_ids": self.ids(g[0])})
+        if k in self.INIT_TRAPS:
+            g, ids, a = self.INIT_TRAPS[k]
+            self.conf[k] = [g, ids, a]
+            if a == "true" or self.feature.get(k):
+                self.add_trap(ids, g)
+
+
+class MTbl(object):
+    def __init__(self, sw_, kind):
+        self.sw, self.kind = sw_, kind
+
+    def set(self, key, fvs):
+        fv = dict(fvs)
+        self.sw.rows[self.kind + "|" + key] = fv
+        (self.sw.cm.group_set if self.kind == "COPP_GROUP" else self.sw.cm.trap_set)(key, fv)
+
+    def _del(self, key):
+        self.sw.rows.pop(self.kind + "|" + key, None)
+        (self.sw.cm.group_del if self.kind == "COPP_GROUP" else self.sw.cm.trap_del)(key)
+
+
+class Switch(object):
+    """CONFIG_DB rows through the model; STATE_DB's trap status from its orchagent."""
+    def __init__(self, cfg, **kw):
+        self.cfg, self.state = "CONFIG_DB", "STATE_DB"
+        self.rows = dict(cfg)
+        self.rows["FEATURE|dhcp_relay"] = {"state": "enabled" if kw.get("feature") else "disabled"}
+        self.rows["DEVICE_METADATA|localhost"] = {"synchronous_mode": "enable"}
+        self.cm = Coppmgr(cfg, **kw)
+        self.copp_group, self.copp = MTbl(self, "COPP_GROUP"), MTbl(self, "COPP_TRAP")
+
+    def hgetall(self, conn, key):
+        if key == "COPP_TRAP_TABLE|dhcp":
+            return {"hw_status": "installed"} if "dhcp" in self.cm.orch.traps else {}
+        return dict(self.rows.get(key, {}))
+
+    def keys(self, conn, pattern):
+        return []
+
+
+def run(sw_, n=20):
+    d = l2d.DhcpRate(sw_)
+    d.table = Tbl("DUI_DHCP_RATE_TABLE", [])
+    d.open = lambda: setattr(d, "sock", FakeSock())
+    for _ in range(n):
+        d.configure(conf)
+        later()
+    return d
+
+
+l2d.time.time = lambda: clock[0]
+after = {"COPP_GROUP|queue3_group1": eval(cap["CONFIG_DB COPP_GROUP|queue3_group1"][0]),
+         "COPP_TRAP|dhcp_relay": eval(cap["CONFIG_DB COPP_TRAP|dhcp_relay"][0])}
+# Before that deploy: the earlier l2d's trapping group and its dhcp,dhcpv6 row (the fixture's header).
+before = {"COPP_GROUP|queue3_group1": dict(after["COPP_GROUP|queue3_group1"], trap_action="trap"),
+          "COPP_TRAP|dhcp_relay": {"trap_group": "queue3_group1", "trap_ids": "dhcp,dhcpv6"}}
+
+sw1 = Switch(before)
+check("model: the earlier rows hold the group back (every trap in it disabled)",
+      "queue3_group1" not in sw1.cm.appl and not sw1.cm.orch.traps.get("dhcp"), sw1.cm.appl)
+# The deployed build's order: the group, then the trap, in one sync.
+sw1.copp_group.set("queue3_group1", list(after["COPP_GROUP|queue3_group1"].items()))
+sw1.copp.set("dhcp_relay", list(after["COPP_TRAP|dhcp_relay"].items()))
+want_appl = eval(cap["APPL_DB COPP_TABLE:queue3_group1"][0])
+check("model: the old order leaves APPL_DB as the switch had it", sw1.cm.appl.get("queue3_group1") == want_appl,
+      sw1.cm.appl.get("queue3_group1"))
+check("model: and orchagent refuses the trap, as the switch logged",
+      sw1.cm.orch.failed == ["dhcp"] and any("Failed to create trap" in l for l in cap[[k for k in cap if k.startswith("syslog")][0]]),
+      sw1.cm.orch.failed)
+
+# The DX010 as it stands: the rows already ours, the trap not installed; this build starts.
+del logs[:]
+d = run(sw1)
+check("restart on the refused state: the group goes whole, the trap is installed as a copy",
+      sw1.cm.orch.traps.get("dhcp") == ("queue3_group1", "copy") and
+      sw1.cm.appl["queue3_group1"].get("trap_action") == "copy", (sw1.cm.orch.traps, sw1.cm.appl))
+check("restart on the refused state: no new refusal", sw1.cm.orch.failed == ["dhcp"], sw1.cm.orch.failed)
+check("restart on the refused state: seated once, said so", d.seats == 1 and
+      any("installed as a copy" in m for m in logs), (d.seats, logs))
+check("the image's group keeps its own traps", sw1.cm.orch.traps.get("lldp") == ("queue4_group3", "trap") and
+      sw1.cm.orch.traps.get("udld") == ("queue4_group3", "trap"), sw1.cm.orch.traps)
+n = len(sw1.cm.orch.failed), dict(sw1.rows)
+run(sw1, 6)
+check("a settled switch is left alone", (len(sw1.cm.orch.failed), sw1.rows) == n)
+
+sw2 = Switch(before)
+d = run(sw2)
+check("from the earlier l2d's rows: the copy is installed first time",
+      sw2.cm.orch.traps.get("dhcp") == ("queue3_group1", "copy") and not sw2.cm.orch.failed and d.seats == 1,
+      (sw2.cm.orch.traps, sw2.cm.orch.failed, d.seats))
+
+sw3 = Switch({})
+d = run(sw3)
+check("from no rows: the copy is installed", sw3.cm.orch.traps.get("dhcp") == ("queue3_group1", "copy") and
+      not sw3.cm.orch.failed, (sw3.cm.orch.traps, sw3.cm.orch.failed))
+
+sw4 = Switch(after)  # a reboot: coppmgr's start sends the group whole
+check("model: after a reboot the rows install as they are", sw4.cm.orch.traps.get("dhcp") == ("queue3_group1", "copy"),
+      sw4.cm.orch.traps)
+d = run(sw4)
+check("after a reboot: read back, nothing seated", d.seats == 0 and d.verified, (d.seats, d.verified))
+
+sw5 = Switch(before, refuse_copy=True)
+del logs[:]
+d = run(sw5, 30)
+check("a SAI that refuses copy: seated twice, then said and left", d.seats == 2 and
+      any("not counted" in m for m in logs) and not d.steps, (d.seats, logs))
+
+sw6 = Switch(before, feature=True)  # a relaying VLAN: the image's trap is live in queue4_group3
+d = run(sw6)
+check("with the relay feature on: the copy is installed", sw6.cm.orch.traps.get("dhcp") == ("queue3_group1", "copy"),
+      sw6.cm.orch.traps)
+l2d.time.time = real_time

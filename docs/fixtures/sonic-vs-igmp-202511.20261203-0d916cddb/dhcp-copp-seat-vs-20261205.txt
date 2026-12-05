@@ -1,0 +1,56 @@
+# The lab VS (image igmp-202511.20261203-0d916cddb, deb 0.0.0+20261204.leave5 with its
+# l2d and bridge stopped for the run), 2026-12-05, docs/drivers/sonic.md 11.42.4. Start: an
+# earlier l2d's rows (the DX010's before its deploy). A: the deployed order, the group then
+# the trap in one breath. B: this build's DhcpRate (l2d.py run from /tmp, synchronous_mode
+# set in CONFIG_DB for its own check only). The snapshot times are UTC, the syslog's MST;
+# the script is contrib/sonic-image/vs-stp-hold/copp-seat-rig.sh.
+
+-- start: the earlier l2d's rows (18:08:46)
+CONFIG group:   {'cbs': '600', 'cir': '600', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '3', 'red_action': 'drop', 'trap_action': 'trap', 'trap_priority': '3'}
+CONFIG trap:    {'trap_group': 'queue3_group1', 'trap_ids': 'dhcp,dhcpv6'}
+APPL group:     {}
+STATE dhcp:     {}
+== A: the deployed order (group, then trap, one write each, no wait)
+-- A after 6 s (18:08:52)
+CONFIG group:   {'cbs': '600', 'cir': '600', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '3', 'red_action': 'drop', 'trap_action': 'copy', 'trap_priority': '3'}
+CONFIG trap:    {'trap_group': 'queue3_group1', 'trap_ids': 'dhcp', 'always_enabled': 'true'}
+APPL group:     {'trap_ids': 'dhcp'}
+STATE dhcp:     {}
+2026 Dec  5 11:08:01.932881 SONiCSeastone-DX010 NOTICE swss#orchagent: :- createPolicer: Create policer for trap group queue4_group2
+2026 Dec  5 11:08:01.933353 SONiCSeastone-DX010 NOTICE swss#orchagent: :- createPolicer: Bind policer to trap group queue4_group2:
+2026 Dec  5 11:08:01.935275 SONiCSeastone-DX010 NOTICE swss#orchagent: :- processCoppRule: Create host interface trap group queue4_group3
+2026 Dec  5 11:08:01.935301 SONiCSeastone-DX010 WARNING swss#orchagent: :- trapGroupUpdatePolicer: Creating policer for existing Trap group: 110000000005c7 (name:queue4_group3).
+2026 Dec  5 11:08:01.935717 SONiCSeastone-DX010 NOTICE swss#orchagent: :- createPolicer: Create policer for trap group queue4_group3
+2026 Dec  5 11:08:01.936123 SONiCSeastone-DX010 NOTICE swss#orchagent: :- createPolicer: Bind policer to trap group queue4_group3:
+2026 Dec  5 11:08:07.553924 SONiCSeastone-DX010 NOTICE swss#coppmgrd: :- setCoppGroupStateOk: Publish queue4_group1(ok) to state db
+2026 Dec  5 11:08:46.894540 SONiCSeastone-DX010 NOTICE swss#coppmgrd: :- setCoppGroupStateOk: Publish queue3_group1(ok) to state db
+2026 Dec  5 11:08:46.894874 SONiCSeastone-DX010 NOTICE swss#coppmgrd: :- setCoppTrapStateOk: Publish dhcp_relay(ok) to state db
+2026 Dec  5 11:08:46.896522 SONiCSeastone-DX010 NOTICE swss#orchagent: :- processCoppRule: Create host interface trap group queue3_group1
+2026 Dec  5 11:08:46.896522 SONiCSeastone-DX010 ERR swss#orchagent: :- meta_generic_validation_create: SAI_HOSTIF_TRAP_ATTR_PACKET_ACTION:SAI_ATTR_VALUE_TYPE_INT32 attribute is mandatory but not passed in attr list
+2026 Dec  5 11:08:46.896522 SONiCSeastone-DX010 ERR swss#orchagent: :- applyAttributesToTrapIds: Failed to create trap 8194, rv:-14
+== B: this build's DhcpRate on the state A left (synchronous_mode set in CONFIG_DB for its check only)
+18:09:03 l2d: dhcp rate: the DHCP trap is unreported; seating its group and the trap again
+18:09:09 l2d: dhcp rate: dhcp_relay trap (dhcp) copied in queue3_group1 (600 packets/s)
+18:09:19 l2d: dhcp rate: the DHCP trap is installed as a copy
+seats=1 verified=True steps=0
+-- B after the seating (18:09:25)
+CONFIG group:   {'cbs': '600', 'cir': '600', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '3', 'red_action': 'drop', 'trap_action': 'copy', 'trap_priority': '3'}
+CONFIG trap:    {'always_enabled': 'true', 'trap_ids': 'dhcp', 'trap_group': 'queue3_group1'}
+APPL group:     {'cbs': '600', 'cir': '600', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '3', 'red_action': 'drop', 'trap_action': 'copy', 'trap_priority': '3', 'trap_ids': 'dhcp'}
+STATE dhcp:     {'hw_status': 'installed'}
+ASIC trap:      SAI_HOSTIF_TRAP_TYPE_DHCP SAI_PACKET_ACTION_COPY
+-- syslog during B (coppmgrd, orchagent)
+
+2026 Dec  5 11:09:03.238535 SONiCSeastone-DX010 NOTICE swss#coppmgrd: :- setCoppGroupStateOk: Publish queue3_group1(ok) to state db
+2026 Dec  5 11:09:03.238535 SONiCSeastone-DX010 NOTICE swss#coppmgrd: :- delCoppTrapStateOk: Delete dhcp_relay(ok) from state db
+2026 Dec  5 11:09:05.238782 SONiCSeastone-DX010 NOTICE swss#coppmgrd: :- doCoppGroupTask: queue3_group1: DEL
+2026 Dec  5 11:09:05.238984 SONiCSeastone-DX010 NOTICE swss#coppmgrd: :- delCoppGroupStateOk: Delete queue3_group1(ok) from state db
+2026 Dec  5 11:09:07.240066 SONiCSeastone-DX010 NOTICE swss#coppmgrd: :- setCoppGroupStateOk: Publish queue3_group1(ok) to state db
+2026 Dec  5 11:09:07.241610 SONiCSeastone-DX010 ERR swss#orchagent: message repeated 53 times: [ :- start: Encountered failure in create operation, SAI API: SAI_API_HOSTIF, status: SAI_STATUS_MANDATOR
+2026 Dec  5 11:09:07.241610 SONiCSeastone-DX010 NOTICE swss#orchagent: :- processCoppRule: Create host interface trap group queue3_group1
+2026 Dec  5 11:09:07.241610 SONiCSeastone-DX010 WARNING swss#orchagent: :- trapGroupUpdatePolicer: Creating policer for existing Trap group: 11000000000633 (name:queue3_group1).
+2026 Dec  5 11:09:07.242995 SONiCSeastone-DX010 NOTICE swss#orchagent: :- createPolicer: Create policer for trap group queue3_group1
+2026 Dec  5 11:09:07.243986 SONiCSeastone-DX010 NOTICE swss#orchagent: :- createPolicer: Bind policer to trap group queue3_group1:
+2026 Dec  5 11:09:07.262578 SONiCSeastone-DX010 ERR swss#orchagent: :- start: Encountered failure in create operation, SAI API: SAI_API_HOSTIF, status: SAI_STATUS_MANDATORY_ATTRIBUTE_MISSING
+2026 Dec  5 11:09:09.241321 SONiCSeastone-DX010 NOTICE swss#coppmgrd: :- setCoppGroupStateOk: Publish queue3_group1(ok) to state db
+2026 Dec  5 11:09:09.241321 SONiCSeastone-DX010 NOTICE swss#coppmgrd: :- setCoppTrapStateOk: Publish dhcp_relay(ok) to state db

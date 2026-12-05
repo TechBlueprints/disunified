@@ -12430,7 +12430,7 @@ switch-routed network does not run.
   drop of every bridged IPv4 frame would do, and nothing shows yet that the
   duplicates matter. The live test below counts them.
 
-#### 11.42.3 The live test, for Clint's approval (not run)
+#### 11.42.3 The live test (steps 1-3 run 2026-12-05, §11.42.4)
 
 The DX010 carries the LAN: every step below needs his yes in the session
 that runs it, and the switch lock (`/tmp/dui-dx010.lock`, noclobber).
@@ -12464,6 +12464,60 @@ Not covered by that run: a relay on a routed network (no relay network is
 configured on the site; a relay test needs a test network, as §11.13's did,
 with a DHCP client in it and one on an L2 VLAN beside it), and the switch's
 udhcpd without any DHCP trap.
+
+#### 11.42.4 The first deploy: the group went bare, and the seating (2026-12-05)
+
+**What happened.** The build was deployed to the DX010 on Clint's word
+(main 930ea48). The feature stayed off and l2d rewrote both rows, the
+group to `copy` and the trap row to `dhcp` with `always_enabled`, in one
+sync. Then orchagent logged `Create host interface trap group
+queue3_group1`, `SAI_HOSTIF_TRAP_ATTR_PACKET_ACTION ... mandatory but not
+passed` and `Failed to create trap 8194`; APPL_DB held
+`COPP_TABLE:queue3_group1` as `{trap_ids: dhcp}` and nothing else, and no
+DHCP trap reached the chip (the capture,
+`sonic-igmp-202511.20261203-0d916cddb/dhcp-copp-seat-20261205.txt`). DHCP
+was forwarded as before and nothing was counted. swss stayed up
+(synchronous mode), but orchagent retried the failed task about twice a
+second for the next day ("message repeated 4944 times" in one 35-minute
+stretch of its syslog). A client behind the switch leased a minute after
+the install.
+
+**Why** (202511 `cfgmgr/coppmgr.cpp`). coppmgr keeps a group out of
+APPL_DB while every trap in it is disabled (`checkTrapGroupPending`). The
+earlier l2d's trap row (`dhcp,dhcpv6`, gated by the feature, which is off)
+was the group's only trap, so the group's new fields were cached and not
+sent. When the new trap row then enabled a trap in that group, `addTrap`
+set the group's APPL_DB row with the trap ids alone. The feature path
+(`setFeatureTrapIdsStatus`) does send the cached fields when a group leaves
+the pending state; `addTrap` does not. orchagent created the group from
+what it got and could not create a trap without its group's action.
+
+**The seating** (`l2d.py` `DhcpRate.seat`). The rows go in four steps, one
+per sync (2 s apart): the earlier trap row out, the group out, the group
+in, the trap in. A group with no trap at all is never pending, and a group
+coppmgr has no cache for is sent whole, so the group reaches orchagent
+with its policer and action before the trap does. The trap is read back
+10 s after (STATE_DB `COPP_TRAP_TABLE|dhcp hw_status`). An l2d that starts
+with the rows already in place reads it back too and seats again if it is
+not installed, which is what the DX010's state of that morning needs. A
+refusal is retried with one more seating, then logged and left alone. At a
+boot coppmgr's start sends every group in use whole, so rows written
+before a reboot install as they are.
+
+**Proven** on the lab VS from the DX010's earlier rows (the capture,
+`sonic-vs-igmp-202511.20261203-0d916cddb/dhcp-copp-seat-vs-20261205.txt`,
+rig `contrib/sonic-image/vs-stp-hold/copp-seat-rig.sh`). The deployed
+order left APPL_DB at `{trap_ids: dhcp}` with orchagent's same refusal,
+retried 53 times in 20 s. This build's `DhcpRate` on that state seated
+once: the group went whole with its policer, the trap followed, and
+`hw_status installed` with `SAI_HOSTIF_TRAP_TYPE_DHCP
+SAI_PACKET_ACTION_COPY` in ASIC_DB. orchagent's retries stopped with the
+group's removal. The harness (`testdata/l2d_dhcp_rate.py`) runs l2d
+against a model of coppmgr and orchagent written from that source. The
+model reproduces the DX010's APPL_DB row and refusal from the earlier rows,
+and the seating installs the copy from those rows, from the refused state,
+from no rows, and with the feature on. A SAI that refuses the copy is
+seated twice, then left alone.
 
 ### 11.43 IGMP frames across a blocking port: l2mcd and spanning tree (2026-11-25)
 

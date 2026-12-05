@@ -1514,8 +1514,13 @@ was restarted.
   - **The group copies, never traps (§11.42, 2026-11-24)**: `trap_action
     copy`, the trap row `trap_ids dhcp` + `always_enabled true`, written
     only with `synchronous_mode enable`, read back from STATE_DB
-    `COPP_TRAP_TABLE|dhcp hw_status` 10 s on. Built and tested from the
-    source and the capture; not yet run on the DX010 (§11.42.3).
+    `COPP_TRAP_TABLE|dhcp hw_status` 10 s on (§11.42.4 for the DX010).
+  - **coppmgr sends a pending group bare** (§11.42.4, the DX010
+    2026-12-05): a group whose traps are all disabled stays out of APPL_DB,
+    and when a trap in it turns `always_enabled`, `addTrap` sends the trap
+    ids alone. orchagent then creates the group with no action, refuses the
+    trap and retries it about twice a second. Seat the rows one per sync:
+    an old trap row out, the group out, the group in, then the trap.
   - **Trapped frames reach the hostif tagged** (802.1Q, VLAN 4094), and a
     packet socket may see them with or without the tag: the BPF filter and
     the classifier take both. `recvfrom`'s interface is the ingress port.

@@ -816,7 +816,17 @@ class DhcpRate(object):
     and stays untrapped. It is written only while orchagent runs
     synchronously: a SAI that refused the copy is then an error orchagent
     logs, with the trap not installed and DHCP forwarded; asynchronously,
-    syncd would throw and take swss down with it."""
+    syncd would throw and take swss down with it.
+
+    The rows are seated in steps, one per sync (docs/drivers/sonic.md
+    11.42.4): an earlier trap row out, the group out, the group in, the
+    trap in. coppmgr (202511 cfgmgr/coppmgr.cpp) keeps a group out of
+    APPL_DB while every trap in it is disabled, and when a trap then turns
+    always_enabled it sends the group's trap ids alone (addTrap), never the
+    group's own fields: orchagent creates the group bare and refuses the
+    trap for want of an action (the DX010, 2026-12-05). A group with no trap
+    at all is not held back, and one coppmgr has never cached is sent whole,
+    so the group goes in first, alone, and the trap after it."""
 
     TABLE = "DUI_DHCP_RATE_TABLE"
     TRAP = "dhcp_relay"  # copp_cfg.json's trap key, gated by FEATURE|dhcp_relay
@@ -871,6 +881,10 @@ class DhcpRate(object):
         self.group_delete_at = 0.0
         self.async_logged = False
         self.check_at = 0.0  # when to read the installed trap back (0 = not due)
+        self.steps = []  # the seating still to do, one step per sync
+        self.step_at = 0.0
+        self.seats = 0  # seatings this run: a refusal is retried once
+        self.verified = False
 
     @staticmethod
     def classify(frame):
@@ -908,18 +922,51 @@ class DhcpRate(object):
     def synchronous(self):
         return self.db.hgetall(self.db.cfg, "DEVICE_METADATA|localhost").get("synchronous_mode") == "enable"
 
+    def group_fvs(self):
+        return [("cbs", str(self.conf["rate"])), ("cir", str(self.conf["rate"])), ("meter_type", "packets"),
+                ("mode", "sr_tcm"), ("queue", "3"), ("red_action", "drop"), ("trap_action", "copy"),
+                ("trap_priority", "3")]
+
+    def trap_fvs(self):
+        return [("always_enabled", "true"), ("trap_ids", "dhcp"), ("trap_group", self.GROUP)]
+
     def copp_install(self):
-        group = [("cbs", str(self.conf["rate"])), ("cir", str(self.conf["rate"])), ("meter_type", "packets"),
-                 ("mode", "sr_tcm"), ("queue", "3"), ("red_action", "drop"), ("trap_action", "copy"),
-                 ("trap_priority", "3")]
-        if self.db.hgetall(self.db.cfg, "COPP_GROUP|" + self.GROUP) != dict(group):
-            put(self.db.copp_group, self.GROUP, group)  # before the trap: its leafref, and its action
-        trap = [("always_enabled", "true"), ("trap_ids", "dhcp"), ("trap_group", self.GROUP)]
-        if self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP) != dict(trap):
-            put(self.db.copp, self.TRAP, trap)
-            log("dhcp rate: %s trap (dhcp) copied in %s (%d packets/s)" % (self.TRAP, self.GROUP, self.conf["rate"]))
-            self.check_at = time.time() + 10
         self.group_delete_at = 0.0
+        if self.steps:
+            self.run_steps()
+            return
+        if self.db.hgetall(self.db.cfg, "COPP_GROUP|" + self.GROUP) != dict(self.group_fvs()) or \
+                self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP) != dict(self.trap_fvs()):
+            self.seat()
+        elif not self.verified and not self.check_at:
+            self.check_at = time.time() + 10  # rows already ours (an l2d restart): read the trap back
+
+    def seat(self):
+        """The group and its trap, in the order coppmgr installs them whole (the class's note)."""
+        self.seats += 1
+        self.verified = False
+        self.check_at = 0.0
+        steps = []
+        if self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP).get("trap_group") == self.GROUP:
+            steps.append(lambda: self.db.copp._del(self.TRAP))
+        if self.db.hgetall(self.db.cfg, "COPP_GROUP|" + self.GROUP):
+            steps.append(lambda: self.db.copp_group._del(self.GROUP))
+        steps.append(lambda: put(self.db.copp_group, self.GROUP, self.group_fvs()))
+        steps.append(self.trap_step)
+        self.steps = steps
+        self.step_at = 0.0
+        self.run_steps()
+
+    def trap_step(self):
+        put(self.db.copp, self.TRAP, self.trap_fvs())
+        log("dhcp rate: %s trap (dhcp) copied in %s (%d packets/s)" % (self.TRAP, self.GROUP, self.conf["rate"]))
+        self.check_at = time.time() + 10
+
+    def run_steps(self):
+        """One step, at least SYNC seconds after the last: coppmgr takes each before the next."""
+        if self.steps and time.time() >= self.step_at:
+            self.steps.pop(0)()
+            self.step_at = time.time() + SYNC
 
     def check_installed(self):
         """coppmgr and orchagent report each trap id: STATE_DB COPP_TRAP_TABLE|dhcp hw_status. A SAI that
@@ -927,12 +974,20 @@ class DhcpRate(object):
         forwarded and nothing is counted."""
         hw = self.db.hgetall(self.db.state, "COPP_TRAP_TABLE|dhcp").get("hw_status", "")
         if hw == "installed":
+            self.verified = True
             log("dhcp rate: the DHCP trap is installed as a copy")
+        elif self.seats < 2:
+            log("dhcp rate: the DHCP trap is %s; seating its group and the trap again" % (hw or "unreported"),
+                syslog.LOG_WARNING)
+            self.seat()
         else:
             log("dhcp rate: the DHCP trap is %s after 10 s (a SAI refusal is in orchagent's syslog); DHCP is "
                 "forwarded and not counted" % (hw or "unreported"), syslog.LOG_WARNING)
 
     def copp_remove(self, now=False):
+        self.steps = []
+        self.check_at = 0.0
+        self.verified = False
         if self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP).get("trap_group") == self.GROUP:
             self.db.copp._del(self.TRAP)  # coppmgr restores the image's own row
             log("dhcp rate: %s trap back in the image's group" % self.TRAP)

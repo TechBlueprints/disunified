@@ -16,6 +16,8 @@ import (
 const (
 	fixtureDHCPRate   = "../../../docs/fixtures/sonic-igmp-202511.20261106-f2e25f54c/collect-dhcprate.txt"
 	fixtureDHCPFrames = "../../../docs/fixtures/sonic-igmp-202511.20261106-f2e25f54c/dhcp-frames-20261114.txt"
+	// The DX010's CoPP rows and orchagent's refusal after the copy trap's first deploy (sonic.md 11.42.4).
+	fixtureCoppSeat = "../../../docs/fixtures/sonic-igmp-202511.20261203-0d916cddb/dhcp-copp-seat-20261205.txt"
 )
 
 func TestDHCPRateCountFromTheLiveCapture(t *testing.T) {
@@ -58,7 +60,8 @@ func TestL2dDHCPRate(t *testing.T) {
 	if err != nil {
 		t.Skip("python3 not found")
 	}
-	out, err := exec.Command(py, "-I", filepath.Join("testdata", "l2d_dhcp_rate.py"), "l2d.py", fixtureDHCPFrames).CombinedOutput()
+	out, err := exec.Command(py, "-I", filepath.Join("testdata", "l2d_dhcp_rate.py"), "l2d.py", fixtureDHCPFrames,
+		fixtureCoppSeat).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

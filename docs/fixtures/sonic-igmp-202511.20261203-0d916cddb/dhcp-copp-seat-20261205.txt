@@ -1,0 +1,29 @@
+# The DX010 (image igmp-202511.20261203-0d916cddb), 2026-12-05, after the deploy of
+# the DHCP copy trap (docs/drivers/sonic.md 11.42.4): the rows l2d wrote, what coppmgr
+# put in APPL_DB, and orchagent's refusal. Read with sonic-db-cli and from /var/log/syslog;
+# the host name replaced. Before the deploy the group said trap_action trap and the trap
+# row {trap_group: queue3_group1, trap_ids: dhcp,dhcpv6} (an earlier l2d's), feature off.
+# CONFIG_DB COPP_GROUP|queue3_group1
+{'cbs': '600', 'cir': '600', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '3', 'red_action': 'drop', 'trap_action': 'copy', 'trap_priority': '3'}
+# CONFIG_DB COPP_TRAP|dhcp_relay
+{'trap_group': 'queue3_group1', 'trap_ids': 'dhcp', 'always_enabled': 'true'}
+# CONFIG_DB FEATURE|dhcp_relay state
+disabled
+# APPL_DB COPP_TABLE:queue3_group1
+{'trap_ids': 'dhcp'}
+# APPL_DB COPP_TABLE:queue4_group3
+{'cbs': '100', 'cir': '100', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '4', 'red_action': 'drop', 'trap_action': 'trap', 'trap_priority': '4', 'trap_ids': 'lldp,udld'}
+# STATE_DB COPP_TRAP_TABLE|dhcp
+{}
+# STATE_DB COPP_TRAP_TABLE|dhcp_relay
+{'state': 'ok'}
+# syslog 2026-12-05 08:00:30-08:00:42 (copp, trap, dhcp rate)
+2026 Dec  5 08:00:30.904797 sonic INFO disunified-l2d[3539738]: dhcp rate: dhcp_relay trap (dhcp) copied in queue3_group1 (600 packets/s)
+2026 Dec  5 08:00:30.906425 sonic INFO disunified-l2d[3539738]: dhcp rate: counting DHCP requests per port (threshold 300/s)
+2026 Dec  5 08:00:30.915191 sonic NOTICE swss#coppmgrd: :- setCoppGroupStateOk: Publish queue4_group1(ok) to state db
+2026 Dec  5 08:00:30.915191 sonic NOTICE swss#coppmgrd: :- setCoppGroupStateOk: Publish queue3_group1(ok) to state db
+2026 Dec  5 08:00:30.915590 sonic NOTICE swss#coppmgrd: :- setCoppTrapStateOk: Publish dhcp_relay(ok) to state db
+2026 Dec  5 08:00:31.720933 sonic NOTICE swss#orchagent: :- processCoppRule: Create host interface trap group queue3_group1
+2026 Dec  5 08:00:31.720933 sonic ERR swss#orchagent: :- meta_generic_validation_create: SAI_HOSTIF_TRAP_ATTR_PACKET_ACTION:SAI_ATTR_VALUE_TYPE_INT32 attribute is mandatory but not passed in attr list
+2026 Dec  5 08:00:31.720933 sonic ERR swss#orchagent: :- applyAttributesToTrapIds: Failed to create trap 8194, rv:-14
+2026 Dec  5 08:00:41.858856 sonic WARNING disunified-l2d[3539738]: dhcp rate: the DHCP trap is unreported after 10 s (a SAI refusal is in orchagent's syslog); DHCP is forwarded and not counted
