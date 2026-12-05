@@ -580,6 +580,39 @@ func (c *Collector) planL3(st *swState, d devicemodel.DeviceDesired, m l3Managed
 	for id := range wantRelay {
 		relayVLANs[id] = true
 	}
+	// The relay CLI restarts the dhcp_relay service, which is masked while
+	// FEATURE|dhcp_relay is off, and the feature traps DHCP on every VLAN:
+	// a relay is written only while disunified-l2d holds that trap as a
+	// copy, and the feature goes on before the first relay command
+	// (dhcp_relay.go, docs/drivers/sonic.md §11.42).
+	relayChanges := false
+	for _, id := range sortedInts(relayVLANs) {
+		cur, w := sim.vlanRelay[id], wantRelay[id]
+		for _, s := range cur {
+			if !containsString(w, s) && sim.vlans[id] {
+				relayChanges = true
+			}
+		}
+		for _, s := range w {
+			if !containsString(cur, s) {
+				relayChanges = true
+			}
+		}
+	}
+	if relayChanges {
+		if why := c.dhcpCopy(sim); why != "" {
+			for _, id := range sortedInts(relayVLANs) {
+				if len(wantRelay[id]) > 0 {
+					note("DHCP relay on VLAN %d: not written: %s, and %s", id, why, relayFeatureHarm)
+				}
+			}
+			pl.managed.Relays = append(pl.managed.Relays, m.Relays...)
+			relayVLANs = nil
+		} else if sim.dhcpRelay != "" && sim.dhcpRelay != "enabled" && sim.dhcpRelay != "always_enabled" {
+			note("DHCP relay: dhcp_relay enabled; %s", relayFeatureCost)
+			add(unbind, "config feature state "+dhcpRelayFeature+" enabled", func(s *swState) { s.dhcpRelay = "enabled" })
+		}
+	}
 	for _, id := range sortedInts(relayVLANs) {
 		cur, w := sim.vlanRelay[id], wantRelay[id]
 		var del, plus []string

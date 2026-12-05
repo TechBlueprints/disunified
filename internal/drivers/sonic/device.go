@@ -261,6 +261,14 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 	if err != nil {
 		return n, err
 	}
+	// Not a UniFi setting: the image's switch-wide DHCP trap, off unless
+	// a VLAN relays (dhcp_relay.go). After the L3 batch, which turns it on
+	// before a relay command and may have removed the last relay.
+	m, err = c.applyDHCPRelayFeature(ctx)
+	n += m
+	if err != nil {
+		return n, err
+	}
 	c.bgpSet(d)
 	m, err = c.applyBGP(ctx)
 	n += m

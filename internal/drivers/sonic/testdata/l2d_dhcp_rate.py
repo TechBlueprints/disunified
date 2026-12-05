@@ -128,7 +128,10 @@ class FakeDB(object):
 
 
 db = FakeDB()
-db.rows["FEATURE|dhcp_relay"] = {"state": "enabled"}
+# The DX010 as read 2026-11-24 (docs/drivers/sonic.md 11.42): the feature
+# off by hand, orchagent synchronous.
+db.rows["FEATURE|dhcp_relay"] = {"state": "disabled"}
+db.rows["DEVICE_METADATA|localhost"] = {"synchronous_mode": "enable"}
 g = l2d.DhcpRate(db)
 g.table = Tbl("DUI_DHCP_RATE_TABLE", db.rec)
 class FakeSock(object):
@@ -141,15 +144,59 @@ conf = l2d.DhcpRate.load({"enabled": True, "threshold": 300, "rate": 600})
 g.configure(conf)
 sets = [(r[1], r[2]) for r in db.rec if r[0] == "set"]
 check("the group goes before the trap", sets == [("COPP_GROUP", "queue3_group1"), ("COPP_TRAP", "dhcp_relay")], sets)
-check("the group is the ECS's shape at the configured rate",
+check("the group is the ECS's shape at the configured rate, copying, never trapping",
       db.rec[0][3] == {"cbs": "600", "cir": "600", "meter_type": "packets", "mode": "sr_tcm", "queue": "3",
-                       "red_action": "drop", "trap_action": "trap", "trap_priority": "3"}, db.rec[0][3])
-check("the trap keeps the image's ids", db.rec[1][3] == {"trap_ids": "dhcp,dhcpv6", "trap_group": "queue3_group1"},
-      db.rec[1][3])
+                       "red_action": "drop", "trap_action": "copy", "trap_priority": "3"}, db.rec[0][3])
+check("the trap is DHCPv4 alone, installed whatever FEATURE|dhcp_relay says",
+      db.rec[1][3] == {"always_enabled": "true", "trap_ids": "dhcp", "trap_group": "queue3_group1"}, db.rec[1][3])
+check("no warning about the feature", not any("FEATURE" in m for m in logs), logs)
 db.apply()
 del db.rec[:]
 g.configure(conf)
 check("a second sync writes nothing", db.rec == [], db.rec)
+
+# The trap read back 10 s on: coppmgr's and orchagent's STATE_DB report.
+real_time = l2d.time.time
+l2d.time.time = lambda: real_time() + 11
+db.rows["COPP_TRAP_TABLE|dhcp"] = {"hw_status": "installed"}
+g.configure(conf)
+check("the installed copy is logged", any("installed as a copy" in m for m in logs), logs)
+del logs[:]
+g.configure(conf)
+check("the read-back runs once per write", not any("installed" in m for m in logs), logs)
+l2d.time.time = real_time
+
+# The capture's row (the image's trap moved by an earlier l2d) is replaced.
+db.rows["COPP_GROUP|queue3_group1"] = dict(db.rows["COPP_GROUP|queue3_group1"], trap_action="trap")
+db.rows["COPP_TRAP|dhcp_relay"] = {"trap_group": "queue3_group1", "trap_ids": "dhcp,dhcpv6"}
+del db.rec[:]
+g.configure(conf)
+check("an earlier l2d's trapping rows become the copy, the group first",
+      [(r[1], r[3].get("trap_action"), r[3].get("always_enabled")) for r in db.rec] ==
+      [("COPP_GROUP", "copy", None), ("COPP_TRAP", None, "true")], db.rec)
+db.apply()
+db.rows["COPP_TRAP_TABLE|dhcp"] = {"hw_status": "not-installed"}
+l2d.time.time = lambda: real_time() + 11
+del logs[:]
+g.configure(conf)
+check("a refused copy is said", any("not-installed" in m and "forwarded" in m for m in logs), logs)
+l2d.time.time = real_time
+
+# An asynchronous orchagent: a refused trap would throw in syncd, so
+# nothing is trapped and our rows go.
+adb = FakeDB()
+adb.rows["COPP_GROUP|queue3_group1"] = dict(db.rows["COPP_GROUP|queue3_group1"])
+adb.rows["COPP_TRAP|dhcp_relay"] = dict(db.rows["COPP_TRAP|dhcp_relay"])
+a = l2d.DhcpRate(adb)
+a.open = lambda: setattr(a, "sock", FakeSock())
+del logs[:]
+a.configure(conf)
+check("asynchronous: the trap row goes, nothing is written",
+      [(r[0], r[1]) for r in adb.rec] == [("del", "COPP_TRAP")], adb.rec)
+check("asynchronous: no socket", a.sock is None)
+check("asynchronous: said once", sum("synchronous" in m for m in logs) == 1, logs)
+a.configure(conf)
+check("asynchronous: said only once", sum("synchronous" in m for m in logs) == 1, logs)
 
 # accounting: 450 requests in one second, 150 in the next, 301, then 300 on
 # another port: 150 + 1 over the threshold, peak 450, Ethernet4 nothing.

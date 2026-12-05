@@ -1,0 +1,100 @@
+# DX010, 2026-11-24 ~16:20 MST, read-only (admin; sudo only for ebtables -L), after dhcp_relay was disabled by hand at 16:07.
+# Two ssh execs; output verbatim but for this header. docs/drivers/sonic.md 11.42.
+@@@ show version (build)
+SONiC Software Version: SONiC.igmp-202511.20261116-6c8eb1cf7
+Build commit: 6c8eb1cf7
+@@@ date
+2026-11-24T23:22:12Z
+@@@ CONFIG_DB FEATURE|dhcp_relay
+{'auto_restart': 'enabled', 'check_up_status': 'False', 'delayed': 'False', 'has_global_scope': 'True', 'has_per_asic_scope': 'False', 'high_mem_alert': 'disabled', 'set_owner': 'local', 'state': 'disabled', 'support_syslog_rate_limit': 'True'}
+@@@ CONFIG_DB DEVICE_METADATA|localhost synchronous_mode
+enable
+@@@ CONFIG_DB COPP_GROUP / COPP_TRAP rows
+COPP_GROUP|queue3_group1 {'cbs': '600', 'cir': '600', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '3', 'red_action': 'drop', 'trap_action': 'trap', 'trap_priority': '3'}
+COPP_GROUP|queue4_group1 {'cbs': '6000', 'cir': '6000', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '4', 'red_action': 'drop', 'trap_action': 'trap', 'trap_priority': '4'}
+COPP_TRAP|dhcp_relay {'trap_group': 'queue3_group1', 'trap_ids': 'dhcp,dhcpv6'}
+COPP_TRAP|stp {'always_enabled': 'true', 'trap_group': 'queue4_group1', 'trap_ids': 'stp'}
+@@@ APPL_DB COPP_TABLE
+COPP_TABLE:default {'cbs': '600', 'cir': '600', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '0', 'red_action': 'drop'}
+COPP_TABLE:l2mcd_group {'mode': 'sr_tcm', 'trap_action': 'trap', 'yellow_action': 'drop', 'red_action': 'drop', 'meter_type': 'packets', 'cbs': '160', 'trap_ids': 'igmp_leave,igmp_query,igmp_v1_report,igmp_v2_report,igmp_v3_report', 'cir': '128', 'queue': '1', 'trap_priority': '1'}
+COPP_TABLE:queue1_group1 {'cbs': '6000', 'cir': '6000', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '1', 'red_action': 'drop', 'trap_action': 'trap', 'trap_priority': '1', 'trap_ids': 'ip2me'}
+COPP_TABLE:queue1_group3 {'cbs': '200', 'cir': '200', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '1', 'red_action': 'drop', 'trap_action': 'trap', 'trap_priority': '1', 'trap_ids': 'neighbor_miss'}
+COPP_TABLE:queue4_group1 {'cbs': '6000', 'cir': '6000', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '4', 'red_action': 'drop', 'trap_action': 'trap', 'trap_priority': '4', 'trap_ids': 'bgp,bgpv6,lacp,stp'}
+COPP_TABLE:queue4_group2 {'cbs': '600', 'cir': '600', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '4', 'red_action': 'drop', 'trap_action': 'copy', 'trap_priority': '4', 'trap_ids': 'arp_req,arp_resp,neigh_discovery'}
+COPP_TABLE:queue4_group3 {'cbs': '100', 'cir': '100', 'meter_type': 'packets', 'mode': 'sr_tcm', 'queue': '4', 'red_action': 'drop', 'trap_action': 'trap', 'trap_priority': '4', 'trap_ids': 'lldp,udld'}
+@@@ STATE_DB COPP_TRAP_TABLE / COPP_GROUP_TABLE
+COPP_GROUP_TABLE|default {'state': 'ok'}
+COPP_GROUP_TABLE|l2mcd_group {'state': 'ok'}
+COPP_GROUP_TABLE|queue1_group1 {'state': 'ok'}
+COPP_GROUP_TABLE|queue1_group3 {'state': 'ok'}
+COPP_GROUP_TABLE|queue4_group1 {'state': 'ok'}
+COPP_GROUP_TABLE|queue4_group2 {'state': 'ok'}
+COPP_GROUP_TABLE|queue4_group3 {'state': 'ok'}
+COPP_TRAP_CAPABILITY_TABLE|traps {'trap_ids': 'stp,lacp,eapol,lldp,pvrst,igmp_query,igmp_leave,igmp_v1_report,igmp_v2_report,igmp_v3_report,sample_packet,switch_cust_range,arp_req,arp_resp,dhcp,ospf,pim,vrrp,bgp,dhcpv6,ospfv6,isis,vrrpv6,bgpv6,neigh_discovery,mld_v1_v2,mld_v1_report,mld_v1_done,mld_v2_report,ip2me,ssh,snmp,router_custom_range,l3_mtu_error,ttl_error,udld,bfd,bfdv6,src_nat_miss,dest_nat_miss,ldp,bfd_micro,bfdv6_micro'}
+COPP_TRAP_TABLE|arp {'state': 'ok'}
+COPP_TRAP_TABLE|arp_req {'hw_status': 'installed'}
+COPP_TRAP_TABLE|arp_resp {'hw_status': 'installed'}
+COPP_TRAP_TABLE|bgp {'state': 'ok', 'hw_status': 'installed'}
+COPP_TRAP_TABLE|bgpv6 {'hw_status': 'installed'}
+COPP_TRAP_TABLE|dhcp {'hw_status': 'not-installed'}
+COPP_TRAP_TABLE|dhcp_relay {'state': 'ok'}
+COPP_TRAP_TABLE|dhcpv6 {'hw_status': 'not-installed'}
+COPP_TRAP_TABLE|igmp_leave {'hw_status': 'installed'}
+COPP_TRAP_TABLE|igmp_query {'hw_status': 'installed'}
+COPP_TRAP_TABLE|igmp_v1_report {'hw_status': 'installed'}
+COPP_TRAP_TABLE|igmp_v2_report {'hw_status': 'installed'}
+COPP_TRAP_TABLE|igmp_v3_report {'hw_status': 'installed'}
+COPP_TRAP_TABLE|ip2me {'state': 'ok', 'hw_status': 'installed'}
+COPP_TRAP_TABLE|l2mcd {'state': 'ok'}
+COPP_TRAP_TABLE|lacp {'state': 'ok', 'hw_status': 'installed'}
+COPP_TRAP_TABLE|lldp {'state': 'ok', 'hw_status': 'installed'}
+COPP_TRAP_TABLE|neighbor_miss {'state': 'ok'}
+COPP_TRAP_TABLE|neigh_discovery {'hw_status': 'installed'}
+COPP_TRAP_TABLE|stp {'state': 'ok', 'hw_status': 'installed'}
+COPP_TRAP_TABLE|ttl_error {'hw_status': 'installed'}
+COPP_TRAP_TABLE|udld {'state': 'ok', 'hw_status': 'installed'}
+@@@ ASIC_DB HOSTIF_TRAP (type, action, group)
+SAI_HOSTIF_TRAP_TYPE_ARP_REQUEST SAI_PACKET_ACTION_COPY oid:0x110000000006d4
+SAI_HOSTIF_TRAP_TYPE_ARP_RESPONSE SAI_PACKET_ACTION_COPY oid:0x110000000006d4
+SAI_HOSTIF_TRAP_TYPE_BGP SAI_PACKET_ACTION_TRAP oid:0x110000000006ce
+SAI_HOSTIF_TRAP_TYPE_BGPV6 SAI_PACKET_ACTION_TRAP oid:0x110000000006ce
+SAI_HOSTIF_TRAP_TYPE_IGMP_TYPE_LEAVE SAI_PACKET_ACTION_TRAP oid:0x110000000006be
+SAI_HOSTIF_TRAP_TYPE_IGMP_TYPE_QUERY SAI_PACKET_ACTION_TRAP oid:0x110000000006be
+SAI_HOSTIF_TRAP_TYPE_IGMP_TYPE_V1_REPORT SAI_PACKET_ACTION_TRAP oid:0x110000000006be
+SAI_HOSTIF_TRAP_TYPE_IGMP_TYPE_V2_REPORT SAI_PACKET_ACTION_TRAP oid:0x110000000006be
+SAI_HOSTIF_TRAP_TYPE_IGMP_TYPE_V3_REPORT SAI_PACKET_ACTION_TRAP oid:0x110000000006be
+SAI_HOSTIF_TRAP_TYPE_IP2ME SAI_PACKET_ACTION_TRAP oid:0x110000000006c5
+SAI_HOSTIF_TRAP_TYPE_IPV6_NEIGHBOR_DISCOVERY SAI_PACKET_ACTION_COPY oid:0x110000000006d4
+SAI_HOSTIF_TRAP_TYPE_LACP SAI_PACKET_ACTION_TRAP oid:0x110000000006ce
+SAI_HOSTIF_TRAP_TYPE_LLDP SAI_PACKET_ACTION_TRAP oid:0x110000000006d9
+SAI_HOSTIF_TRAP_TYPE_STP SAI_PACKET_ACTION_TRAP oid:0x110000000006ce
+SAI_HOSTIF_TRAP_TYPE_TTL_ERROR SAI_PACKET_ACTION_TRAP oid:0x11000000000023
+SAI_HOSTIF_TRAP_TYPE_UDLD SAI_PACKET_ACTION_TRAP oid:0x110000000006d9
+@@@ /etc/sonic/config_db.json FEATURE.dhcp_relay, COPP_GROUP, COPP_TRAP
+{"COPP_GROUP": {"queue3_group1": {"cbs": "600", "cir": "600", "meter_type": "packets", "mode": "sr_tcm", "queue": "3", "red_action": "drop", "trap_action": "trap", "trap_priority": "3"}, "queue4_group1": {"cbs": "6000", "cir": "6000", "meter_type": "packets", "mode": "sr_tcm", "queue": "4", "red_action": "drop", "trap_action": "trap", "trap_priority": "4"}}, "COPP_TRAP": {"dhcp_relay": {"trap_group": "queue3_group1", "trap_ids": "dhcp,dhcpv6"}, "stp": {"always_enabled": "true", "trap_group": "queue4_group1", "trap_ids": "stp"}}, "FEATURE.dhcp_relay": {"auto_restart": "enabled", "check_up_status": "False", "delayed": "False", "has_global_scope": "True", "has_per_asic_scope": "False", "high_mem_alert": "disabled", "set_owner": "local", "state": "disabled", "support_syslog_rate_limit": "True"}}
+@@@ systemctl is-enabled / is-active dhcp_relay
+masked
+inactive
+@@@ show feature status dhcp_relay
+Feature     State     AutoRestart    SetOwner
+----------  --------  -------------  ----------
+dhcp_relay  disabled  enabled        local
+@@@ ebtables -L FORWARD
+Bridge table: filter
+
+Bridge chain: FORWARD, entries: 4, policy: ACCEPT
+-d BGA -j DROP
+-p ARP -j DROP
+-p 802_1Q --vlan-encap 0806 -j DROP
+-d Multicast -j DROP
+@@@ nft / ebtables binaries (command -v nft ebtables ebtables-restore; ebtables -V) -- admin's PATH lacks /usr/sbin, where ebtables is; sudo's secure_path finds no nft below
+bash: line 1: ebtables: command not found
+@@@ Bridge vlan_filtering
+1
+@@@ brport learning/flood (Ethernet76, Ethernet88, Ethernet120)
+Ethernet76 learning=1 unicast_flood=1 bcast_flood=1
+Ethernet88 learning=1 unicast_flood=1 bcast_flood=1
+Ethernet120 learning=1 unicast_flood=1 bcast_flood=1
+@@@ nft list tables
+sudo: nft: command not found
+@@@ end

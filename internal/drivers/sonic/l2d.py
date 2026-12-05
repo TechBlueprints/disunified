@@ -803,7 +803,20 @@ class DhcpRate(object):
     image's dhcp_relay trap moves to a group of its own, as Ubiquiti's ECS
     keeps DHCP (queue 3, alone), at a rate a single port's 300/s fits in;
     the group and the trap row go again when it stops, and coppmgr puts the
-    trap back in the image's group."""
+    trap back in the image's group.
+
+    The group's action is copy, never trap (docs/drivers/sonic.md 11.42):
+    the chip does not forward a trapped frame, and the image's ebtables
+    FORWARD drops the CPU's copy of a broadcast, so a trapped DISCOVER ends
+    at the CPU on every VLAN (the DX010, 2026-11-24). With copy the chip
+    forwards and the CPU still gets one, as the image runs ARP
+    (queue4_group2). The trap row says always_enabled, so coppmgr installs
+    it whatever FEATURE|dhcp_relay says (the driver keeps that feature off
+    unless a VLAN relays), and it names dhcp alone: DHCPv6 is not counted
+    and stays untrapped. It is written only while orchagent runs
+    synchronously: a SAI that refused the copy is then an error orchagent
+    logs, with the trap not installed and DHCP forwarded; asynchronously,
+    syncd would throw and take swss down with it."""
 
     TABLE = "DUI_DHCP_RATE_TABLE"
     TRAP = "dhcp_relay"  # copp_cfg.json's trap key, gated by FEATURE|dhcp_relay
@@ -856,7 +869,8 @@ class DhcpRate(object):
         self.stats = {}  # port -> {"over", "peak", "last"}
         self.episode = {}  # port -> last second over the threshold
         self.group_delete_at = 0.0
-        self.untrapped_logged = False
+        self.async_logged = False
+        self.check_at = 0.0  # when to read the installed trap back (0 = not due)
 
     @staticmethod
     def classify(frame):
@@ -870,6 +884,12 @@ class DhcpRate(object):
     def configure(self, conf):
         """Called on every sync: start, stop, keep CoPP as the config says."""
         was = self.conf["enabled"]
+        if conf["enabled"] and not self.synchronous():
+            if not self.async_logged:
+                self.async_logged = True
+                log("dhcp rate: orchagent does not run synchronously (DEVICE_METADATA synchronous_mode), so a refused "
+                    "copy trap would stop syncd; DHCP is not trapped and not counted", syslog.LOG_WARNING)
+            conf = dict(conf, enabled=False)
         self.conf = conf
         if conf["enabled"]:
             self.copp_install()
@@ -881,27 +901,36 @@ class DhcpRate(object):
         if self.group_delete_at and time.time() >= self.group_delete_at:
             self.db.copp_group._del(self.GROUP)
             self.group_delete_at = 0.0
+        if self.check_at and time.time() >= self.check_at:
+            self.check_at = 0.0
+            self.check_installed()
+
+    def synchronous(self):
+        return self.db.hgetall(self.db.cfg, "DEVICE_METADATA|localhost").get("synchronous_mode") == "enable"
 
     def copp_install(self):
         group = [("cbs", str(self.conf["rate"])), ("cir", str(self.conf["rate"])), ("meter_type", "packets"),
-                 ("mode", "sr_tcm"), ("queue", "3"), ("red_action", "drop"), ("trap_action", "trap"),
+                 ("mode", "sr_tcm"), ("queue", "3"), ("red_action", "drop"), ("trap_action", "copy"),
                  ("trap_priority", "3")]
         if self.db.hgetall(self.db.cfg, "COPP_GROUP|" + self.GROUP) != dict(group):
-            put(self.db.copp_group, self.GROUP, group)  # before the trap: its leafref
-        try:
-            with open(COPP_CFG) as f:
-                ids = json.load(f)["COPP_TRAP"][self.TRAP]["trap_ids"]
-        except (IOError, OSError, KeyError, ValueError, TypeError):
-            ids = "dhcp,dhcpv6"
-        trap = [("trap_ids", ids), ("trap_group", self.GROUP)]
+            put(self.db.copp_group, self.GROUP, group)  # before the trap: its leafref, and its action
+        trap = [("always_enabled", "true"), ("trap_ids", "dhcp"), ("trap_group", self.GROUP)]
         if self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP) != dict(trap):
             put(self.db.copp, self.TRAP, trap)
-            log("dhcp rate: %s trap in %s (%d packets/s)" % (self.TRAP, self.GROUP, self.conf["rate"]))
+            log("dhcp rate: %s trap (dhcp) copied in %s (%d packets/s)" % (self.TRAP, self.GROUP, self.conf["rate"]))
+            self.check_at = time.time() + 10
         self.group_delete_at = 0.0
-        if self.db.hgetall(self.db.cfg, "FEATURE|dhcp_relay").get("state") != "enabled" and not self.untrapped_logged:
-            self.untrapped_logged = True
-            log("dhcp rate: FEATURE|dhcp_relay is not enabled, so DHCP is not trapped to the CPU; nothing to count",
-                syslog.LOG_WARNING)
+
+    def check_installed(self):
+        """coppmgr and orchagent report each trap id: STATE_DB COPP_TRAP_TABLE|dhcp hw_status. A SAI that
+        refused the copy leaves it not-installed (orchagent's syslog has the status): DHCP is then
+        forwarded and nothing is counted."""
+        hw = self.db.hgetall(self.db.state, "COPP_TRAP_TABLE|dhcp").get("hw_status", "")
+        if hw == "installed":
+            log("dhcp rate: the DHCP trap is installed as a copy")
+        else:
+            log("dhcp rate: the DHCP trap is %s after 10 s (a SAI refusal is in orchagent's syslog); DHCP is "
+                "forwarded and not counted" % (hw or "unreported"), syslog.LOG_WARNING)
 
     def copp_remove(self, now=False):
         if self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP).get("trap_group") == self.GROUP:

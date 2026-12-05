@@ -97,7 +97,23 @@ func (f *FixtureRunner) staticRouteWrite(op, key string, fv []string) error {
 	return err
 }
 
+// relayWrite models `config vlan dhcp_relay add|del`. The plugin writes the
+// VLAN row, then restarts the dhcp_relay service (restart_dhcp_relay_service:
+// systemctl stop, reset-failed, start, each exiting on failure), and the
+// service is masked while FEATURE|dhcp_relay is disabled (`systemctl
+// is-enabled dhcp_relay`: masked, read on the DX010 2026-11-24): the row is
+// written and the command fails.
 func (f *FixtureRunner) relayWrite(op, vid string, ips []string) error {
+	if err := f.relayRows(op, vid, ips); err != nil {
+		return err
+	}
+	if st := f.table("cfg_feature")["FEATURE|"+dhcpRelayFeature]["state"]; st != "enabled" && st != "always_enabled" {
+		return fmt.Errorf("Restarting DHCP relay service... the dhcp_relay unit is masked (FEATURE|dhcp_relay %q)", st)
+	}
+	return nil
+}
+
+func (f *FixtureRunner) relayRows(op, vid string, ips []string) error {
 	return f.update("cfg_vlan", func(t table) error {
 		k := "VLAN|Vlan" + vid
 		r, ok := t[k]
