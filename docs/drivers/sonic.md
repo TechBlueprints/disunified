@@ -12519,6 +12519,19 @@ and the seating installs the copy from those rows, from the refused state,
 from no rows, and with the feature on. A SAI that refuses the copy is
 seated twice, then left alone.
 
+**On the DX010** (main 14c8fa3, deployed 2026-12-05 11:20 MST). l2d
+adopted spanning tree with nothing written, read the trap back 10 s after
+its start, found it unreported, and seated once. coppmgr took each step 2 s
+apart, orchagent created the group with its policer at the third, and the
+trap followed: `hw_status installed`, `SAI_HOSTIF_TRAP_TYPE_DHCP
+SAI_PACKET_ACTION_COPY` in ASIC_DB, APPL_DB's group whole with `trap_ids
+dhcp`. orchagent's retries ("message repeated 3527 times" since the last
+summary) ended with the group's removal, and none followed. swss stayed up,
+`FEATURE|dhcp_relay` stayed off, and a client behind the switch leased one
+second after the trap was in. Not run yet: steps 4-5 of §11.42.3 (a renew
+watched with tcpdump for the kernel's second copy of a unicast reply, and
+the 400/s burst for the count).
+
 ### 11.43 IGMP frames across a blocking port: l2mcd and spanning tree (2026-11-25)
 
 **What was seen** (2026-11-25 19:03-19:13 MST, image
