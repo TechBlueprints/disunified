@@ -12477,10 +12477,10 @@ passed` and `Failed to create trap 8194`; APPL_DB held
 DHCP trap reached the chip (the capture,
 `sonic-igmp-202511.20261203-0d916cddb/dhcp-copp-seat-20261205.txt`). DHCP
 was forwarded as before and nothing was counted. swss stayed up
-(synchronous mode), but orchagent retried the failed task about twice a
-second for the next day ("message repeated 4944 times" in one 35-minute
-stretch of its syslog). A client behind the switch leased a minute after
-the install.
+(synchronous mode). The refusal set orchagent's sticky unhealthy flag, so
+its error line repeated from then on ("message repeated 4944 times" in one
+35-minute stretch of its syslog): a latch, not a retry (below). A client
+behind the switch leased a minute after the install.
 
 **Why** (202511 `cfgmgr/coppmgr.cpp`). coppmgr keeps a group out of
 APPL_DB while every trap in it is disabled (`checkTrapGroupPending`). The
@@ -12507,12 +12507,12 @@ before a reboot install as they are.
 **Proven** on the lab VS from the DX010's earlier rows (the capture,
 `sonic-vs-igmp-202511.20261203-0d916cddb/dhcp-copp-seat-vs-20261205.txt`,
 rig `contrib/sonic-image/vs-stp-hold/copp-seat-rig.sh`). The deployed
-order left APPL_DB at `{trap_ids: dhcp}` with orchagent's same refusal,
-retried 53 times in 20 s. This build's `DhcpRate` on that state seated
+order left APPL_DB at `{trap_ids: dhcp}` with orchagent's same refusal
+(its latched error line repeated 53 times in 20 s). This build's `DhcpRate` on that state seated
 once: the group went whole with its policer, the trap followed, and
 `hw_status installed` with `SAI_HOSTIF_TRAP_TYPE_DHCP
-SAI_PACKET_ACTION_COPY` in ASIC_DB. orchagent's retries stopped with the
-group's removal. The harness (`testdata/l2d_dhcp_rate.py`) runs l2d
+SAI_PACKET_ACTION_COPY` in ASIC_DB. The latched line went on after the
+seating, as on the DX010. The harness (`testdata/l2d_dhcp_rate.py`) runs l2d
 against a model of coppmgr and orchagent written from that source. The
 model reproduces the DX010's APPL_DB row and refusal from the earlier rows,
 and the seating installs the copy from those rows, from the refused state,
@@ -12525,12 +12525,32 @@ its start, found it unreported, and seated once. coppmgr took each step 2 s
 apart, orchagent created the group with its policer at the third, and the
 trap followed: `hw_status installed`, `SAI_HOSTIF_TRAP_TYPE_DHCP
 SAI_PACKET_ACTION_COPY` in ASIC_DB, APPL_DB's group whole with `trap_ids
-dhcp`. orchagent's retries ("message repeated 3527 times" since the last
-summary) ended with the group's removal, and none followed. swss stayed up,
+dhcp`. swss stayed up,
 `FEATURE|dhcp_relay` stayed off, and a client behind the switch leased one
 second after the trap was in. Not run yet: steps 4-5 of §11.42.3 (a renew
 watched with tcpdump for the kernel's second copy of a unicast reply, and
 the 400/s burst for the count).
+
+**The repeated error is a latch (corrected 2026-12-06).** This section
+first said orchagent retried the refused trap about twice a second and
+that the retries ended with the seating. Neither is so. `handleSaiCreateStatus`
+returns `task_failed` for `SAI_STATUS_MANDATORY_ATTRIBUTE_MISSING`, so the
+task is dropped and never retried; `handleSaiFailure` sets
+`gOrchUnhealthy`, and `OrchDaemon::start` logs the saved string on every
+select wake (an event or the 1 s timeout) until orchagent restarts
+(202511 `saihelper.cpp`, `orchdaemon.cpp`; the flag has no other use, and
+§11.10's mirror note says the same). Hence the `:- start:` prefix and the
+lines at the same fraction of a second. On the DX010 the 08:00:31 refusal
+is the only failed create; the line kept coming after the 11:20 seating
+("message repeated 3527 times" closed at 11:20:49, a new run at
+11:20:49.726, 625 repeats in one run at 12:31 the next day), and it comes
+in heavier batches when FDB aging and IGMP churn wake the loop more often
+(rsyslog closes a batch at the next other orchagent line). An ops monitor
+read those batches as waves of a looping failure on 2026-12-06. What shows
+a trap is in is STATE_DB `hw_status` and ASIC_DB, both as above, and
+`orchagent_restart_check -n` (no freeze) listed no CoPP task pending. The
+line stops at the next swss restart or reboot; neither is worth it on the
+LAN's switch for the log alone.
 
 ### 11.43 IGMP frames across a blocking port: l2mcd and spanning tree (2026-11-25)
 
