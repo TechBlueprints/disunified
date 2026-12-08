@@ -12549,8 +12549,15 @@ in heavier batches when FDB aging and IGMP churn wake the loop more often
 read those batches as waves of a looping failure on 2026-12-06. What shows
 a trap is in is STATE_DB `hw_status` and ASIC_DB, both as above, and
 `orchagent_restart_check -n` (no freeze) listed no CoPP task pending. The
-line stops at the next swss restart or reboot; neither is worth it on the
-LAN's switch for the log alone.
+line stops at the next swss restart or reboot. Clint had swss restarted
+for it on 2026-12-07 at 22:33:45 MST: the old orchagent's last line was
+22:33:49, swss was active at 22:34:38 and has logged no `Encountered
+failure` since; the trap came back `installed` from the rows as they were
+(coppmgr's start sends each group whole), both aggregates and every port
+that had link came back, and the uplink lanes forwarded at 22:36:27, 36 s
+after mstpd started: about 2 min 40 s without forwarding, against the
+80 s of the 2026-11-18 restart (§6.4.2), the ports now dark until spanning tree
+speaks (§11.48).
 
 ### 11.43 IGMP frames across a blocking port: l2mcd and spanning tree (2026-11-25)
 
