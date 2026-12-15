@@ -762,13 +762,13 @@ index 0000000000000000000000000000000000000000..aac7042e1c280057f0896545d0452c79
 +
 +    for (const auto &entry : l2mcGrpStaticKeys)
 +    {
-+        SWSS_LOG_NOTICE("StaticEntry entry");
++        SWSS_LOG_DEBUG("StaticEntry entry");
 +        vector<string> tokens = swss::tokenize(entry, '|'); 
 +
 +        string vlanKey = tokens[0];
 +        string ipKey   = tokens[1];
 +        string iname   = tokens[2];
-+        SWSS_LOG_NOTICE("StaticEntry entry vlanKey %s ipKey %s iname %s",vlanKey.c_str(),ipKey.c_str(),iname.c_str());
++        SWSS_LOG_DEBUG("StaticEntry entry vlanKey %s ipKey %s iname %s",vlanKey.c_str(),ipKey.c_str(),iname.c_str());
 +
 +        const string vlanNum = vlanKey.substr(4);
 +        int vlanid = 0;
