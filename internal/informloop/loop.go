@@ -296,12 +296,15 @@ type Loop struct {
 	// (devicemodel.PowerEventSource); nil otherwise.
 	power *powerevent.Tracker
 
-	mu         sync.Mutex
-	state      State
-	interval   time.Duration
-	lastStatus int
-	statusRun  int
-	lastMgmt   string
+	mu       sync.Mutex
+	state    State
+	interval time.Duration
+	// loggedInterval is the last inform interval written to the log
+	// (intervalWorthLogging).
+	loggedInterval time.Duration
+	lastStatus     int
+	statusRun      int
+	lastMgmt       string
 
 	// rejectRun counts the empty-body HTTP 400s answered to the adopted
 	// key in a row, since rejectSince; rejectWarned: the run was logged
@@ -596,7 +599,10 @@ func (l *Loop) informOnce(ctx context.Context) {
 		case inform.EffectInterval:
 			if e.Interval > 0 && e.Interval != l.interval {
 				l.interval = e.Interval
-				lines = append(lines, fmt.Sprintf("inform interval now %s", e.Interval))
+				if intervalWorthLogging(l.loggedInterval, e.Interval) {
+					l.loggedInterval = e.Interval
+					lines = append(lines, fmt.Sprintf("inform interval now %s", e.Interval))
+				}
 			}
 		case inform.EffectMgmtCfg:
 			if e.Text != l.lastMgmt {
@@ -1866,6 +1872,19 @@ func layoutSignature(snap *devicemodel.Snapshot) string {
 		fmt.Fprintf(&b, "%d:%s:%d:%s;", p.Index, p.IfName, p.Lanes, strings.Join(p.Interfaces, ","))
 	}
 	return b.String()
+}
+
+// intervalWorthLogging reports whether a new inform interval is far enough
+// from the last one logged to be worth a line. The controller moves the
+// interval at almost every inform within its own band (65-80 s on Network
+// 10.6 and 11.0), which was about 3,100 lines a day on one switch; the loop
+// has no debug level, so only the first interval and a move by a factor of
+// 1.5 or more (a start-up cadence, a changed site setting) are logged.
+func intervalWorthLogging(logged, next time.Duration) bool {
+	if logged <= 0 {
+		return true
+	}
+	return next*2 >= logged*3 || next*3 <= logged*2
 }
 
 // noteStatus logs HTTP status transitions, never every inform.

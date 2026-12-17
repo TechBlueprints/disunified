@@ -1904,11 +1904,13 @@ was restarted.
   and your deb would replace it (2026-11-17: a main-based deb went over a
   sibling's unmerged build; put back by hand). (The
   convention lived only in session briefs until 2026-11-15; one session
-  used a different file name.) **To wait for a cycle in the journal**,
-  look for `inform interval now` (the controller moves the interval at
-  almost every inform): a reconcile that writes nothing logs no
-  `reconciled` line after the first for its push, so a wait on that line
-  hangs (2026-11-18).
+  used a different file name.) **To wait for a cycle**, watch the reply
+  log (`inform-log/`, one record per inform) or `payload-last.json`'s
+  mtime: a reconcile that writes nothing logs no `reconciled` line after
+  the first for its push, so a wait on that line hangs (2026-11-18), and
+  `inform interval now`, the journal marker used until 2026-12-17, is now
+  logged only when the interval moves by a factor of 1.5 or more (the
+  controller's 65-80 s jitter was about 3,100 lines a day).
 - **A cage left up as a non-edge port (looped, or facing a switch) for more
   than about five minutes gets pinned to `stp.edge=disabled`.** That is the
   controller's Auto STP Edge (`docs/drivers/sonic.md` §11.23.3). It does
