@@ -93,6 +93,15 @@ STP (none), link-change counts, byte counters (the switch keeps packet
 counters only), speed capabilities (`SpeedCaps` stays nil — no device
 capability query exists in the protocol), flow-control state.
 
+**No traffic rates, by construction.** A controller draws a port's download
+graph from `rx_bytes-r`/`tx_bytes-r`, which the bridge derives from
+`Counters.RxBytes`/`TxBytes` between informs. TLV 16384 carries four packet
+counters and no octet count, so `RxBytes`/`TxBytes` stay zero and the port's
+graphs read zero however busy the link is -- on the reference unit port 8 ran
+at 1000 Mbps with nothing shown. This is a property of the Easy Smart
+protocol, not a gap in the driver: a byte counter would need a TLV the
+protocol does not have.
+
 ## 3. Config
 
 ```yaml

@@ -54,6 +54,13 @@ itself) -- with the guards in [`internal/drivers/CLAUDE.md`](../internal/drivers
    [`scripts/sanitize-arista-eos.py`](../scripts/sanitize-arista-eos.py) (MACs, IPs, serials, hostnames,
    descriptions, optic serials), and run
    [`scripts/check-site-info.sh`](../scripts/check-site-info.sh) before committing. The repo is public.
+   **Keep MACs and IPv4 addresses in the scrub vocabulary, not just
+   well-formed.** The checker flags a 12-hex value within four
+   non-alphanumerics of `serial`/`mac`/`hwaddr`/`macaddr`/`chassis`, which is
+   how a controller writes a device's serial. Teach the scrub script to
+   leave a value already in the vocabulary alone, so rerunning it over a
+   shipped fixture is a no-op: otherwise every pass rewrites the fixture and
+   the diff hides whatever real change you meant to make.
 3. Verify each command exists on that version by running it; note the ones
    that do not (see [`docs/drivers/arista-eos.md`](drivers/arista-eos.md) §1 for how 4.26 differs).
 4. **Capture a write path without writing.** A device that confirms a
