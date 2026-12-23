@@ -46,6 +46,28 @@ check "MAC addresses outside the scrub vocabulary (02:00:00:xx:xx:xx, aa:bb:cc:d
 # the same MAC without separators, which the check above cannot see.
 check "MAC-derived interface names (enx<mac>) outside the scrub vocabulary" \
   "$(grep -o -i -E 'enx[0-9a-f]{12}' "$tmp" | grep -v -i -E '^enx020000|^enxaabbccddeeff$' | sort -u)"
+# A controller names a device's serial after its MAC, with no separators
+# (3C5A9B2F1D08). Neither the MAC rule above (it needs colons or dots) nor the
+# serial rule (it needs letters then 8-10 digits) can see that, so a real
+# serial could ship in a doc: one did, and this script passed it. Only the
+# keyword-adjacent form is flagged -- a bare 12-hex token is also a git
+# abbreviation, a container-id prefix and fixture payload, and flagging those
+# would bury the one that matters. The keyword must sit within four
+# non-alphanumerics of the value, which covers `serial: "..."`, `| serial |`.
+check "bare MAC-shaped serials (e.g. 3C5A9B2F1D08 should be 020000112233)" \
+  "$(awk -v staged="${1:-}" '{
+      line = tolower($0)
+      while (match(line, /(serial|mac|hwaddr|macaddr|chassis)[^0-9a-z]{0,4}[0-9a-f]{12}([^0-9a-z]|$)/)) {
+        v = substr(line, RSTART, RLENGTH)
+        sub(/^(serial|mac|hwaddr|macaddr|chassis)[^0-9a-z]{0,4}/, "", v)
+        sub(/[^0-9a-z].*$/, "", v)
+        if (v !~ /^(020000|aabbccddeeff|0{12}$)/) {
+          if (staged == "--staged") { where = "staged: " substr($0, 1, 60) } else { split($0, p, ":"); where = p[1] ":" p[2] }
+          print where ": " v
+        }
+        line = substr(line, RSTART + RLENGTH)
+      }
+    }' "$tmp" | sort -u)"
 # IPv6: a link-local or SLAAC address carries the interface's real MAC in
 # its EUI-64 half (xxxx:xxff:fexx:xxxx), a global one names the site's
 # prefix. Allowed: 2001:db8::/32, fe80::N, fd00::/8 (Docker's default),
