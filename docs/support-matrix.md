@@ -158,6 +158,42 @@ The driver keeps one file on the host: `/var/lib/disunified/podman-slots.json`
 
 ---
 
+## `tplink-easysmart` — TP-Link TL-SG108E Easy Smart switch (read-only)
+
+Write-up: [`drivers/tplink-easysmart.md`](drivers/tplink-easysmart.md). Fixture: [`fixtures/tplink-easysmart-1.1.2/`](fixtures/tplink-easysmart-1.1.2).
+
+### Requirements on the switch
+
+- Reachable over UDP 29808 from the bridge host (port 29809 on the host);
+  its factory default address sits on its own factory subnet, DHCP on.
+- Web credentials (factory default `admin`/`admin`).
+
+### Verified
+
+| What | Where / when |
+|---|---|
+| TL-SG108E hardware 1.0, firmware 1.1.2 Build 20141017 Rel.50749: discovery, token/login, identity block (model, MAC, IP/mask/gateway, firmware, hardware, DHCP), port count, port settings, port statistics, PVID | fixture + `collector_test.go`; live read from saan 2026-12-23 |
+| Web UI is `501 Not implemented` on this firmware — the driver uses the native UDP protocol only | live probe 2026-12-23 |
+
+### Untested live — modelled, marked in the code — PRs welcome
+
+| Gap | Why it should work | What the PR needs |
+|---|---|---|
+| Adoption by a UniFi controller (model selection, inform, topology) | the read-only snapshot is in `devicemodel` shape | the controller run, the model chosen from the catalogue, `-collect-once` output |
+| Other hardware versions (V2–V6) | same protocol family, newer firmware | a capture per version under `fixtures/tplink-easysmart-<version>/`; run the collector test over both fixture dirs |
+| Control: port state/speed, VLANs, IGMP snooping, loop prevention, mirroring, LAG | the protocol sets each with a token | a capture of the utility's own write for each, the apply interface and the replay test |
+
+### Known limits (by design; a PR would be a design change, open an issue first)
+
+| Limit | Why |
+|---|---|
+| Read-only, no capability claims | phase 1; no set path is written without a capture of the utility's own write |
+| No LLDP, no STP, no MAC table | the switch offers none of them |
+| No `SpeedCaps` | the protocol has no capability query; a table would violate the "from the device" rule |
+| No byte counters, no link-change counts | the switch keeps packet counters only |
+
+---
+
 ## `arista-eos` — Arista EOS switch
 
 Write-up: [`drivers/arista-eos.md`](drivers/arista-eos.md). Fixture: [`fixtures/arista-eos-4.26.14M/`](fixtures/arista-eos-4.26.14M).

@@ -48,6 +48,7 @@ import (
 	_ "github.com/TechBlueprints/disunified/internal/drivers/podman"
 	_ "github.com/TechBlueprints/disunified/internal/drivers/proxmox"
 	_ "github.com/TechBlueprints/disunified/internal/drivers/sonic"
+	_ "github.com/TechBlueprints/disunified/internal/drivers/tplink-easysmart"
 	_ "github.com/TechBlueprints/disunified/internal/drivers/stub"
 )
 
