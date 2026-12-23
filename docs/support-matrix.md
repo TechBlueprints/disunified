@@ -179,7 +179,8 @@ Write-up: [`drivers/tplink-easysmart.md`](drivers/tplink-easysmart.md). Fixture:
 
 | Gap | Why it should work | What the PR needs |
 |---|---|---|
-| Adoption by a UniFi controller (model selection, inform, topology) | the read-only snapshot is in `devicemodel` shape | the controller run, the model chosen from the catalogue, `-collect-once` output |
+| ~~Adoption by a UniFi controller~~ **verified live 2026-12-23** | — | adopted on a 10.6.109 controller as model `US8` (`usw`): `inform` 404 → adopt → `system_cfg` → `adoption handshake complete -> CONNECTED`, the controller's device record gained `adopted: true` and an 8-entry `port_table`, port 8 at 1000 Mbps. No port or outlet writes. See [`drivers/tplink-easysmart.md`](drivers/tplink-easysmart.md) §4 |
+| Topology placement (`lldp_table`, `mac_table`) | not modelled: the Easy Smart protocol has no neighbour or MAC table | a protocol extension, then `devicemodel` fields |
 | Other hardware versions (V2–V6) | same protocol family, newer firmware | a capture per version under `fixtures/tplink-easysmart-<version>/`; run the collector test over both fixture dirs |
 | Control: port state/speed, VLANs, IGMP snooping, loop prevention, mirroring, LAG | the protocol sets each with a token | a capture of the utility's own write for each, the apply interface and the replay test |
 
