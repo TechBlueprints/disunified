@@ -29,10 +29,20 @@ Read `internal/drivers/CLAUDE.md` first. Full write-up: `docs/drivers/tplink-eas
   multicast counters. `Counters` stays partly zero by design.
 - **`media` is fixed at `MediaCopper1G`** and names are synthesised
   (`Port<N>`); the protocol reports neither port names nor media type.
-- **Read-only.** No `set` opcode is implemented. A write path needs a capture
-  of the vendor utility's own set datagram first — the TLV shapes for writes
-  are not the read shapes, and a guessed write on a live switch is a
-  production change.
+- **Writes: TLV 9 must lead the identity block, or the set returns error 3.**
+  `ApplyAddress` is the only write. The full set is the utility's: fresh token
+  (TLV 2305) in the header, credentials (TLVs 512/514) in the payload, the
+  fields, then TLV 2304 to save. Verified on the unit: `9,4,5,6` → 0;
+  `4,5,6,9`, `9,2,4,5,6`, ascending `1..9`, descending `1..9` → 3; any single
+  identity TLV alone → 3 or silence. No-op sets to 17152/8192/4352/16640/4608
+  all return 0, which is how framing, RC4, token and credentials were cleared
+  as suspects. Error 3 is undocumented: it is the identity block's ordering
+  refusal, not a credential failure.
+- **A set with no token, or a spent one, is discarded silently** — no reply at
+  all. A *duplicate* of an accepted set is answered with 3. So "no reply" and
+  "error 3" mean different things; do not merge them.
+- **The set's own token must be fresh.** The login reply echoes the token it
+  was given, so reusing it for the next set is a spent token. Take a new one.
 - **Fixture:** `docs/fixtures/tplink-easysmart-1.1.2/replies.json`, scrubbed
   by `scripts/sanitize-tplink-easysmart.py` (MAC TLVs and IPv4 TLVs only;
   model/firmware kept). Scrubbing the shipped fixture again is a no-op, so a

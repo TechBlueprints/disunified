@@ -94,6 +94,11 @@ const (
 	errAccessDenied    = 8
 	errInvalidNetmask  = 9
 	errInvalidGateway  = 10
+	// errTokenOrder is undocumented: the switch returns 3 for a set whose
+	// identity block (TLVs 1-9) does not lead with the DHCP flag TLV 9. A set
+	// to any other settable TLV in any order is accepted, so 3 is the
+	// identity block's own refusal, not a credential or token failure.
+	errTokenOrder = 3
 )
 
 // rc4Key is the fixed obfuscation key TP-Link's utility uses. Public in

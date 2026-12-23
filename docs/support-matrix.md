@@ -158,7 +158,7 @@ The driver keeps one file on the host: `/var/lib/disunified/podman-slots.json`
 
 ---
 
-## `tplink-easysmart` — TP-Link TL-SG108E Easy Smart switch (read-only)
+## `tplink-easysmart` — TP-Link TL-SG108E Easy Smart switch (ports read-only)
 
 Write-up: [`drivers/tplink-easysmart.md`](drivers/tplink-easysmart.md). Fixture: [`fixtures/tplink-easysmart-1.1.2/`](fixtures/tplink-easysmart-1.1.2).
 
@@ -174,6 +174,8 @@ Write-up: [`drivers/tplink-easysmart.md`](drivers/tplink-easysmart.md). Fixture:
 |---|---|
 | TL-SG108E hardware 1.0, firmware 1.1.2 Build 20141017 Rel.50749: discovery, token/login, identity block (model, MAC, IP/mask/gateway, firmware, hardware, DHCP), port count, port settings, port statistics, PVID | fixture + `collector_test.go`; live read from saan 2026-12-23 |
 | Web UI is `501 Not implemented` on this firmware — the driver uses the native UDP protocol only | live probe 2026-12-23 |
+| Address write: the switch took `192.0.2.9/24` gw `192.0.2.1` from `ApplyAddress` (set replied error 0, identity read back the new address, the switch answered at `.9` within 10 s) | live 2026-12-23 |
+| The set's ordering rule: TLV 9 (DHCP) must lead the identity block; `4,5,6,9` and both `1..9` orders are refused with error 3, no-op sets to 17152/8192/4352/16640/4608 are accepted | live 2026-12-23 |
 
 ### Untested live — modelled, marked in the code — PRs welcome
 
@@ -182,13 +184,13 @@ Write-up: [`drivers/tplink-easysmart.md`](drivers/tplink-easysmart.md). Fixture:
 | ~~Adoption by a UniFi controller~~ **verified live 2026-12-23** | — | adopted on a 10.6.109 controller as model `US8` (`usw`): `inform` 404 → adopt → `system_cfg` → `adoption handshake complete -> CONNECTED`, the controller's device record gained `adopted: true` and an 8-entry `port_table`, port 8 at 1000 Mbps. No port or outlet writes. See [`drivers/tplink-easysmart.md`](drivers/tplink-easysmart.md) §4 |
 | Topology placement (`lldp_table`, `mac_table`) | not modelled: the Easy Smart protocol has no neighbour or MAC table | a protocol extension, then `devicemodel` fields |
 | Other hardware versions (V2–V6) | same protocol family, newer firmware | a capture per version under `fixtures/tplink-easysmart-<version>/`; run the collector test over both fixture dirs |
-| Control: port state/speed, VLANs, IGMP snooping, loop prevention, mirroring, LAG | the protocol sets each with a token | a capture of the utility's own write for each, the apply interface and the replay test |
+| Control: port state/speed, VLANs, IGMP snooping, loop prevention, mirroring, LAG | the protocol sets each with a token, and no-op sets to 17152/8192/4352/16640/4608 already return error 0, so the write path itself works | a capture of the utility's own write for each shape, the apply interface and the replay test |
 
 ### Known limits (by design; a PR would be a design change, open an issue first)
 
 | Limit | Why |
 |---|---|
-| Read-only, no capability claims | phase 1; no set path is written without a capture of the utility's own write |
+| Ports read-only, no capability claims | no port-shaped set is written without a capture of the utility's own write; only the address is written |
 | No LLDP, no STP, no MAC table | the switch offers none of them |
 | No `SpeedCaps` | the protocol has no capability query; a table would violate the "from the device" rule |
 | No byte counters, no link-change counts | the switch keeps packet counters only |

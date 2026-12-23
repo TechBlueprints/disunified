@@ -111,6 +111,8 @@ func errName(code int32) string {
 		return "invalid netmask"
 	case errInvalidGateway:
 		return "invalid gateway"
+	case errTokenOrder:
+		return "identity block refused (DHCP flag must lead the set)"
 	}
 	return "unknown error"
 }

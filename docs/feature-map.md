@@ -37,10 +37,11 @@ under mstpd ([`docs/drivers/proxmox.md`](drivers/proxmox.md) §4b). Both verifie
 10.6.106, 2026-09-19/20.
 
 **TP-Link is not a third column.** `tplink-easysmart`
-([`docs/drivers/tplink-easysmart.md`](drivers/tplink-easysmart.md)) is a read-only driver for a
-consumer Easy Smart switch and claims none of the apply side, so a column would be a wall of
-`n/a` that hides which rows it *does* fill. Its coverage, and every gap with the proof a PR
-would need, is [`docs/support-matrix.md`](support-matrix.md#tplink-easysmart--tp-link-tl-sg108e-easy-smart-switch-read-only).
+([`docs/drivers/tplink-easysmart.md`](drivers/tplink-easysmart.md)) is a driver for a
+consumer Easy Smart switch whose only write is the switch's own address; it claims none of the
+port apply side, so a column would be a wall of `n/a` that hides which rows it *does* fill. Its
+coverage, and every gap with the proof a PR would need, is
+[`docs/support-matrix.md`](support-matrix.md#tplink-easysmart--tp-link-tl-sg108e-easy-smart-switch-ports-read-only).
 Read from the tables above, it fills only device→controller rows:
 
 | Section | Rows it fills | Notes |

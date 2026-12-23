@@ -85,8 +85,9 @@ driver ignores it.
   from `link_status`; `AutoNeg` from `speed_cfg == 1`, else `AdminSpeed`;
   `Counters.TxPackets/TxErrors/RxPackets/RxErrors` from the four packet
   counters; `VLAN.NativeVLAN` from the PVID.
-- `Capabilities()` returns the zero value: no write interface is
-  implemented and no feature is claimed.
+- `Capabilities()` returns the zero value: no port-level write interface is
+  implemented and no feature is claimed. The one write the driver makes is
+  the switch's own address (`ApplyAddress`, §5).
 
 Not collected: serial (label-only), MAC table, LLDP (the switch has none),
 STP (none), link-change counts, byte counters (the switch keeps packet
@@ -117,11 +118,50 @@ protocol does not have.
 
 ## 4. Not modelled / limits
 
-- **Read-only.** Port enable/disable, speed, VLANs, IGMP snooping, loop
-  prevention, mirroring and LAG are all settable with a tokenised set, but
-  none is implemented here. The set path needs a capture of the utility's
-  own writes before it can be trusted; nothing is guessed.
+- **Ports are read-only.** Port enable/disable, speed, VLANs, IGMP snooping,
+  loop prevention, mirroring and LAG are all settable with a tokenised set,
+  but none is implemented here. Only the address is written (§5).
 - **No LLDP, no STP** — a UniFi controller shows the switch without
   neighbours and offers no spanning-tree or loop-protection controls.
 - **Uplink** is not marked (`UplinkHint` 0): the switch cannot say which
   port faces the upstream switch.
+- **No DNS** in an address write: the protocol's identity block (TLVs 1–9)
+  has no DNS field, so `AddressDesired.DNS` is ignored.
+
+## 5. The switch's own address
+
+`ApplyAddress` implements `devicemodel.AddressController`: the controller's
+IP Settings are written to the switch, so the address the controller shows is
+the address the switch has, and the switch keeps it across a power cycle
+(TLV 2304 saves it).
+
+The set is the vendor utility's: a fresh write token (TLV 2305) in the
+header, the credentials (TLVs 512/514, NUL-terminated — the utility sends the
+password on every change), then the fields, then the save flag. A set needs a
+token to be answered at all; one sent with no token or a spent one is
+discarded silently, and a duplicate of an accepted set is answered with
+error 3.
+
+**TLV 9 (the DHCP flag) must lead the identity block.** Verified on firmware
+1.1.2 Build 20141017:
+
+| Set | Result |
+|---|---|
+| `9,4,5,6` + save | error 0, the address lands |
+| `4,5,6,9`, `9,2,4,5,6`, `1..9` ascending, `1..9` descending | error 3 |
+| any single identity TLV (1–9) alone | error 3 or no reply |
+| no-op sets to 17152, 8192, 4352, 16640, 4608 | error 0 |
+
+That table is the whole point: framing, RC4, token, credentials and the
+header's length and flag fields are all confirmed correct by the rows that
+return 0, which leaves the identity block's ordering as the only variable.
+Error 3 is undocumented; it is the identity block's refusal, not a credential
+failure.
+
+The driver refuses a static address it cannot verify is on-link: every dial
+after the change is a unicast one, and the driver's own broadcast discovery
+would not save an address the bridge cannot route to. Such a refusal is
+`AddressDeclined`, so it is asked once rather than every cycle. A DHCP write
+is returned as changed with no lease confirmation — the address is confirmed
+by the next collect, and the loop logs that the bridge's own `url:` is now
+stale.
