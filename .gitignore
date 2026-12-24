@@ -19,6 +19,8 @@ config.local.*
 .idea/
 .vscode/
 *.swp
+__pycache__/
+*.pyc
 
 # runtime output
 /inform-log/
