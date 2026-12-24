@@ -306,3 +306,31 @@ func TestPortIndexOf(t *testing.T) {
 		}
 	}
 }
+
+// TestNamingKeepsGenericLabels: an undescribed port keeps the controller's
+// "Port N" rather than gaining the vendor interface name, and the vendor name
+// an earlier build wrote is still recognised as ours so the fix replaces it.
+func TestNamingKeepsGenericLabels(t *testing.T) {
+	d := &device{}
+	named := devicemodel.Port{Index: 5, IfName: "GE0/0/4", Description: "opnsense.got.com"}
+	if got := d.PortName(named); got != "opnsense.got.com" {
+		t.Errorf("described port name = %q", got)
+	}
+	bare := devicemodel.Port{Index: 8, IfName: "GE0/0/7"}
+	if got := d.PortName(bare); got != "Port 8" {
+		t.Errorf("undescribed port name = %q, want Port 8", got)
+	}
+	def := d.DefaultPortNames(bare)
+	var hasPort8, hasIfName bool
+	for _, n := range def {
+		switch n {
+		case "Port 8":
+			hasPort8 = true
+		case "GE0/0/7":
+			hasIfName = true
+		}
+	}
+	if !hasPort8 || !hasIfName {
+		t.Errorf("DefaultPortNames = %v, want both the generic label and the vendor name", def)
+	}
+}
