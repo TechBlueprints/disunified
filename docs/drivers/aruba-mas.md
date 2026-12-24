@@ -34,6 +34,7 @@ polls and is redialled when it drops.
     uplink_port: 5
     options:
       known_hosts: /etc/disunified/ssh/known_hosts   # default ~/.ssh/known_hosts
+      descriptions: "on"                              # correct from LLDP; default on
     control:
       ports: "off"
 ```
@@ -45,10 +46,12 @@ polls and is redialled when it drops.
 | `model` | `USWED72` (28 ports). `auto` cannot pick it — the driver reports no layout model code — so name it. |
 | `uplink_port` | The front-panel port index (1-28) the controller marks as the uplink. See §3. |
 | `options.known_hosts` | `known_hosts` file the switch's host key is verified against (default `~/.ssh/known_hosts`). Seed it with `ssh-keyscan -t rsa <switch>`. |
-| `control.ports` | Must be `"off"`: the driver implements no writes, so the controller is not offered any. |
+| `options.descriptions` | `"off"` keeps the driver out of the switch's configuration. On (the default) it rewrites a port's `description` when LLDP disagrees with it — see §5. |
+| `control.ports` | Must be `"off"`: the driver writes no port settings, so the controller is not offered any. Descriptions are the one thing it writes, and only from LLDP (§5). |
 
 The login user needs to be able to `enable`. The driver runs `no paging`
-after `enable`; that is the only non-`show` command it sends.
+after `enable`; beyond that it sends `show` commands and, only when a
+description needs correcting, one config-mode edit (§5).
 
 ## 2. What is read
 
@@ -124,9 +127,57 @@ gateway.
 - **No default gateway.** A switch with no `ip default-gateway` and no
   default route reports no gateway (ARP is still reported).
 - **Port settings are not written.** `control.ports: "off"` is required.
-  ArubaOS 7's CLI is not driven by this driver.
+  Descriptions are the sole exception, written from LLDP (§5).
 
-## 5. Run against the real switch
+## 5. Descriptions, and why the driver writes them
+
+The switch's own `description` is the source of truth for a port's name, and
+the UniFi view is read-only: nothing in the controller can rename a port. So
+the driver maintains the descriptions itself, comparing each port with the
+neighbour LLDP reports there and rewriting the description when the two
+disagree.
+
+A description **agrees** when it contains the neighbour's short name — the
+first label of its advertised system name — case-insensitively. An operator's
+annotation around that name therefore survives:
+
+| description | LLDP system name | result |
+|---|---|---|
+| `Drogon01 10GBE` | `drogon01.gravyflex.ca` | kept |
+| `crow.got.com` | `Crow` | kept |
+| `Drogon04 \| PP4` | `drogon04.gravyflex.ca` | kept |
+| `drogron02` | `drogon02.gravyflex.ca` | rewritten |
+| none (the generated `GE0/1/2`) | `drogon02.gravyflex.ca` | rewritten |
+
+A port with **no** LLDP neighbour is never touched: silence is not evidence
+that a description is wrong, and on a hand-managed switch the description is
+often the only record of what is plugged in. Nor does a repeated name mean
+staleness — a host with two NICs legitimately labels two ports.
+
+The write is a config-mode edit and a save, and happens only on an actual
+change:
+
+```
+configure terminal
+interface gigabitethernet "0/1/2"
+description "drogon02.gravyflex.ca"
+exit
+exit
+write memory
+```
+
+ArubaOS applies a description immediately but keeps it only after
+`write memory`. A failed write leaves the port as it was and stops the batch;
+the next poll retries.
+
+The corrected name must reach the controller in the same cycle, because the
+port's UniFi name is drawn from the description: the snapshot lists the
+rewritten ports (`Snapshot.Described`), the inform loop provisions again from
+it (`OnDescribed`), and the driver's `DefaultPortNames` offers the *replaced*
+description as a default name of its own — otherwise the provisioner would
+take the controller's stale override for an operator's label and keep it.
+
+## 6. Run against the real switch
 
 `disunified -collect-once -driver aruba-mas -device-ssh admin@<switch>` with
 the password in `DUI_DEVICE_PASS` prints the snapshot and the suggested model
@@ -139,7 +190,7 @@ accepts password auth only, asks for the password on `enable`, refuses an
 unknown command, drops the session (the driver redials once) and rejects both
 a wrong password and an unknown host key.
 
-## 6. Fixtures and tests
+## 7. Fixtures and tests
 
 `docs/fixtures/aruba-mas-7.4.1/` holds one file per command, named as
 `docs/adding-a-device.md` prescribes (spaces to `-`, `/` to `_`). The

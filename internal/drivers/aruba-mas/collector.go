@@ -3,8 +3,10 @@ package arubamas
 import (
 	"context"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TechBlueprints/disunified/internal/devicemodel"
@@ -35,9 +37,32 @@ var commands = []string{
 	"show running-config",
 }
 
-// collector turns one batch of CLI output into a snapshot.
+// collector turns one batch of CLI output into a snapshot, and corrects a
+// port's description from its LLDP neighbour when the two disagree (see
+// desc.go).
 type collector struct {
-	tr Transport
+	tr  Transport
+	Log *log.Logger
+	// Describe: correct a port's description from its LLDP neighbour. Off,
+	// the switch's configuration is reported as it stands.
+	Describe bool
+	// replaced is, per port index, the description this collector last
+	// rewrote (desc.go). The controller's override still carries it, so the
+	// namer offers it as a name of ours to replace. Collect writes it while
+	// a provision may read it, hence descMu.
+	descMu   sync.Mutex
+	replaced map[int]string
+}
+
+// replacedDescription is the description this collector rewrote for a port.
+func (c *collector) replacedDescription(idx int) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	c.descMu.Lock()
+	defer c.descMu.Unlock()
+	s, ok := c.replaced[idx]
+	return s, ok
 }
 
 // Collect runs every command and builds the snapshot.
@@ -53,7 +78,42 @@ func (c *collector) Collect(ctx context.Context) (*devicemodel.Snapshot, error) 
 	for i, cmd := range commands {
 		byCmd[cmd] = out[i]
 	}
-	return c.build(byCmd)
+	snap, changes, err := c.build(byCmd)
+	if err != nil {
+		return nil, err
+	}
+	c.reconcile(ctx, snap, changes)
+	return snap, nil
+}
+
+// reconcile writes the descriptions LLDP corrected and reports the new names
+// in this same snapshot, so the inform that follows carries them. A failed
+// write leaves the reported description as the switch still has it, and the
+// next poll asks again.
+func (c *collector) reconcile(ctx context.Context, snap *devicemodel.Snapshot, changes []descriptionChange) {
+	if len(changes) == 0 || !c.Describe {
+		return
+	}
+	written := c.applyDescriptions(ctx, changes)
+	if len(written) == 0 {
+		return
+	}
+	for i := range snap.Ports {
+		p := &snap.Ports[i]
+		desc, ok := written[p.IfName]
+		if !ok {
+			continue
+		}
+		p.Description = desc
+		p.Name = desc
+	}
+	// The controller's port names are its own; the layout signature the loop
+	// watches does not carry descriptions, so a rewrite is reported the way
+	// a lane write is, to make the loop provision again from this snapshot.
+	snap.Described = append(snap.Described[:0], writtenIndexes(snap, written)...)
+	if err := c.saveDescriptions(ctx); err != nil {
+		c.logf("[aruba-mas] save configuration after %d description writes: %v (retried next poll)", len(written), err)
+	}
 }
 
 // portIndexOf maps a CLI interface name to the controller's front-panel port
@@ -77,32 +137,32 @@ func portIndexOf(name string) int {
 	return 0
 }
 
-func (c *collector) build(byCmd map[string]string) (*devicemodel.Snapshot, error) {
+func (c *collector) build(byCmd map[string]string) (*devicemodel.Snapshot, []descriptionChange, error) {
 	ver, err := parseVersion(byCmd["show version"])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	inv := parseInventory(byCmd["show inventory"])
 	ifaces, err := parseInterfaces(byCmd["show interface"])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	status, err := parseInterfaceStatus(byCmd["show interface status"])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	vlans, err := parseVLANs(byCmd["show vlan"])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	trunks, err := parseTrunks(byCmd["show trunk"])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	optics := parseTransceivers(byCmd["show interface transceivers"])
 	lldp, err := parseLLDP(byCmd["show lldp neighbor"])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stp := parseSpanningTree(byCmd["show spanning-tree"])
 	addrs := parseIPInterfaces(byCmd["show ip interface brief"])
@@ -309,7 +369,18 @@ func (c *collector) build(byCmd map[string]string) (*devicemodel.Snapshot, error
 	sort.Ints(snap.VLANs)
 
 	snap.UplinkHint = firstLLDPUplink(snap.Ports)
-	return snap, nil
+	return snap, reconcileDescriptions(ifaces, lldp), nil
+}
+
+// writtenIndexes lists the ports whose description this poll rewrote.
+func writtenIndexes(snap *devicemodel.Snapshot, written map[string]string) []int {
+	out := make([]int, 0, len(written))
+	for _, p := range snap.Ports {
+		if _, ok := written[p.IfName]; ok {
+			out = append(out, p.Index)
+		}
+	}
+	return out
 }
 
 // portVLAN builds a port's VLAN view from the trunk table for a trunk, or

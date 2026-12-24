@@ -3,6 +3,7 @@ package arubamas
 import (
 	"context"
 	"fmt"
+	"log"
 	"net"
 	"strings"
 	"time"
@@ -18,9 +19,13 @@ import (
 // one `enable` asks for). ArubaOS 7 accepts password authentication only and
 // offers no exec channel, so the transport is a pty shell. Options:
 //
-//	known_hosts  the file the switch's host key is verified against
-//	             (default ~/.ssh/known_hosts; seed it with
-//	             ssh-keyscan -t rsa <switch>).
+//	known_hosts   the file the switch's host key is verified against
+//	              (default ~/.ssh/known_hosts; seed it with
+//	              ssh-keyscan -t rsa <switch>).
+//	descriptions  "off" leaves every port's description as the switch's
+//	              configuration has it; anything else (the default) keeps
+//	              each description in step with the port's LLDP neighbour
+//	              (see desc.go).
 //
 // The uplink is the config file's own `uplink_port:` key, shared with every
 // driver (cmd/disunified sets Identity.UplinkPort from it).
@@ -51,7 +56,8 @@ func (Driver) Open(ctx context.Context, cfg devicemodel.DriverConfig) (devicemod
 	if err != nil {
 		return nil, err
 	}
-	c := &collector{tr: ssh}
+	describe := strings.TrimSpace(cfg.Options["descriptions"]) != "off"
+	c := &collector{tr: ssh, Log: log.Default(), Describe: describe}
 	snap, err := c.Collect(ctx)
 	if err != nil {
 		ssh.Close()

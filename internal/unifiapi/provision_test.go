@@ -146,3 +146,55 @@ func TestProvisionNamesIsIdempotent(t *testing.T) {
 		t.Errorf("gets = %d, want 2", gets)
 	}
 }
+
+// A port whose description the driver rewrote from LLDP: the controller's
+// override still holds the old text. Because the driver offers that old text
+// as one of the port's default names, the provisioner replaces it instead of
+// mistaking it for an operator's label and leaving the UI on the stale name.
+func TestProvisionReplacesARewrittenDescription(t *testing.T) {
+	put := make(chan map[string]any, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/login":
+			http.SetCookie(w, &http.Cookie{Name: "unifises", Value: "s"})
+			io.WriteString(w, `{"meta":{"rc":"ok"},"data":[]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/s/default/stat/device":
+			io.WriteString(w, `{"meta":{"rc":"ok"},"data":[{
+				"_id":"d1","mac":"02:00:00:00:00:01","name":"nettles","model":"USWED72",
+				"port_table":[{"port_idx":27,"name":"host-29"}],
+				"port_overrides":[{"port_idx":27,"name":"host-23"}]}]}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/s/default/rest/device/d1":
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			put <- body
+			io.WriteString(w, `{"meta":{"rc":"ok"},"data":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// The driver rewrote port 27's description host-23 -> host-29, so host-23
+	// is the bridge's own text, not the operator's.
+	snap := &devicemodel.Snapshot{System: devicemodel.System{Model: "ArubaS2500-24P"}, Ports: []devicemodel.Port{
+		{Index: 27, IfName: "GE0/1/2", Present: true, Description: "host-29"},
+	}}
+	c := NewSession(srv.URL, "u", "p", "default", false)
+	res, err := c.Provision(context.Background(), "02:00:00:00:00:01", snap,
+		arubaNamer{}, nil, func(idx int, name string) bool {
+			return name == "host-23" || name == "Port 27"
+		}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RenamedPorts != 1 {
+		t.Fatalf("RenamedPorts = %d, want 1", res.RenamedPorts)
+	}
+	body := <-put
+	for _, raw := range body["port_overrides"].([]any) {
+		o := raw.(map[string]any)
+		if int(o["port_idx"].(float64)) == 27 && o["name"] != "host-29" {
+			t.Errorf("port 27 override = %q, want host-29", o["name"])
+		}
+	}
+}

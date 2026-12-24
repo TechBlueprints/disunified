@@ -34,5 +34,12 @@ func (d *device) PortName(p devicemodel.Port) string {
 // build wrote there, so this fix can replace it.
 func (d *device) DefaultPortNames(p devicemodel.Port) []string {
 	out := devicemodel.DefaultNamer{}.DefaultPortNames(p)
-	return append(out, fmt.Sprintf("Port %d", p.Index), p.IfName)
+	out = append(out, fmt.Sprintf("Port %d", p.Index), p.IfName)
+	// A description this driver rewrote from LLDP: the controller's override
+	// still holds the old text, and it is the bridge's to replace, not the
+	// operator's to keep.
+	if old, ok := d.c.replacedDescription(p.Index); ok && old != "" {
+		out = append(out, old)
+	}
+	return out
 }

@@ -27,11 +27,13 @@ type fakeSwitch struct {
 	password string
 	// closeAfter makes the server close the session once, after that many
 	// commands, so the redial path is exercised.
-	closeAfter int
-	mu         sync.Mutex
-	commands   []string
-	enables    int
-	knownHosts string
+	closeAfter   int
+	mu           sync.Mutex
+	commands     []string
+	descriptions map[string]string
+	saves        int
+	enables      int
+	knownHosts   string
 }
 
 func newFakeSwitch(t *testing.T, password string) *fakeSwitch {
@@ -57,7 +59,7 @@ func newFakeSwitch(t *testing.T, password string) *fakeSwitch {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeSwitch{ln: ln, password: password}
+	f := &fakeSwitch{ln: ln, password: password, descriptions: map[string]string{}}
 	// known_hosts for the client, in OpenSSH's format.
 	kh := filepath.Join(t.TempDir(), "known_hosts")
 	line := knownhosts.Line([]string{ln.Addr().String()}, signer.PublicKey())
@@ -109,6 +111,8 @@ func (f *fakeSwitch) shell(t *testing.T, ch ssh.Channel) {
 	write("\r\nArubaOS (MODEL: ArubaS2500-24P), Version 7.4.1.10\r\n\r\n")
 	write("(switch) > ")
 	enabled := false
+	inConfig := false
+	inIface := ""
 	r := bufio.NewReader(ch)
 	for {
 		line, err := r.ReadString('\n')
@@ -150,6 +154,33 @@ func (f *fakeSwitch) shell(t *testing.T, ch ssh.Channel) {
 			write("show version\r\nArubaOS (MODEL: ArubaS2500-24P), Version 7.4.1.10\r\nSwitch uptime is 1 day\r\n(switch) # ")
 		case strings.HasPrefix(cmd, "show hostname"):
 			write("show hostname\r\nHostname is switch\r\n(switch) # ")
+		case cmd == "configure terminal":
+			if !enabled {
+				write("% Invalid input detected at '^' marker.\r\n(switch) > ")
+				continue
+			}
+			inConfig = true
+			write("configure terminal\r\nEnter Configuration commands, one per line. End with CNTL/Z\r\n(switch) (config) # ")
+		case inConfig && strings.HasPrefix(cmd, "interface gigabitethernet "):
+			iface := strings.Trim(cmd[len("interface gigabitethernet "):], `"`)
+			inIface = iface
+			write(`(switch) (gigabitethernet "` + iface + `") # `)
+		case inIface != "" && strings.HasPrefix(cmd, "description "):
+			f.mu.Lock()
+			f.descriptions[inIface] = strings.Trim(cmd[len("description "):], `"`)
+			f.mu.Unlock()
+			write(`(switch) (gigabitethernet "` + inIface + `") # `)
+		case inIface != "" && cmd == "exit":
+			inIface = ""
+			write("(switch) (config) # ")
+		case inConfig && cmd == "exit":
+			inConfig = false
+			write("(switch) # ")
+		case cmd == "write memory":
+			f.mu.Lock()
+			f.saves++
+			f.mu.Unlock()
+			write("write memory\r\nSaving Configuration...\r\n\r\nConfiguration Saved.\r\n(switch) # ")
 		case cmd == "exit":
 			return
 		default:
@@ -274,5 +305,35 @@ func TestFixtureTransportNames(t *testing.T) {
 	}
 	if got := fixtureName("show ip interface brief"); got != "show-ip-interface-brief.txt" {
 		t.Errorf("fixtureName = %q", got)
+	}
+}
+
+// SetDescription enters config mode, edits one interface and leaves exec
+// mode as it found it, so the next poll's `show` commands still run.
+func TestSSHSetDescription(t *testing.T) {
+	f := newFakeSwitch(t, "secret")
+	s := dialFake(t, f)
+	defer s.Close()
+	if err := s.SetDescription(context.Background(), "GE0/1/2", "drogon02.gravyflex.ca"); err != nil {
+		t.Fatalf("SetDescription: %v", err)
+	}
+	f.mu.Lock()
+	got := f.descriptions["0/1/2"]
+	f.mu.Unlock()
+	if got != "drogon02.gravyflex.ca" {
+		t.Errorf("description = %q", got)
+	}
+	if err := s.SaveConfig(context.Background()); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	f.mu.Lock()
+	saves := f.saves
+	f.mu.Unlock()
+	if saves != 1 {
+		t.Errorf("saves = %d, want 1", saves)
+	}
+	// Back in exec mode: the poll's commands work.
+	if _, err := s.Run(context.Background(), []string{"show version"}); err != nil {
+		t.Fatalf("Run after a write: %v", err)
 	}
 }

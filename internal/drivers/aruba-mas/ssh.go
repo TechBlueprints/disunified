@@ -404,3 +404,75 @@ func (p *promptReader) findPrompt() (int, int, bool) {
 	}
 	return 0, 0, false
 }
+
+// SetDescription writes one interface's description. The write is the
+// switch's own configuration command, so it runs in config mode, one
+// interface at a time:
+//
+//	configure terminal
+//	interface gigabitethernet "0/1/2"
+//	description "drogon02.gravyflex.ca"
+//	exit
+//	exit
+//
+// ArubaOS applies the description at once but keeps it only after
+// `write memory` (SaveConfig); until then a reload drops it.
+func (t *SSH) SetDescription(ctx context.Context, ifName, desc string) error {
+	slot, ok := configSlot(ifName)
+	if !ok {
+		return fmt.Errorf("aruba-mas: %q is not a front-panel interface", ifName)
+	}
+	if strings.ContainsAny(desc, "\"\r\n") {
+		return fmt.Errorf("aruba-mas: description %q has a quote or newline", desc)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.session == nil {
+		if err := t.connect(ctx); err != nil {
+			return err
+		}
+	}
+	stmts := []string{
+		"configure terminal",
+		"interface gigabitethernet " + slot,
+		`description "` + desc + `"`,
+		"exit",
+		"exit",
+	}
+	for _, s := range stmts {
+		if _, err := t.command(ctx, s); err != nil {
+			// Where the edit stopped is unknown — the pty may be in config
+			// mode, an interface sub-mode, or gone. Drop the session: the
+			// next poll dials a fresh one in exec mode.
+			t.drop()
+			return err
+		}
+	}
+	return nil
+}
+
+// SaveConfig writes the running configuration to the startup configuration.
+func (t *SSH) SaveConfig(ctx context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.session == nil {
+		if err := t.connect(ctx); err != nil {
+			return err
+		}
+	}
+	if _, err := t.command(ctx, "write memory"); err != nil {
+		t.drop()
+		return err
+	}
+	return nil
+}
+
+// configSlot turns GE0/1/2 into the quoted slot form the config parser
+// expects: `"0/1/2"`.
+func configSlot(ifName string) (string, bool) {
+	rest, ok := strings.CutPrefix(ifName, "GE")
+	if !ok || !rePortHeader.MatchString(ifName) {
+		return "", false
+	}
+	return `"` + rest + `"`, true
+}

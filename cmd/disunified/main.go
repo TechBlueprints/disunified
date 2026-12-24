@@ -918,6 +918,14 @@ func runOne(ctx context.Context, o options) error {
 				layoutChanged(snap)
 			}
 		},
+		// A description the driver rewrote from LLDP changes the port's
+		// name; provisioning from this snapshot carries it to the
+		// controller's override now rather than at the next layout change.
+		OnDescribed: func(snap *devicemodel.Snapshot) {
+			if provision != nil {
+				provision(snap)
+			}
+		},
 		OnConnected: func(snap *devicemodel.Snapshot) {
 			// An automatic lane switch takes its lanes over before it is
 			// seeded and before its first push is planned.
