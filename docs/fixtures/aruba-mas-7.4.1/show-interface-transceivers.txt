@@ -1,0 +1,38 @@
+
+GE0/1/0
+-------
+Vendor Name                                : OEM            
+Vendor Serial Number                       : SSJ00000000000 
+Vendor Part Number                         : SFP-10G-SR
+Aruba Certified                            : NO
+Cable Type                                 : 10GBASE-SR
+Connector Type                             : LC
+Wave Length                                : 850 nm
+
+
+GE0/1/1
+-------
+Vendor Name                                : OEM            
+Vendor Serial Number                       : SSJ00000000000 
+Vendor Part Number                         : SFP-10G-SR
+Aruba Certified                            : NO
+Cable Type                                 : 10GBASE-SR
+Connector Type                             : LC
+Wave Length                                : 850 nm
+
+
+GE0/1/2
+-------
+Vendor Name                                : OEM            
+Vendor Serial Number                       : SSJ00000000000 
+Vendor Part Number                         : SFP-10G-SR
+Aruba Certified                            : NO
+Cable Type                                 : 10GBASE-SR
+Connector Type                             : LC
+Wave Length                                : 850 nm
+
+
+GE0/1/3
+-------
+Transceiver not present
+

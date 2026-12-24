@@ -1,0 +1,839 @@
+
+GE0/0/0
+-------
+GE0/0/0 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-9               , Address is 02:00:00:04:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (1 Gbps)
+Interface index: 1
+MTU 1514 bytes
+Link flaps: 4
+Flags: Trunk, Trusted
+Link status last changed: 	2w2d 11:11:20 ago
+Last update of counters: 	0d 00:00:07 ago
+Last clearing of counters: 	4w2d 23:18:23 ago
+Statistics:
+    Received 550541 frames, 126865688 octets
+    0 pps, 0 bps
+    507579 unicast, 40154 multicast, 2808 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 19601466 frames, 3652894093 octets
+    13 pps, 11.453 Kbps
+    558163 unicast, 12433462 multicast, 6609841 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, non-standard PD
+
+
+GE0/0/1
+-------
+GE0/0/1 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-10               , Address is 02:00:00:05:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (1 Gbps)
+Interface index: 2
+MTU 1514 bytes
+Link flaps: 34
+Flags: Trunk, Trusted
+Link status last changed: 	1w6d 04:54:42 ago
+Last update of counters: 	0d 00:00:07 ago
+Last clearing of counters: 	4w2d 23:18:23 ago
+Statistics:
+    Received 9895456145 frames, 13476857728406 octets
+    758 pps, 2.045 Mbps
+    9895096628 unicast, 283634 multicast, 75883 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 5328330408 frames, 5303297130134 octets
+    1.813 Kpps, 18.642 Mbps
+    5309615865 unicast, 12183968 multicast, 6530575 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/2
+-------
+GE0/0/2 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-11              , Address is 02:00:00:06:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (1 Gbps)
+Interface index: 3
+MTU 1514 bytes
+Link flaps: 0
+Flags: Trunk, Trusted
+Link status last changed: 	4w2d 23:18:20 ago
+Last update of counters: 	0d 00:00:07 ago
+Last clearing of counters: 	4w2d 23:18:23 ago
+Statistics:
+    Received 6851138170 frames, 8563203690680 octets
+    1.108 Kpps, 9.841 Mbps
+    6850870495 unicast, 180387 multicast, 87288 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 5949093815 frames, 6587457615646 octets
+    616 pps, 2.103 Mbps
+    5930184607 unicast, 12382859 multicast, 6526349 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, non-standard PD
+
+
+GE0/0/3
+-------
+GE0/0/3 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-12        , Address is 02:00:00:07:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (100 Mbps)
+Interface index: 4
+MTU 1514 bytes
+Link flaps: 0
+Flags: Trunk, Trusted
+Link status last changed: 	4w2d 23:17:56 ago
+Last update of counters: 	0d 00:00:07 ago
+Last clearing of counters: 	4w2d 23:18:23 ago
+Statistics:
+    Received 3 frames, 628 octets
+    0 pps, 0 bps
+    0 unicast, 3 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 19261948 frames, 3616807519 octets
+    13 pps, 11.453 Kbps
+    174426 unicast, 12473917 multicast, 6613605 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/4
+-------
+GE0/0/4 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-13         , Address is 02:00:00:08:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (1 Gbps)
+Interface index: 5
+MTU 1514 bytes
+Link flaps: 8
+Flags: Trunk, Trusted
+Link status last changed: 	1w4d 23:19:55 ago
+Last update of counters: 	0d 00:00:07 ago
+Last clearing of counters: 	4w2d 23:18:23 ago
+Statistics:
+    Received 3868873645 frames, 4575685542829 octets
+    1.114 Kpps, 7.461 Mbps
+    3866575029 unicast, 136277 multicast, 2162339 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 1955580000 frames, 1377388532639 octets
+    1.201 Kpps, 8.635 Mbps
+    1938982601 unicast, 12289302 multicast, 4308097 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, non-standard PD
+
+
+GE0/0/5
+-------
+GE0/0/5 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-14     , Address is 02:00:00:09:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (1 Gbps)
+Interface index: 6
+MTU 1514 bytes
+Link flaps: 2
+Flags: Trunk, Trusted
+Link status last changed: 	4w2d 23:17:18 ago
+Last update of counters: 	0d 00:00:07 ago
+Last clearing of counters: 	4w2d 23:18:23 ago
+Statistics:
+    Received 697374288 frames, 305482191364 octets
+    525 pps, 3.114 Mbps
+    690277500 unicast, 5491880 multicast, 1604908 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 1290839262 frames, 1239643233728 octets
+    389 pps, 1.058 Mbps
+    1279240663 unicast, 7023324 multicast, 4575275 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: On, Power consumption: 4000 mW
+PSE port status: On
+
+
+GE0/0/6
+-------
+GE0/0/6 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-15      , Address is 02:00:00:0a:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (100 Mbps)
+Interface index: 7
+MTU 1514 bytes
+Link flaps: 8
+Flags: Trunk, Trusted
+Link status last changed: 	0d 04:43:51 ago
+Last update of counters: 	0d 00:00:07 ago
+Last clearing of counters: 	4w2d 23:18:23 ago
+Statistics:
+    Received 863149286 frames, 729457589291 octets
+    190 pps, 1.477 Mbps
+    858736990 unicast, 3732547 multicast, 679749 broadcast
+    0 runts, 0 giants, 0 throttles
+    424806 error octets, 150 CRC frames
+    Transmitted 984808166 frames, 728384834608 octets
+    125 pps, 307.435 Kbps
+    970182215 unicast, 9088787 multicast, 5537164 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: On, Power consumption: 5400 mW
+PSE port status: On
+
+
+GE0/0/7
+-------
+GE0/0/7 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is GE0/0/7, Address is 02:00:00:0b:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Auto negotiation in progress
+Interface index: 8
+MTU 1514 bytes
+Link flaps: 0
+Flags: Access, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/8
+-------
+GE0/0/8 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-16              , Address is 02:00:00:0c:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (1 Gbps)
+Interface index: 9
+MTU 1514 bytes
+Link flaps: 0
+Flags: Trunk, Trusted
+Link status last changed: 	4w2d 23:18:18 ago
+Last update of counters: 	0d 00:00:06 ago
+Last clearing of counters: 	4w2d 23:18:23 ago
+Statistics:
+    Received 427616756 frames, 264920692848 octets
+    69 pps, 95.421 Kbps
+    426537105 unicast, 90949 multicast, 988702 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 390785172 frames, 163393838168 octets
+    105 pps, 196.380 Kbps
+    373898785 unicast, 12202642 multicast, 4683745 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, non-standard PD
+
+
+GE0/0/9
+-------
+GE0/0/9 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is GE0/0/9, Address is 02:00:00:0d:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Auto negotiation in progress
+Interface index: 10
+MTU 1514 bytes
+Link flaps: 0
+Flags: Trunk, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/10
+--------
+GE0/0/10 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-17             , Address is 02:00:00:0e:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (1 Gbps)
+Interface index: 11
+MTU 1514 bytes
+Link flaps: 4
+Flags: Access, Trusted
+Link status last changed: 	4w1d 06:48:16 ago
+Last update of counters: 	0d 00:00:07 ago
+Last clearing of counters: 	4w2d 23:18:24 ago
+Statistics:
+    Received 1489425995 frames, 493665340595 octets
+    3 pps, 3.001 Kbps
+    1488070146 unicast, 173848 multicast, 1182001 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 6836600780 frames, 10221092509035 octets
+    22 pps, 24.700 Kbps
+    6822249384 unicast, 11973141 multicast, 2378255 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, non-standard PD
+
+
+GE0/0/11
+--------
+GE0/0/11 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-18           , Address is 02:00:00:0f:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (100 Mbps)
+Interface index: 12
+MTU 1514 bytes
+Link flaps: 0
+Flags: Access, Trusted
+Link status last changed: 	4w2d 23:17:51 ago
+Last update of counters: 	0d 00:00:07 ago
+Last clearing of counters: 	4w2d 23:18:24 ago
+Statistics:
+    Received 2177309 frames, 333322997 octets
+    4 pps, 5.275 Kbps
+    1618458 unicast, 558795 multicast, 56 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 16915468 frames, 3360022407 octets
+    17 pps, 19.152 Kbps
+    1804898 unicast, 11550420 multicast, 3560150 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: On, Power consumption: 1600 mW
+PSE port status: On
+
+
+GE0/0/12
+--------
+GE0/0/12 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-19, Address is 02:00:00:10:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (1 Gbps)
+Interface index: 13
+MTU 1514 bytes
+Link flaps: 10
+Flags: Trunk, Trusted
+Link status last changed: 	0d 00:49:11 ago
+Last update of counters: 	0d 00:00:07 ago
+Last clearing of counters: 	4w2d 23:18:24 ago
+Statistics:
+    Received 618093051 frames, 768543180035 octets
+    635 pps, 7.006 Mbps
+    617817591 unicast, 197237 multicast, 78223 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 291846967 frames, 23947087821 octets
+    188 pps, 123.001 Kbps
+    273149970 unicast, 12316774 multicast, 6380223 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: On, Power consumption: 3600 mW
+PSE port status: On
+
+
+GE0/0/13
+--------
+GE0/0/13 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is GE0/0/13, Address is 02:00:00:11:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Auto negotiation in progress
+Interface index: 14
+MTU 1514 bytes
+Link flaps: 0
+Flags: Access, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/14
+--------
+GE0/0/14 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is GE0/0/14, Address is 02:00:00:12:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Auto negotiation in progress
+Interface index: 15
+MTU 1514 bytes
+Link flaps: 0
+Flags: Access, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/15
+--------
+GE0/0/15 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is GE0/0/15, Address is 02:00:00:13:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Auto negotiation in progress
+Interface index: 16
+MTU 1514 bytes
+Link flaps: 0
+Flags: Access, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/16
+--------
+GE0/0/16 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is GE0/0/16, Address is 02:00:00:14:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Auto negotiation in progress
+Interface index: 17
+MTU 1514 bytes
+Link flaps: 0
+Flags: Access, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/17
+--------
+GE0/0/17 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is GE0/0/17, Address is 02:00:00:15:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (1 Gbps)
+Interface index: 18
+MTU 1514 bytes
+Link flaps: 8
+Flags: Access, Trusted
+Link status last changed: 	0d 04:42:26 ago
+Last update of counters: 	0d 00:00:06 ago
+Last clearing of counters: 	4w2d 23:18:24 ago
+Statistics:
+    Received 8485 frames, 1246948 octets
+    0 pps, 0 bps
+    969 unicast, 0 multicast, 7516 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 294412 frames, 63419026 octets
+    21 pps, 23.188 Kbps
+    20266 unicast, 204199 multicast, 69947 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/18
+--------
+GE0/0/18 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is GE0/0/18, Address is 02:00:00:16:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Auto negotiation in progress
+Interface index: 19
+MTU 1514 bytes
+Link flaps: 0
+Flags: Access, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/19
+--------
+GE0/0/19 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is GE0/0/19, Address is 02:00:00:17:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Auto negotiation in progress
+Interface index: 20
+MTU 1514 bytes
+Link flaps: 0
+Flags: Access, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/20
+--------
+GE0/0/20 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is GE0/0/20, Address is 02:00:00:18:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Auto negotiation in progress
+Interface index: 21
+MTU 1514 bytes
+Link flaps: 0
+Flags: Access, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/21
+--------
+GE0/0/21 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-20       , Address is 02:00:00:19:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Negotiated: duplex (Full), Speed (1 Gbps)
+Interface index: 22
+MTU 1514 bytes
+Link flaps: 0
+Flags: Trunk, Trusted
+Link status last changed: 	4w2d 23:18:20 ago
+Last update of counters: 	0d 00:00:06 ago
+Last clearing of counters: 	4w2d 23:18:24 ago
+Statistics:
+    Received 1460587020 frames, 1157937810911 octets
+    692 pps, 4.741 Mbps
+    1459916115 unicast, 383088 multicast, 287817 broadcast
+    0 runts, 5 giants, 0 throttles
+    7610 error octets, 0 CRC frames
+    Transmitted 1348094380 frames, 1033936103564 octets
+    592 pps, 3.384 Mbps
+    1329677292 unicast, 12091175 multicast, 6325913 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/22
+--------
+GE0/0/22 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is GE0/0/22, Address is 02:00:00:1a:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Auto negotiation in progress
+Interface index: 23
+MTU 1514 bytes
+Link flaps: 0
+Flags: Access, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/0/23
+--------
+GE0/0/23 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is host-21     , Address is 02:00:00:1b:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
+Auto negotiation in progress
+Interface index: 24
+MTU 1514 bytes
+Link flaps: 0
+Flags: Trunk, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+PoE Information:
+Administratively Enable, Port status: Off, Power consumption: 0 mW
+PSE port status: Off, PD detection in progress
+
+
+GE0/1/0
+-------
+GE0/1/0 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-22   , Address is 02:00:00:1c:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Full), Speed (10 Gbps), FC (Off), Autoneg (Off)
+Interface index: 129
+MTU 9000 bytes
+Link flaps: 34
+Flags: Trunk, Trusted
+Link status last changed: 	1w6d 04:54:28 ago
+Last update of counters: 	0d 00:00:05 ago
+Last clearing of counters: 	4w2d 23:18:24 ago
+Statistics:
+    Received 4894286133 frames, 6199162949111 octets
+    0 pps, 0 bps
+    4893915392 unicast, 230212 multicast, 140529 broadcast
+    0 runts, 0 giants, 1078 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 3381929221 frames, 3414621314091 octets
+    2 pps, 1.775 Kbps
+    3363226931 unicast, 12238008 multicast, 6464282 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+Interface is not PoE capable
+
+
+GE0/1/1
+-------
+GE0/1/1 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is host-23       , Address is 02:00:00:1d:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Full), Speed (10 Gbps), FC (Off), Autoneg (Off)
+Interface index: 130
+MTU 1514 bytes
+Link flaps: 0
+Flags: Trunk, Trusted
+Link status last changed: 	4w2d 23:18:14 ago
+Last update of counters: 	0d 00:00:05 ago
+Last clearing of counters: 	4w2d 23:18:24 ago
+Statistics:
+    Received 308124972 frames, 84442039284 octets
+    45 pps, 58.953 Kbps
+    308041207 unicast, 46496 multicast, 37269 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 310917121 frames, 82530437561 octets
+    48 pps, 68.473 Kbps
+    291912998 unicast, 12427751 multicast, 6576372 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+Interface is not PoE capable
+
+
+GE0/1/2
+-------
+GE0/1/2 is administratively Up, Link is Up, Line protocol is Up 
+Hardware is Gigabit Ethernet, Interface is GE0/1/2, Address is 02:00:00:1e:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (Full), Speed (10 Gbps), FC (Off), Autoneg (Off)
+Interface index: 131
+MTU 1514 bytes
+Link flaps: 2
+Flags: Trunk, Trusted
+Link status last changed: 	2w2d 11:11:18 ago
+Last update of counters: 	0d 00:00:05 ago
+Last clearing of counters: 	4w2d 23:18:24 ago
+Statistics:
+    Received 3342682864 frames, 2170426119443 octets
+    211 pps, 518.889 Kbps
+    3342286770 unicast, 246333 multicast, 149761 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 6834970917 frames, 8648416189853 octets
+    264 pps, 1.396 Mbps
+    6816280433 unicast, 12227595 multicast, 6462889 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+Interface is not PoE capable
+
+
+GE0/1/3
+-------
+GE0/1/3 is administratively Up, Link is Down, Line protocol is Down 
+Hardware is Gigabit Ethernet, Interface is GE0/1/3, Address is 02:00:00:1f:00:00
+Encapsulation ARPA, Loopback not set
+Configured: duplex (N/A), Speed (N/A), FC (Off), Autoneg (Off)
+Interface index: 132
+MTU 1514 bytes
+Link flaps: 0
+Flags: Trunk, Trusted
+Link status last changed: 	0d 00:00:00 ago
+Last update of counters: 	0d 00:00:00 ago
+Last clearing of counters: 	0d 00:00:00 ago
+Statistics:
+    Received 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 runts, 0 giants, 0 throttles
+    0 error octets, 0 CRC frames
+    Transmitted 0 frames, 0 octets
+    0 pps, 0 bps
+    0 unicast, 0 multicast, 0 broadcast
+    0 throttles, 0 errors octets, 0 deferred
+    0 collisions, 0 late collisions
+Interface is not PoE capable
+
+
+MGMT
+----
+MGMT is administratively Up, Link is Down, Line protocol is Down
+Hardware is Ethernet, Address is 02:00:00:02:00:00
+Description: MGMT
+IP address not configured
+Global Unicast address(es) :
+IPV6 link-local address is fe80::20b:86ff:fea3:c880
+Interface index: 151006040
+

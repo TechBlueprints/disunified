@@ -141,6 +141,17 @@ devices:                             # "switches:" is still accepted (the pre-re
     control:
       outlets: "3,4"                 # the switched groups (rows 3-4); the main groups (1-2) are refused regardless
 
+  - name: aruba-1                    # an Aruba S2500 on ArubaOS 7.4 (docs/drivers/aruba-mas.md)
+    driver: aruba-mas                # one pty SSH shell per poll, show commands only; read-only
+    ssh: admin@192.0.2.12            # the login user; ArubaOS 7 accepts password auth only
+    password_env: ARUBA_PASSWORD     # the login password, which `enable` asks for again
+    model: USWED72                   # 24 GE PoE + 4 SFP+ = 28 ports
+    uplink_port: 5                   # the front-panel port the controller marks as the uplink (GE0/0/4 faces the gateway here)
+    options:
+      known_hosts: /etc/disunified/ssh/known_hosts   # the switch's ssh-rsa key is verified against this (default ~/.ssh/known_hosts)
+    control:
+      ports: "off"                   # ArubaOS 7's CLI writes are not implemented: report only
+
   - name: sonic-1                    # a community SONiC switch (docs/drivers/sonic.md)
     driver: sonic                    # Redis tables read through swsscommon, one SSH exec per poll; writes via `config`
     ssh: admin@192.0.2.10            # the login user (passwordless sudo) and the switch's in-band address

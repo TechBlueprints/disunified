@@ -1,0 +1,34 @@
+
+Port      Status  Voltage(mV)  Current(mA)  Power (mW)  Hardware Status
+----      ------  -----------  -----------  ----------  ---------------
+GE0/0/0   Off     N/A          N/A          N/A         Detection in progress
+GE0/0/1   Off     N/A          N/A          N/A         Non-standard device
+GE0/0/2   Off     N/A          N/A          N/A         Detection in progress
+GE0/0/3   Off     N/A          N/A          N/A         Non-standard device
+GE0/0/4   Off     N/A          N/A          N/A         Detection in progress
+GE0/0/5   On      56000        67           3500        On
+GE0/0/6   On      55900        99           5900        On
+GE0/0/7   Off     N/A          N/A          N/A         Detection in progress
+GE0/0/8   Off     N/A          N/A          N/A         Detection in progress
+GE0/0/9   Off     N/A          N/A          N/A         Detection in progress
+GE0/0/10  Off     N/A          N/A          N/A         Detection in progress
+GE0/0/11  On      56000        30           1700        On
+GE0/0/12  On      56100        67           3700        On
+GE0/0/13  Off     N/A          N/A          N/A         Detection in progress
+GE0/0/14  Off     N/A          N/A          N/A         Detection in progress
+GE0/0/15  Off     N/A          N/A          N/A         Detection in progress
+GE0/0/16  Off     N/A          N/A          N/A         Detection in progress
+GE0/0/17  Off     N/A          N/A          N/A         Non-standard device
+GE0/0/18  Off     N/A          N/A          N/A         Detection in progress
+GE0/0/19  Off     N/A          N/A          N/A         Detection in progress
+
+
+Port      Status  Voltage(mV)  Current(mA)  Power (mW)  Hardware Status
+----      ------  -----------  -----------  ----------  ---------------
+GE0/0/20  Off     N/A          N/A          N/A         Detection in progress
+GE0/0/21  Off     N/A          N/A          N/A         Non-standard device
+GE0/0/22  Off     N/A          N/A          N/A         Detection in progress
+GE0/0/23  Off     N/A          N/A          N/A         Detection in progress
+
+Total Power Usage: 14800 (mW)
+

@@ -1,0 +1,46 @@
+
+Show Inventory
+--------------
+                              
+                              
+System Card Slot              : 0
+SC Serial #                   : SSJ000000 (Date: 11/24/13)
+SC Model Name                 : ArubaS2500-24P
+Mgmt Port HW MAC Addr         : 02:00:00:01:00:00
+HW MAC Addr                   : 02:00:00:02:00:00 to 02:00:00:03:00:00
+CPLD Version                  : Rev: 2.4 (0x2.4)
+PoE Firmware Version          : 4.1.5 (Build: 1)
+CPU Assembly #                : 2010152C (Rev: 06.00)
+CPU Serial #                  : SSJ0000000 (Date: 11/23/13)
+Power Supply                  : Present (580W)
+                              : 12V System Voltage Ok
+                              : 56V PoE Voltage Ok
+Power Supply Serial #         : SSJ000000000
+Power Supply Model No         : 2510064
+Power Supply Vendor Model No  : IPSN-580APA1 (Rev: 48.48)
+Console Card Assembly #       : 2010111C (Rev: 01.00)
+Console Card Serial #         : SSJ0000000 (Date: 11/24/13)
+PoE Card Assembly #           : 2010108C (Rev: 01.00)
+PoE Card Serial #             : SSJ0000000 (Date: 11/24/13)
+System Temperature            : CPU Temp                : 56  C
+                              : DPE Temp                : 57  C
+                              : DDR Temp                : 46  C
+                              : PSU Temp0               : 44  C
+                              : PSU Temp1               : 47  C
+                              : Exhaust Temp            : 51  C
+                              : Mid Temp                : 51  C
+                              : Ambient Temp            : 43  C
+                              : Console Card Temp       : 33  C
+System Voltages               : 3300mV Sense            : 3360.0 mV
+                              : 2500mV Sense            : 2512.0 mV
+                              : 1800mV Sense            : 1824.0 mV
+                              : 1000mV Sense            : 994.0 mV
+                              : 900mV CPU               : 922.0 mV
+                              : 1200mV Sense            : 1216.0 mV
+                              : 5000mV 5VDD             : 5070.0 mV
+                              : 5000mV 5VSB             : 5022.0 mV
+System Fan Tachometers        : Power Supply Fan 0      : 4703  RPM (Low Speed)
+                              : Power Supply Fan 1      : 4804  RPM (Low Speed)
+                              : FAN 0                   : 4945  RPM (Low Speed)
+                              : FAN 1                   : 4909  RPM (Low Speed)
+
