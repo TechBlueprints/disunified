@@ -216,8 +216,18 @@ func (c *collector) build(byCmd map[string]string) (*devicemodel.Snapshot, error
 			continue
 		}
 		blk := ifaces[name]
+		// The operator's `description`, which the switch prints as
+		// "Interface is <text>" in `show interface` — already collected, so no
+		// extra command. ArubaOS fills that field with the generated interface
+		// name (GE0/0/7) when nobody described the port; parseInterfaces drops
+		// that case, so an empty Desc means "unnamed" and the port keeps the
+		// controller's own label.
+		pname := fmt.Sprintf("Port %d", idx)
+		if blk.Desc != "" {
+			pname = blk.Desc
+		}
 		p := devicemodel.Port{
-			Index: idx, IfName: name, Present: true, Enabled: blk.AdminUp,
+			Index: idx, IfName: name, Name: pname, Present: true, Enabled: blk.AdminUp,
 			Up: blk.LinkUp, AutoNeg: blk.AutoNeg, MTU: blk.MTU,
 			Description: blk.Desc, Counters: blk.Counters,
 		}

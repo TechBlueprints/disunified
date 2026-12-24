@@ -230,11 +230,18 @@ func portTable(desc inform.Descriptor, snap *devicemodel.Snapshot, provisioned j
 		}
 		if _, hasName := e["name"]; !hasName {
 			// A UniFi switch reports its physical port label here — the same
-			// string it advertises as its LLDP port ID ("Port 13"). Ours is the
-			// vendor interface name, which is also our LLDP port ID.
+			// string it advertises as its LLDP port ID ("Port 13"). A driver
+			// that knows the operator's label (a switch's `description`, a
+			// guest's name) sets Port.Name; otherwise the vendor interface
+			// name stands in, which is also our LLDP port ID.
 			e["name"] = pp.Name
-			if p, ok := live[pp.PortIdx]; ok && p.IfName != "" {
-				e["name"] = p.IfName
+			if p, ok := live[pp.PortIdx]; ok {
+				switch {
+				case p.Name != "":
+					e["name"] = p.Name
+				case p.IfName != "":
+					e["name"] = p.IfName
+				}
 			}
 		}
 

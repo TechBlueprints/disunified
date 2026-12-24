@@ -126,6 +126,35 @@ func TestPorts(t *testing.T) {
 	}
 }
 
+// TestPortNames: a port's label is the operator's `description` from the
+// switch's own `show interface` ("Interface is <text>"), and the controller's
+// generic "Port N" only where ArubaOS left the generated interface name
+// there — no extra command, no static map.
+func TestPortNames(t *testing.T) {
+	snap := collect(t)
+	// GE0/0/0 is described "host-9" in the capture.
+	if got := snap.Ports[0]; got.Name != "host-9" || got.Description != "host-9" {
+		t.Errorf("port 1 Name = %q Description = %q, want host-9", got.Name, got.Description)
+	}
+	// GE0/0/7 answers "Interface is GE0/0/7" — nobody described it.
+	p := snap.Ports[7]
+	if p.Description != "" {
+		t.Errorf("port 8 Description = %q, want empty for the generated name", p.Description)
+	}
+	if p.Name != "Port 8" {
+		t.Errorf("port 8 Name = %q, want Port 8", p.Name)
+	}
+	// Every port has some label, and none leaks the vendor interface name.
+	for _, q := range snap.Ports {
+		if q.Name == "" {
+			t.Errorf("port %d has no name", q.Index)
+		}
+		if q.Name == q.IfName {
+			t.Errorf("port %d Name = IfName = %q", q.Index, q.Name)
+		}
+	}
+}
+
 func TestTrunkVLAN(t *testing.T) {
 	snap := collect(t)
 	// GE0/0/23 (index 24) is the "cisco uplink": trunk, ALL, native 1.
