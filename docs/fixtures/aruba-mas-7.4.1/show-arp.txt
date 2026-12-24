@@ -7,11 +7,11 @@ IPV4 ARP Table
 --------------
  Protocol    IP Address     Hardware Address   Interface  Age (min)
 ----------   ----------     ----------------   ---------  ---------
- * Internet  192.0.2.1      02:00:00:02:00:00  vlan20     NA
-   Internet  192.0.2.3      02:00:00:2a:00:00  vlan20     19
-   Internet  192.0.2.4      02:00:00:35:00:00  vlan20     44597
-   Internet  192.0.2.5      02:00:00:42:00:00  vlan20     23681
-   Internet  192.0.2.6      02:00:00:3c:00:00  vlan20     5
-   Internet  192.0.2.7      02:00:00:57:00:00  vlan20     8
-   Internet  192.0.2.8      02:00:00:34:00:00  vlan20     44596
+ * Internet  192.0.2.1      02:00:00:00:00:02  vlan20     NA
+   Internet  192.0.2.3      02:00:00:00:00:2a  vlan20     19
+   Internet  192.0.2.4      02:00:00:00:00:35  vlan20     44597
+   Internet  192.0.2.5      02:00:00:00:00:42  vlan20     23681
+   Internet  192.0.2.6      02:00:00:00:00:3c  vlan20     5
+   Internet  192.0.2.7      02:00:00:00:00:57  vlan20     8
+   Internet  192.0.2.8      02:00:00:00:00:34  vlan20     44596
 

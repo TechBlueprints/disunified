@@ -2,7 +2,7 @@
 GE0/0/0
 -------
 GE0/0/0 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-9               , Address is 02:00:00:04:00:00
+Hardware is Gigabit Ethernet, Interface is host-9               , Address is 02:00:00:00:00:04
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (1 Gbps)
@@ -32,7 +32,7 @@ PSE port status: Off, non-standard PD
 GE0/0/1
 -------
 GE0/0/1 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-10               , Address is 02:00:00:05:00:00
+Hardware is Gigabit Ethernet, Interface is host-10               , Address is 02:00:00:00:00:05
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (1 Gbps)
@@ -62,7 +62,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/2
 -------
 GE0/0/2 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-11              , Address is 02:00:00:06:00:00
+Hardware is Gigabit Ethernet, Interface is host-11              , Address is 02:00:00:00:00:06
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (1 Gbps)
@@ -92,7 +92,7 @@ PSE port status: Off, non-standard PD
 GE0/0/3
 -------
 GE0/0/3 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-12        , Address is 02:00:00:07:00:00
+Hardware is Gigabit Ethernet, Interface is host-12        , Address is 02:00:00:00:00:07
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (100 Mbps)
@@ -122,7 +122,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/4
 -------
 GE0/0/4 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-13         , Address is 02:00:00:08:00:00
+Hardware is Gigabit Ethernet, Interface is host-13         , Address is 02:00:00:00:00:08
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (1 Gbps)
@@ -152,7 +152,7 @@ PSE port status: Off, non-standard PD
 GE0/0/5
 -------
 GE0/0/5 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-14     , Address is 02:00:00:09:00:00
+Hardware is Gigabit Ethernet, Interface is host-14     , Address is 02:00:00:00:00:09
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (1 Gbps)
@@ -182,7 +182,7 @@ PSE port status: On
 GE0/0/6
 -------
 GE0/0/6 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-15      , Address is 02:00:00:0a:00:00
+Hardware is Gigabit Ethernet, Interface is host-15      , Address is 02:00:00:00:00:0a
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (100 Mbps)
@@ -212,7 +212,7 @@ PSE port status: On
 GE0/0/7
 -------
 GE0/0/7 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is GE0/0/7, Address is 02:00:00:0b:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/0/7, Address is 02:00:00:00:00:0b
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Auto negotiation in progress
@@ -242,7 +242,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/8
 -------
 GE0/0/8 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-16              , Address is 02:00:00:0c:00:00
+Hardware is Gigabit Ethernet, Interface is host-16              , Address is 02:00:00:00:00:0c
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (1 Gbps)
@@ -272,7 +272,7 @@ PSE port status: Off, non-standard PD
 GE0/0/9
 -------
 GE0/0/9 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is GE0/0/9, Address is 02:00:00:0d:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/0/9, Address is 02:00:00:00:00:0d
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Auto negotiation in progress
@@ -302,7 +302,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/10
 --------
 GE0/0/10 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-17             , Address is 02:00:00:0e:00:00
+Hardware is Gigabit Ethernet, Interface is host-17             , Address is 02:00:00:00:00:0e
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (1 Gbps)
@@ -332,7 +332,7 @@ PSE port status: Off, non-standard PD
 GE0/0/11
 --------
 GE0/0/11 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-18           , Address is 02:00:00:0f:00:00
+Hardware is Gigabit Ethernet, Interface is host-18           , Address is 02:00:00:00:00:0f
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (100 Mbps)
@@ -362,7 +362,7 @@ PSE port status: On
 GE0/0/12
 --------
 GE0/0/12 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-19, Address is 02:00:00:10:00:00
+Hardware is Gigabit Ethernet, Interface is host-19, Address is 02:00:00:00:00:10
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (1 Gbps)
@@ -392,7 +392,7 @@ PSE port status: On
 GE0/0/13
 --------
 GE0/0/13 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is GE0/0/13, Address is 02:00:00:11:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/0/13, Address is 02:00:00:00:00:11
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Auto negotiation in progress
@@ -422,7 +422,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/14
 --------
 GE0/0/14 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is GE0/0/14, Address is 02:00:00:12:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/0/14, Address is 02:00:00:00:00:12
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Auto negotiation in progress
@@ -452,7 +452,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/15
 --------
 GE0/0/15 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is GE0/0/15, Address is 02:00:00:13:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/0/15, Address is 02:00:00:00:00:13
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Auto negotiation in progress
@@ -482,7 +482,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/16
 --------
 GE0/0/16 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is GE0/0/16, Address is 02:00:00:14:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/0/16, Address is 02:00:00:00:00:14
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Auto negotiation in progress
@@ -512,7 +512,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/17
 --------
 GE0/0/17 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is GE0/0/17, Address is 02:00:00:15:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/0/17, Address is 02:00:00:00:00:15
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (1 Gbps)
@@ -542,7 +542,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/18
 --------
 GE0/0/18 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is GE0/0/18, Address is 02:00:00:16:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/0/18, Address is 02:00:00:00:00:16
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Auto negotiation in progress
@@ -572,7 +572,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/19
 --------
 GE0/0/19 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is GE0/0/19, Address is 02:00:00:17:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/0/19, Address is 02:00:00:00:00:17
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Auto negotiation in progress
@@ -602,7 +602,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/20
 --------
 GE0/0/20 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is GE0/0/20, Address is 02:00:00:18:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/0/20, Address is 02:00:00:00:00:18
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Auto negotiation in progress
@@ -632,7 +632,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/21
 --------
 GE0/0/21 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-20       , Address is 02:00:00:19:00:00
+Hardware is Gigabit Ethernet, Interface is host-20       , Address is 02:00:00:00:00:19
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Negotiated: duplex (Full), Speed (1 Gbps)
@@ -662,7 +662,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/22
 --------
 GE0/0/22 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is GE0/0/22, Address is 02:00:00:1a:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/0/22, Address is 02:00:00:00:00:1a
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Auto negotiation in progress
@@ -692,7 +692,7 @@ PSE port status: Off, PD detection in progress
 GE0/0/23
 --------
 GE0/0/23 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is host-21     , Address is 02:00:00:1b:00:00
+Hardware is Gigabit Ethernet, Interface is host-21     , Address is 02:00:00:00:00:1b
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Auto), Speed (Auto), FC (Off), Autoneg (On)
 Auto negotiation in progress
@@ -722,7 +722,7 @@ PSE port status: Off, PD detection in progress
 GE0/1/0
 -------
 GE0/1/0 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-22   , Address is 02:00:00:1c:00:00
+Hardware is Gigabit Ethernet, Interface is host-22   , Address is 02:00:00:00:00:1c
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Full), Speed (10 Gbps), FC (Off), Autoneg (Off)
 Interface index: 129
@@ -749,7 +749,7 @@ Interface is not PoE capable
 GE0/1/1
 -------
 GE0/1/1 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is host-23       , Address is 02:00:00:1d:00:00
+Hardware is Gigabit Ethernet, Interface is host-23       , Address is 02:00:00:00:00:1d
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Full), Speed (10 Gbps), FC (Off), Autoneg (Off)
 Interface index: 130
@@ -776,7 +776,7 @@ Interface is not PoE capable
 GE0/1/2
 -------
 GE0/1/2 is administratively Up, Link is Up, Line protocol is Up 
-Hardware is Gigabit Ethernet, Interface is GE0/1/2, Address is 02:00:00:1e:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/1/2, Address is 02:00:00:00:00:1e
 Encapsulation ARPA, Loopback not set
 Configured: duplex (Full), Speed (10 Gbps), FC (Off), Autoneg (Off)
 Interface index: 131
@@ -803,7 +803,7 @@ Interface is not PoE capable
 GE0/1/3
 -------
 GE0/1/3 is administratively Up, Link is Down, Line protocol is Down 
-Hardware is Gigabit Ethernet, Interface is GE0/1/3, Address is 02:00:00:1f:00:00
+Hardware is Gigabit Ethernet, Interface is GE0/1/3, Address is 02:00:00:00:00:1f
 Encapsulation ARPA, Loopback not set
 Configured: duplex (N/A), Speed (N/A), FC (Off), Autoneg (Off)
 Interface index: 132
@@ -830,10 +830,10 @@ Interface is not PoE capable
 MGMT
 ----
 MGMT is administratively Up, Link is Down, Line protocol is Down
-Hardware is Ethernet, Address is 02:00:00:02:00:00
+Hardware is Ethernet, Address is 02:00:00:00:00:02
 Description: MGMT
 IP address not configured
 Global Unicast address(es) :
-IPV6 link-local address is fe80::20b:86ff:fea3:c880
+IPV6 link-local address is fe80::1
 Interface index: 151006040
 

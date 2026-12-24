@@ -34,7 +34,7 @@ func TestSystemIdentity(t *testing.T) {
 	if s.Serial != "SSJ000000" {
 		t.Errorf("Serial = %q", s.Serial)
 	}
-	if s.MAC != "02:00:00:02:00:00" {
+	if s.MAC != "02:00:00:00:00:02" {
 		t.Errorf("MAC = %q", s.MAC)
 	}
 	if s.Hostname != "host-24" {
@@ -221,7 +221,7 @@ func TestSTP(t *testing.T) {
 	if s.STPMode != "mstp" || s.STPPriority != 32768 {
 		t.Errorf("STP = %q / %d", s.STPMode, s.STPPriority)
 	}
-	if s.STPRoot != "02:00:00:02:00:00" {
+	if s.STPRoot != "02:00:00:00:00:02" {
 		t.Errorf("STPRoot = %q", s.STPRoot)
 	}
 }

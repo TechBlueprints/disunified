@@ -6,8 +6,8 @@ Show Inventory
 System Card Slot              : 0
 SC Serial #                   : SSJ000000 (Date: 11/24/13)
 SC Model Name                 : ArubaS2500-24P
-Mgmt Port HW MAC Addr         : 02:00:00:01:00:00
-HW MAC Addr                   : 02:00:00:02:00:00 to 02:00:00:03:00:00
+Mgmt Port HW MAC Addr         : 02:00:00:00:00:01
+HW MAC Addr                   : 02:00:00:00:00:02 to 02:00:00:00:00:03
 CPLD Version                  : Rev: 2.4 (0x2.4)
 PoE Firmware Version          : 4.1.5 (Build: 1)
 CPU Assembly #                : 2010152C (Rev: 06.00)

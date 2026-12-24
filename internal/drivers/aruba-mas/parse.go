@@ -723,7 +723,7 @@ func parseSpanningTree(s string) stpInfo {
 	return info
 }
 
-// ciscoMAC turns "0200.0002.0000" into the colon form.
+// ciscoMAC turns "0200.0000.0021" into the colon form.
 func ciscoMAC(s string) string {
 	hex := strings.ReplaceAll(s, ".", "")
 	if len(hex) != 12 {
@@ -778,7 +778,7 @@ type ipInterface struct {
 }
 
 // parseIPInterfaces reads `show ip interface brief`. Its address column is
-// "10.168.20.10 / 255.255.255.0" on one line, and an unconfigured interface
+// "192.0.2.1 / 255.255.255.0" on one line, and an unconfigured interface
 // reads "unassigned / unassigned".
 func parseIPInterfaces(s string) []ipInterface {
 	var out []ipInterface

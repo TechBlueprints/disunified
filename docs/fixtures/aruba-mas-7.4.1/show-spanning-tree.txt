@@ -1,9 +1,9 @@
 
 
 MST 0 
-Root ID            Address: 0200.0002.0000,  Priority: 32768 
-Regional Root ID   Address: 0200.0002.0000,  Priority: 32768 
-Bridge ID          Address: 0200.0002.0000,  Priority: 32768 
+Root ID            Address: 0200.0000.0002,  Priority: 32768 
+Regional Root ID   Address: 0200.0000.0002,  Priority: 32768 
+Bridge ID          Address: 0200.0000.0002,  Priority: 32768 
 External root path cost 0, Internal root path cost 0 
 
 

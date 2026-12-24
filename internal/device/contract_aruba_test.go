@@ -103,7 +103,7 @@ func TestWireContractAruba(t *testing.T) {
 	ours := buildArubaContractPayload(t)
 	runContractAruba(t, ours)
 
-	if mac, _ := ours["mac"].(string); mac != "02:00:00:02:00:00" {
+	if mac, _ := ours["mac"].(string); mac != "02:00:00:00:00:02" {
 		t.Errorf("the device MAC must be the switch's HW MAC base, got %s", mac)
 	}
 	ports, _ := ours["port_table"].([]any)

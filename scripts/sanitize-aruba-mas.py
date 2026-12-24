@@ -51,7 +51,7 @@ IP_RE = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 SERIAL_RE = re.compile(r"\b[A-Z]{2,3}\d{7,12}\b")
 PORTNAME_RE = re.compile(r"^(?:GE\d+/\d+/\d+|MGMT)$")
 
-macs, ips, names, serials, profiles = {}, {}, {}, {}, {}
+macs, ips, ipv6s, names, serials, profiles = {}, {}, {}, {}, {}, {}
 
 
 def pad(s, tok):
@@ -60,12 +60,16 @@ def pad(s, tok):
 
 
 def map_mac(tok):
+    """The placeholder is 02:00:00:00:00:NN (0200.0000.00NN in the dotted
+    form the CLI also prints), the counter last: scripts/check-site-info.sh
+    allows only those two shapes, and the same real MAC must come out the
+    same in both forms."""
     key = re.sub(r"[^0-9a-f]", "", tok.lower())
     if not key.strip("0"):
         return tok
     if key not in macs:
         macs[key] = len(macs) + 1
-    nib = "020000" + "%02x" % (macs[key] % 256) + "0000"
+    nib = "0200000000" + "%02x" % (macs[key] % 256)
     out, h = [], 0
     for ch in tok:
         if ch in ".:":
@@ -74,6 +78,19 @@ def map_mac(tok):
             out.append(nib[h % len(nib)])
             h += 1
     return "".join(out)
+
+
+IPV6_LL_RE = re.compile(r"\bfe80:(?:[0-9a-f]{0,4}:){0,6}[0-9a-f]{0,4}\b", re.I)
+
+
+def map_ipv6(tok):
+    """A link-local whose interface id is EUI-64 carries the port's real MAC
+    (xxff:fexx:xxxx): a MAC in another spelling. Renumbered as fe80::N, the
+    form scripts/check-site-info.sh allows."""
+    key = tok.lower()
+    if key not in ipv6s:
+        ipv6s[key] = len(ipv6s) + 1
+    return "fe80::%x" % ipv6s[key]
 
 
 def map_ip(s):
@@ -135,6 +152,10 @@ def scrub_psuserial(line):
 
 def scrub_macs(line):
     return MAC_RE.sub(lambda m: map_mac(m.group(0)), line)
+
+
+def scrub_ipv6(line):
+    return IPV6_LL_RE.sub(lambda m: map_ipv6(m.group(0)), line)
 
 
 def scrub_serials(line):
@@ -225,7 +246,7 @@ def main():
             if re.match(r"^\s*snmp-server\b|^mgmt-user\b", line):
                 new.append("!")
                 continue
-            new.append(scrub_macs(scrub_serials(scrub_psuserial(line))))
+            new.append(scrub_ipv6(scrub_macs(scrub_serials(scrub_psuserial(line)))))
 
         if slug == "hostname":
             new = [re.sub(r"^Hostname is (\S+)$", lambda m: "Hostname is " + map_name(m.group(1)), l) for l in new]
@@ -300,7 +321,7 @@ def main():
     for slug, text in out.items():
         with open(os.path.join(dst, FILES[slug]), "w") as f:
             f.write(text if text.endswith("\n") else text + "\n")
-    print("macs %d, ips %d, names %d, serials %d" % (len(macs), len(ips), len(names), len(serials)))
+    print("macs %d, ips %d, ipv6 %d, names %d, serials %d" % (len(macs), len(ips), len(ipv6s), len(names), len(serials)))
 
 
 if __name__ == "__main__":
