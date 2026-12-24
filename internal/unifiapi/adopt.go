@@ -47,7 +47,7 @@ func (c *Client) AdoptPending(ctx context.Context, mac string) error {
 			State   int    `json:"state"`
 		} `json:"data"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/proxy/network/api/s/"+c.Site+"/stat/device", nil, &r); err != nil {
+	if err := c.do(ctx, http.MethodGet, c.basePath()+"/api/s/"+c.Site+"/stat/device", nil, &r); err != nil {
 		return err
 	}
 	for _, d := range r.Data {
@@ -63,7 +63,7 @@ func (c *Client) AdoptPending(ctx context.Context, mac string) error {
 				Msg string `json:"msg"`
 			} `json:"meta"`
 		}
-		if err := c.do(ctx, http.MethodPost, "/proxy/network/api/s/"+c.Site+"/cmd/devmgr", map[string]any{"cmd": "adopt", "mac": mac}, &a); err != nil {
+		if err := c.do(ctx, http.MethodPost, c.basePath()+"/api/s/"+c.Site+"/cmd/devmgr", map[string]any{"cmd": "adopt", "mac": mac}, &a); err != nil {
 			return err
 		}
 		if a.Meta.RC != "" && a.Meta.RC != "ok" {

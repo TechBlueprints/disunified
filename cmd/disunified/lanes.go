@@ -229,23 +229,22 @@ func handOverCage(lg *log.Logger, toAuto func(context.Context, int) (map[string]
 }
 
 // adoptFor is the adoption request (unifiapi.AdoptPending), nil without a
-// controller API URL and key.
+// controller API URL and credentials.
 func adoptFor(f *config.File) func(context.Context, string) error {
-	key := f.Controller.APIKey()
-	if f.Controller.APIURL == "" || key == "" {
+	api := controllerFor(f)
+	if api == nil {
 		return nil
 	}
-	return unifiapi.New(f.Controller.APIURL, key, f.Controller.Site, true).AdoptPending
+	return api.AdoptPending
 }
 
 // forgetFor is the retire's Forget (unifiapi.ForgetLaneSwitch), nil
-// without a controller API URL and key.
+// without a controller API URL and credentials.
 func forgetFor(f *config.File) func(context.Context, string) (unifiapi.ForgetResult, string, error) {
-	key := f.Controller.APIKey()
-	if f.Controller.APIURL == "" || key == "" {
+	api := controllerFor(f)
+	if api == nil {
 		return nil
 	}
-	api := unifiapi.New(f.Controller.APIURL, key, f.Controller.Site, true)
 	return func(ctx context.Context, mac string) (unifiapi.ForgetResult, string, error) {
 		res, err := api.ForgetLaneSwitch(ctx, mac)
 		if err != nil || res != unifiapi.Forgotten {
@@ -256,13 +255,12 @@ func forgetFor(f *config.File) func(context.Context, string) (unifiapi.ForgetRes
 }
 
 // cageToAutoFor is the hand-over's controller step for one parent, nil
-// without a controller API URL and key.
+// without a controller API URL and credentials.
 func cageToAutoFor(f *config.File, parentMAC string) func(context.Context, int) (map[string]any, error) {
-	key := f.Controller.APIKey()
-	if f.Controller.APIURL == "" || key == "" {
+	api := controllerFor(f)
+	if api == nil {
 		return nil
 	}
-	api := unifiapi.New(f.Controller.APIURL, key, f.Controller.Site, true)
 	return func(ctx context.Context, cage int) (map[string]any, error) {
 		return api.CageToAuto(ctx, parentMAC, cage)
 	}
@@ -584,4 +582,11 @@ func newAutoLanes(f *config.File, parent config.Device, spawn func(options)) fun
 			start: func(c autoLane) { spawn(autoLaneOptions(f, parent, c)) },
 		}
 	}
+}
+
+// controllerFor builds the controller REST client from the config file's
+// controller block: the session path when a login is set, else the API key.
+func controllerFor(f *config.File) *unifiapi.Client {
+	user, pass := f.Controller.Credentials()
+	return controllerClient(f.Controller.APIURL, f.Controller.Site, f.Controller.APIKey(), user, pass)
 }

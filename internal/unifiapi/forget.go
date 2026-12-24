@@ -77,7 +77,7 @@ func (c *Client) ForgetLaneSwitch(ctx context.Context, mac string) (ForgetResult
 			Model string `json:"model"`
 		} `json:"data"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/proxy/network/api/s/"+c.Site+"/stat/device", nil, &r); err != nil {
+	if err := c.do(ctx, http.MethodGet, c.basePath()+"/api/s/"+c.Site+"/stat/device", nil, &r); err != nil {
 		return 0, err
 	}
 	for _, d := range r.Data {
@@ -109,7 +109,7 @@ func (c *Client) deleteDevice(ctx context.Context, mac string) (ForgetAnswer, er
 	if err != nil {
 		return ForgetAnswer{}, err
 	}
-	path := "/proxy/network/api/s/" + c.Site + "/cmd/sitemgr"
+	path := c.basePath() + "/api/s/" + c.Site + "/cmd/sitemgr"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(b))
 	if err != nil {
 		return ForgetAnswer{}, err

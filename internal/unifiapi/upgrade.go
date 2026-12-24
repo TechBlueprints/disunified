@@ -35,7 +35,7 @@ func (c *Client) OfferedUpgrade(ctx context.Context, mac string) (string, error)
 			UpgradeTo  string `json:"upgrade_to_firmware"`
 		} `json:"data"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/proxy/network/api/s/"+c.Site+"/stat/device/"+mac, nil, &r); err != nil {
+	if err := c.do(ctx, http.MethodGet, c.basePath()+"/api/s/"+c.Site+"/stat/device/"+mac, nil, &r); err != nil {
 		return "", err
 	}
 	for _, d := range r.Data {
@@ -56,5 +56,5 @@ func (c *Client) OfferedUpgrade(ctx context.Context, mac string) (string, error)
 // firmware it offers. A nil error means only that the controller took the
 // request.
 func (c *Client) RequestUpgrade(ctx context.Context, mac string) error {
-	return c.do(ctx, http.MethodPost, "/proxy/network/api/s/"+c.Site+"/cmd/devmgr", map[string]any{"cmd": "upgrade", "mac": mac}, nil)
+	return c.do(ctx, http.MethodPost, c.basePath()+"/api/s/"+c.Site+"/cmd/devmgr", map[string]any{"cmd": "upgrade", "mac": mac}, nil)
 }
