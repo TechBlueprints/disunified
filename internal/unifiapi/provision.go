@@ -64,12 +64,15 @@ func (c *Client) Provision(ctx context.Context, mac string, snap *devicemodel.Sn
 		res.RenamedDevice = true
 	}
 
-	// Current names as the controller shows them: the override wins, else
-	// the port_table name it reports back.
-	current := map[int]string{}
-	for _, p := range dev.PortTable {
-		current[p.PortIdx] = p.Name
-	}
+	// The name the controller draws in the UI is the override's, and only
+	// the override's: port_table's name is what the device reported, which
+	// the controller keeps in memory and not in its stored record. A port
+	// the driver describes and the namer agrees on ("Port 8" both ways)
+	// therefore looks settled by port_table while the UI shows nothing —
+	// so the skip below asks whether an *override* name is already right,
+	// not whether any name is (live, 2026-12-24: clearing the names of an
+	// Aruba's 13 undescribed ports made them blank, and no provision put
+	// them back).
 	overrides := map[int]map[string]any{}
 	for _, o := range dev.PortOverrides {
 		idx, ok := o["port_idx"].(float64)
@@ -77,18 +80,23 @@ func (c *Client) Provision(ctx context.Context, mac string, snap *devicemodel.Sn
 			continue
 		}
 		overrides[int(idx)] = o
-		if n, ok := o["name"].(string); ok && n != "" {
-			current[int(idx)] = n
-		}
 	}
 	changed := false
 	for _, p := range snap.Ports {
 		wantName := namer.PortName(p)
-		cur := current[p.Index]
-		if wantName == "" || cur == wantName || (cur != "" && !isDefaultPortName(p.Index, cur)) {
+		if wantName == "" {
 			continue
 		}
 		o := overrides[p.Index]
+		cur, _ := o["name"].(string)
+		// An override name the operator set is theirs to keep; one that is
+		// ours to write is either a controller default or missing. Testing
+		// the override alone is what makes this idempotent: asked of the
+		// reported name instead, a port could read as done because the
+		// device said what the namer wants, and never be written at all.
+		if cur == wantName || (cur != "" && !isDefaultPortName(p.Index, cur)) {
+			continue
+		}
 		if o == nil {
 			o = map[string]any{"port_idx": p.Index}
 			overrides[p.Index] = o
