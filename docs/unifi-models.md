@@ -54,7 +54,7 @@ firmware, not a controller version), and for a power device the exact
 lists behind [`caps.go`](../internal/device/caps.go)'s `OutletCount` and
 `PlaceholderOutlets`. Top level: `sku`, `shortnames`, `product.name`.
 
-Use it for two things the controller's DB cannot answer:
+Use it for three things the controller's DB cannot answer:
 
 - **The wire type when the two disagree.** `USPDA2B`/`USPDA2C` are `usw` in
   the pinned catalogue and `usp` here; `usp` is what the controller
@@ -64,6 +64,17 @@ Use it for two things the controller's DB cannot answer:
   it (`SMART_OUTLET` without `OUTLET_MONITOR` means switchable but not
   metered, so a device with only an aggregate load reading can wear that
   model honestly).
+- **Whether a model counts an out-of-band jack as a port.** On seven switch
+  models this list has one port more than the pinned catalogue (91 models
+  compared 2026-12-25): the ECS Core (`USWF07D`, 33 against 32), the ECS 24S
+  and 48S (`USWF004` to `USWF007`) and two Enterprise AV models (`USWF001`,
+  `USWF002`). The extra port is the last one in `diagram` and in none of the
+  `ports` classes. That it is the management jack is read from the ECS Core:
+  the controller plants `oob_port_config` on its record and refuses every save
+  with `api.err.OobPortNotSupported` until that is sent back empty, because the
+  bridge does not claim the port (`feature_caps` 536870912,
+  `UNIFI_SWITCH_CAP_OOB_PORT`). What the UI draws and what is pushed to a
+  device that claims it: not captured.
 
 It is a product list, not an adoption guarantee: a model in it may still be
 missing from an older controller's hardware DB, and the two can disagree, so

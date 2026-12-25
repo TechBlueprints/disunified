@@ -27,13 +27,14 @@ enables -- is [`sonic-running.md`](sonic-running.md).
 | | |
 |---|---|
 | Ports | 32x QSFP28; each cage breaks out 4x25G, 2x50G, 4x10G (SONiC hardware SKUs `Seastone-DX010`, `Celestica-DX010-C32`, `-D48C8`, `-25-50`, `-10-50`, …) |
+| Small cage | One SFP+ cage at the left end of the front panel ([ServeTheHome's teardown photo](https://www.servethehome.com/inside-a-celestica-seastone-dx010-32x-100gbe-switch/celestica-seastone-dx010-sfp/)). **No port on SONiC**: the chip configs name two 10G ports beyond the cages' 128 lanes (`portmap_66=129:10`, `portmap_100=131:10`) and ship both lines commented out, the port map, `platform.json` and the platform API (`NUM_SFP = 32`) know the 32 cages only, and the board driver has positions 33 and 34 for small cages but presence, reset and low-power controls for the QSFP28 ones alone (the live chip config, port table and controls read on the unit 2026-12-18). Using it takes an image change (chip config, port map, platform files) and a reboot. Not known: which of the two chip ports it is wired to, and whether the SAI brings that port up. |
 | ASIC | Broadcom BCM56960 Tomahawk, 3.2 Tbps |
 | CPU | Intel Atom C2538 "Rangeley", 8 GB |
-| Management | RJ45 OOB Ethernet (upper jack), RJ45 serial console (lower jack, **9600 baud** on SONiC; the Celestica manual says 115200), USB |
+| Management | RJ45 OOB Ethernet (upper jack, `eth0`, 10/100/1000BASE-T by `ethtool`; the only management NIC), RJ45 serial console (lower jack, **9600 baud** on SONiC; the Celestica manual says 115200), USB |
 | Power | 2x Delta 800 W; 150--200 W in use |
 | Cooling | 5 hot-swap 40 mm counter-rotating Nidec modules, 68 dBA each at full speed; SONiC runs them at 35 % duty below 26 °C board temperature, 100 % at 45 °C. Loud. |
 | Airflow | two chassis variants; the serial number carries `F2B` or `B2F` after `DX010`, fan FRUs are `F302-R0872` (exhaust) / `F301-R0872` (intake), PSUs `DPS-800AB-16` / `-25` |
-| UniFi model | **`USWF07D`, "ECS Core", 32x QSFP28** -- the one catalogue entry whose layout is exactly this switch ([`docs/unifi-models.md`](../unifi-models.md)). The Proxmox nodes wore it first; its records carry the `oob_port_config` quirk already handled in [`internal/unifiapi`](../../internal/unifiapi), and it has real firmware in the controller so update prompts are expected and emulated. |
+| UniFi model | **`USWF07D`, "ECS Core", 32x QSFP28** -- the one catalogue entry whose layout is exactly this switch ([`docs/unifi-models.md`](../unifi-models.md)). The Proxmox nodes wore it first; its records carry the `oob_port_config` quirk already handled in [`internal/unifiapi`](../../internal/unifiapi), and it has real firmware in the controller so update prompts are expected and emulated. Ubiquiti's product list counts one more port on it, read as its out-of-band jack (`docs/unifi-models.md`, "The second source"); the bridge reports no port for `eth0`. |
 
 **AVR54.** The Atom C2000 B0 stepping has a Low Pin Count clock output
 that degrades with operating hours; when it fails the system no longer
@@ -4060,13 +4061,15 @@ and the IGMP image in parallel once a build host exists.
 
 ### 11.3 Rules for live work on the DX010
 
-The DX010 has one link and no one on site: Ethernet0 is the only path, eth0 is
-administratively down on purpose (§10.6), and the console is not attached.
-Every step that can stop Ethernet0 forwarding (spanning tree above all) runs
-under a dead-man timer on the switch (`systemd-run --on-active=300`) that
-restores forwarding on Ethernet0, removes what the step added, and brings eth0
-up; the timer is cancelled only after a fresh connection over Ethernet0 and the
-bridge's own collect both succeed. Probes never contain a state-changing
+When these rules were written the DX010 had one link, Ethernet0, and no one on
+site. The console is not attached, and **eth0 is no way back in**: it has had no
+cable since 2026-11-01 (administratively up on DHCP, no carrier, read on the
+switch 2026-12-18 and 2026-12-25), so raising it rescues nothing until someone
+plugs it in. Every step that can stop Ethernet0 forwarding (spanning tree above
+all) runs under a dead-man timer on the switch (`systemd-run --on-active=300`)
+that restores forwarding on Ethernet0 and removes what the step added; the timer
+is cancelled only after a fresh connection over Ethernet0 and the bridge's own
+collect both succeed. Probes never contain a state-changing
 command, and a wait loop starts only after what it waits for is confirmed
 started. Captures come from the switch with read commands only, or from the
 ECS (`admin@` the aggregation, read-only) for UniFi's own behaviour.
