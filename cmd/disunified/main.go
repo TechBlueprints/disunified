@@ -44,6 +44,7 @@ import (
 	_ "github.com/TechBlueprints/disunified/internal/drivers/apc-pdu"
 	_ "github.com/TechBlueprints/disunified/internal/drivers/apc-ups"
 	_ "github.com/TechBlueprints/disunified/internal/drivers/arista-eos"
+	_ "github.com/TechBlueprints/disunified/internal/drivers/aruba-mas"
 	_ "github.com/TechBlueprints/disunified/internal/drivers/breakout"
 	_ "github.com/TechBlueprints/disunified/internal/drivers/podman"
 	_ "github.com/TechBlueprints/disunified/internal/drivers/proxmox"
@@ -178,6 +179,7 @@ func main() {
 		password:     envChain("", "DUI_DEVICE_PASS", "STU_SWITCH_PASS", "STU_EOS_PASS"),
 		controlPorts: *controlPorts, controlOutlets: *controlOutlets, controlNUT: *controlNUT,
 		unifiURL: *unifiURL, unifiSite: *unifiSite, unifiKey: envChain("", "DUI_UNIFI_API_KEY", "STU_UNIFI_API_KEY"), provision: *provision,
+		unifiUser: envChain("", "DUI_UNIFI_USER"), unifiPass: envChain("", "DUI_UNIFI_PASS"),
 		collectOnce: *collectOnce, logger: log.Default(),
 	}
 	if err := runOne(ctx, o); err != nil {
@@ -214,6 +216,7 @@ type options struct {
 	recordMaxSize                              int64               // 0 = the loop's default (8 MB), -1 = no cap
 	recordKeep                                 int                 // 0 = the loop's default (3)
 	unifiURL, unifiSite, unifiKey              string
+	unifiUser, unifiPass                       string // standalone session login, when there is no key
 	provision                                  bool
 	collectOnce                                bool
 	logger                                     *log.Logger
@@ -310,9 +313,33 @@ func collectConfig(ctx context.Context, f *config.File) error {
 	return nil
 }
 
+// controllerAPI builds the REST client for this device's controller: a
+// session on a standalone controller when credentials are set, else an API
+// key on UniFi OS. It returns nil when the controller URL is unset, or when
+// neither an API key nor a username and password is configured.
+func (o *options) controllerAPI() *unifiapi.Client {
+	return controllerClient(o.unifiURL, o.unifiSite, o.unifiKey, o.unifiUser, o.unifiPass)
+}
+
+// controllerClient is the one place the controller client is built, so the
+// session path and the API-key path cannot drift apart between callers.
+func controllerClient(url, site, key, user, pass string) *unifiapi.Client {
+	if url == "" {
+		return nil
+	}
+	if user != "" && pass != "" {
+		return unifiapi.NewSession(url, user, pass, site, true)
+	}
+	if key == "" {
+		return nil
+	}
+	return unifiapi.New(url, key, site, true)
+}
+
 // configOptions is one config-file device as runOne takes it.
 func configOptions(f *config.File, sw config.Device) options {
 	logger := log.New(logredact.Stderr, "["+sw.Name+"] ", log.LstdFlags|log.Lmicroseconds)
+	unifiUser, unifiPass := f.Controller.Credentials()
 	return options{
 		controller: f.Controller.Host, informURL: f.Controller.InformURL,
 		model: sw.Model, udapiVersion: sw.UDAPIVersion, interval: 10 * time.Second,
@@ -328,6 +355,7 @@ func configOptions(f *config.File, sw config.Device) options {
 		fanMode:       fanModeOf(sw.FanMode),
 		recordMaxSize: sw.ReplyLog.Bytes(), recordKeep: sw.ReplyLog.Keep,
 		unifiURL: f.Controller.APIURL, unifiSite: f.Controller.Site, unifiKey: f.Controller.APIKey(), provision: true,
+		unifiUser: unifiUser, unifiPass: unifiPass,
 		logger: logger, stateDir: filepath.Join(f.StateDir, "state", sw.Name), name: sw.Name,
 		children:     childrenOf(sw.Children),
 		laneSwitches: f.LaneSwitchesOf(sw.Name),
@@ -506,8 +534,8 @@ func runOne(ctx context.Context, o options) error {
 		// takes them from the controller's network list; its options
 		// override (docs/drivers/apc-ups.md §14).
 		var prepare func(devicemodel.Device)
-		if o.unifiURL != "" && o.unifiKey != "" {
-			lookup := cachedSiteNetwork(unifiapi.New(o.unifiURL, o.unifiKey, o.unifiSite, true), 5*time.Minute)
+		if api := o.controllerAPI(); api != nil {
+			lookup := cachedSiteNetwork(api, 5*time.Minute)
 			prepare = func(d devicemodel.Device) {
 				if u, ok := d.(devicemodel.SiteNetworkUser); ok {
 					u.SetSiteNetworkLookup(lookup)
@@ -777,11 +805,9 @@ func runOne(ctx context.Context, o options) error {
 	// upgradeConnected tells the upgrade asker (upgrade.go) of a connect.
 	var upgradeConnected func()
 	if o.provision && o.unifiURL != "" {
-		key := o.unifiKey
-		if key == "" {
-			log.Printf("provision-names: no UNIFI API key set (DUI_UNIFI_API_KEY), skipping")
+		if api := o.controllerAPI(); api == nil {
+			log.Printf("provision-names: no UNIFI API key or login set (DUI_UNIFI_API_KEY, or DUI_UNIFI_USER and DUI_UNIFI_PASS), skipping")
 		} else {
-			api := unifiapi.New(o.unifiURL, key, o.unifiSite, true)
 			api.PowerPath = desc.Type == "usp"
 			seed := !o.noSeed && o.controlPorts != ""
 			var (
@@ -892,6 +918,14 @@ func runOne(ctx context.Context, o options) error {
 				layoutChanged(snap)
 			}
 		},
+		// A description the driver rewrote from LLDP changes the port's
+		// name; provisioning from this snapshot carries it to the
+		// controller's override now rather than at the next layout change.
+		OnDescribed: func(snap *devicemodel.Snapshot) {
+			if provision != nil {
+				provision(snap)
+			}
+		},
 		OnConnected: func(snap *devicemodel.Snapshot) {
 			// An automatic lane switch takes its lanes over before it is
 			// seeded and before its first push is planned.
@@ -957,10 +991,10 @@ func runOne(ctx context.Context, o options) error {
 	// IPv6 setting, which the push does not carry: a REST read
 	// (docs/drivers/sonic.md §11.22).
 	if _, ok := sw.(devicemodel.ManagementIPv6Controller); sw != nil && ok {
-		if o.unifiURL == "" || o.unifiKey == "" {
-			log.Printf("control: no controller API URL or key (DUI_UNIFI_API_KEY): the management network's IPv6 setting cannot be read, and the device's IPv6 is left as it is")
+		if api := o.controllerAPI(); api == nil {
+			log.Printf("control: no controller API URL or credentials (DUI_UNIFI_API_KEY, or DUI_UNIFI_USER and DUI_UNIFI_PASS): the management network's IPv6 setting cannot be read, and the device's IPv6 is left as it is")
 		} else {
-			loopCfg.ManagementIPv6 = cachedManagementIPv6(unifiapi.New(o.unifiURL, o.unifiKey, o.unifiSite, true), time.Minute)
+			loopCfg.ManagementIPv6 = cachedManagementIPv6(api, time.Minute)
 			log.Printf("control: the device takes the gateway's IPv6 router advertisements on its management interface while the controller runs IPv6 on the management network")
 		}
 	}

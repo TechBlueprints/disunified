@@ -1,0 +1,3 @@
+
+Memory (Kb): total: 760784, used: 412840, free: 347944
+

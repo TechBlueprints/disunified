@@ -74,6 +74,11 @@ var shapeExcusals = map[string]map[shapeExcusal]string{
 	},
 	"apc-ups":     excuseTestNetmask,
 	"apc-backups": excuseTestNetmask,
+	"aruba-mas": mergeShapeExcusals(excuseSonicPSU, map[shapeExcusal]string{
+		// The switch's own mask, /24 on this site's VLAN; the references
+		// were captured on a /16.
+		{"netmask", "longer"}: "the S2500's management VLAN is a /24 (255.255.255.0, the mask `show ip interface brief` reports); every dotted mask is one a real device sends",
+	}),
 }
 
 func mergeShapeExcusals(ms ...map[shapeExcusal]string) map[shapeExcusal]string {

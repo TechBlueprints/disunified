@@ -40,7 +40,7 @@ func (c *Client) Networks(ctx context.Context) ([]Network, error) {
 			IPv6    string          `json:"ipv6_interface_type"`
 		} `json:"data"`
 	}
-	if err := c.do(ctx, "GET", "/proxy/network/api/s/"+c.Site+"/rest/networkconf", nil, &r); err != nil {
+	if err := c.do(ctx, "GET", c.basePath()+"/api/s/"+c.Site+"/rest/networkconf", nil, &r); err != nil {
 		return nil, err
 	}
 	var out []Network

@@ -44,6 +44,12 @@ type Controller struct {
 	APIURL    string `yaml:"api_url"`     // optional: https://<controller> for the REST API (naming)
 	APIKeyEnv string `yaml:"api_key_env"` // env var holding the API key (default DUI_UNIFI_API_KEY, then STU_UNIFI_API_KEY)
 	Site      string `yaml:"site"`        // default "default"
+	// UsernameEnv and PasswordEnv name the vars a standalone controller's
+	// session login reads. Set them instead of an API key: a standalone
+	// UniFi Network Application (the lscr.io container) issues no keys at
+	// all, and answers /api/login with a cookie.
+	UsernameEnv string `yaml:"username_env"` // default DUI_UNIFI_USER
+	PasswordEnv string `yaml:"password_env"` // default DUI_UNIFI_PASS
 }
 
 // Device is one bridged device (a switch, today).
@@ -451,6 +457,19 @@ func (f *File) LogRoot() string {
 
 // APIKey returns the controller API key from the environment ("" if unset).
 func (c Controller) APIKey() string { return os.Getenv(c.APIKeyEnv) }
+
+// Credentials returns the standalone controller's login ("" when unset):
+// the session path, used when no API key is present.
+func (c Controller) Credentials() (user, pass string) {
+	u, p := c.UsernameEnv, c.PasswordEnv
+	if u == "" {
+		u = "DUI_UNIFI_USER"
+	}
+	if p == "" {
+		p = "DUI_UNIFI_PASS"
+	}
+	return os.Getenv(u), os.Getenv(p)
+}
 
 // LocalTransport reports whether a device's options say the bridge runs on
 // the device itself (options.transport: local): its driver runs commands on

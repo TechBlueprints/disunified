@@ -728,6 +728,12 @@ type Snapshot struct {
 	// speaks LLDP as a bridge must not take the uplink mark.
 	UplinkFixed bool
 
+	// Described are the ports whose description the driver rewrote from the
+	// device's own neighbour discovery in this collect. The loop provisions
+	// again from this snapshot, because the controller's port name is drawn
+	// from the description and would otherwise lag by a poll (Aruba LLDP).
+	Described []int
+
 	// LayoutWritten are the ports whose layout (split, re-split, join)
 	// changed since the device's previous snapshot by a write made at the
 	// controller's request through another loop than this device's own: a

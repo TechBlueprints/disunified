@@ -31,7 +31,7 @@ func (c *Client) NetworkFor(ctx context.Context, ip string) (devicemodel.SiteNet
 			IPSubnet string `json:"ip_subnet"`
 		} `json:"data"`
 	}
-	if err := c.do(ctx, "GET", "/proxy/network/api/s/"+c.Site+"/rest/networkconf", nil, &r); err != nil {
+	if err := c.do(ctx, "GET", c.basePath()+"/api/s/"+c.Site+"/rest/networkconf", nil, &r); err != nil {
 		return devicemodel.SiteNetwork{}, err
 	}
 	var best devicemodel.SiteNetwork

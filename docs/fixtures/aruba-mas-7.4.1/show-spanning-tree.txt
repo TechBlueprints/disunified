@@ -1,0 +1,28 @@
+
+
+MST 0 
+Root ID            Address: 0200.0000.0002,  Priority: 32768 
+Regional Root ID   Address: 0200.0000.0002,  Priority: 32768 
+Bridge ID          Address: 0200.0000.0002,  Priority: 32768 
+External root path cost 0, Internal root path cost 0 
+
+
+Interface  Role  State  Port Id  Cost    Type
+---------  ----  -----  -------  ----    ----
+GE0/0/0    Desg  FWD    128.1    20000   P2p  
+GE0/0/1    Desg  FWD    128.2    20000   P2p  
+GE0/0/2    Desg  FWD    128.3    20000   P2p  
+GE0/0/3    Desg  FWD    128.4    200000  P2p  
+GE0/0/4    Desg  FWD    128.5    20000   P2p  
+GE0/0/5    Desg  FWD    128.6    20000   P2p  
+GE0/0/6    Desg  FWD    128.7    200000  P2p  
+GE0/0/8    Desg  FWD    128.9    20000   P2p  
+GE0/0/10   Desg  FWD    128.11   20000   P2p  
+GE0/0/11   Desg  FWD    128.12   200000  P2p  
+GE0/0/12   Desg  FWD    128.13   20000   P2p  
+GE0/0/17   Desg  FWD    128.18   20000   P2p  
+GE0/0/21   Desg  FWD    128.22   20000   P2p  
+GE0/1/0    Desg  FWD    128.129  2000    P2p  
+GE0/1/1    Desg  FWD    128.130  2000    P2p  
+GE0/1/2    Desg  FWD    128.131  2000    P2p  
+

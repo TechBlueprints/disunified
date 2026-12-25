@@ -1,0 +1,15 @@
+
+Aruba Operating System Software.
+ArubaOS (MODEL: ArubaS2500-24P-US), Version 7.4.1.10
+Website: http://www.arubanetworks.com
+Copyright (c) 2016 Aruba, a Hewlett Packard Enterprise company.
+Compiled on 2018-06-26 at 04:31:13 PDT (build 65516) by p4build
+ROM: System Bootstrap, Version CPBoot 1.0.38.0 (build 38162)
+Built: 2013-04-24 05:00:20
+Built by: p4build@re_client_38162
+Switch uptime is 30 days 23 hours 19 minutes 30 seconds
+Reboot Cause: Power cycle/failure (0xee:0xee:0xb)
+Processor XLS 208 (revision A1) with 1023M bytes of memory. 
+955M bytes of System flash
+Activation Key: Not available or unable to contact Activate
+

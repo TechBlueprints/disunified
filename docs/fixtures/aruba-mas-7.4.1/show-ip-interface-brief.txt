@@ -1,0 +1,8 @@
+
+Flags: S - Secondary IP address
+Probe: U - Up, D - Down, U/O - Up & Own IP, N/A - Not Applicable
+Interface                   IP Address / IP Netmask        Admin   Protocol Probe  Flags
+vlan 1                      unassigned / unassigned        Down    Down     N/A 
+vlan 20                   192.0.2.1    / 255.255.255.0     Up      Up       N/A           
+mgmt                        unassigned / unassigned        Up      Down     N/A 
+

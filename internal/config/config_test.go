@@ -12,6 +12,7 @@ func TestLoadExample(t *testing.T) {
 	t.Setenv("DUI_DEVICE_PASS", "x")
 	t.Setenv("DUI_APC_USER", "apc")
 	t.Setenv("DUI_APC_PASS", "x")
+	t.Setenv("ARUBA_PASSWORD", "x")
 	f, err := Load(filepath.Join("..", "..", "deploy", "config.example.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -19,11 +20,15 @@ func TestLoadExample(t *testing.T) {
 	if f.Controller.Host != "192.0.2.1" || f.Controller.APIKeyEnv != "DUI_UNIFI_API_KEY" || f.Controller.Site != "default" {
 		t.Errorf("controller = %+v", f.Controller)
 	}
-	if len(f.Devices) != 7 || f.Devices[6].Driver != "sonic" || f.Devices[6].SSH == "" || f.Devices[5].Driver != "apc-backups" || f.Devices[3].Driver != "apc-ups" || f.Devices[3].Auth != "none" || f.Devices[4].Driver != "podman" || f.Devices[1].Driver != "proxmox" || f.Devices[1].SSH == "" || f.Devices[0].Name != "arista" || f.Devices[0].Driver != "arista-eos" || f.Devices[0].Username != "stu" || f.Devices[0].Password != "x" {
+	if len(f.Devices) != 8 || f.Devices[7].Driver != "sonic" || f.Devices[6].SSH == "" || f.Devices[6].Driver != "aruba-mas" || f.Devices[5].Driver != "apc-backups" || f.Devices[3].Driver != "apc-ups" || f.Devices[3].Auth != "none" || f.Devices[4].Driver != "podman" || f.Devices[1].Driver != "proxmox" || f.Devices[1].SSH == "" || f.Devices[0].Name != "arista" || f.Devices[0].Driver != "arista-eos" || f.Devices[0].Username != "stu" || f.Devices[0].Password != "x" {
 		t.Errorf("devices = %+v", f.Devices)
 	}
 	if f.Devices[0].Model != "auto" || f.Devices[0].UDAPIVersion != "1.0.0" || f.Devices[0].Control.Ports != "all" {
 		t.Errorf("device defaults = %+v", f.Devices[0])
+	}
+	aruba := f.Devices[6]
+	if aruba.SSH != "admin@192.0.2.12" || aruba.Password != "x" || aruba.Model != "USWED72" || aruba.UplinkPort != 5 || aruba.Control.Ports != "off" {
+		t.Errorf("aruba-1 = %+v", aruba)
 	}
 	pdu := f.Devices[2]
 	if pdu.Driver != "apc-pdu" || pdu.URL != "192.0.2.20" || pdu.Control.Outlets != "all" || pdu.Username != "apc" {

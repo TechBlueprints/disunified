@@ -82,6 +82,12 @@ What each driver does today:
   snooping and port mirroring on hardware whose SAI denies it, are mapped in
   [`docs/drivers/sonic-running.md`](docs/drivers/sonic-running.md); the
   working record is [`docs/drivers/sonic.md`](docs/drivers/sonic.md).
+- **`aruba-mas`** — an Aruba Mobility Access Switch (S2500 on ArubaOS 7.4)
+  presented as a 28-port PoE switch: one pty SSH shell per poll running
+  `show` commands only, read-only (port state, VLANs, counters, optics,
+  LLDP, STP, PoE, temperatures and PSUs). SNMP cannot do it on this build:
+  the per-port PVID is not served at all
+  ([`docs/drivers/aruba-mas.md`](docs/drivers/aruba-mas.md)).
 - **`apc-ups`** — an APC Smart-UPS read over Modbus TCP from its own
   SmartConnect port (enabled at the LCD; no network card, no cable): the
   controller gets the battery pipeline (charge, runtime, on-battery, low
@@ -165,7 +171,7 @@ UniFi controller  <── inform (TNBU/AES-GCM, every ~70 s) ──  disunified 
 
 - [`internal/devicemodel`](internal/devicemodel) — the vendor-neutral model of a device and the
   driver contract.
-- `internal/drivers/<driver>` — one driver per vendor/OS (`arista-eos`, `proxmox`, `podman`, `sonic`, `apc-pdu`, `apc-ups`, `apc-backups`, and `stub`, a file-described device for controller experiments), each with its own [`CLAUDE.md`](CLAUDE.md) of working notes; its write-up is `docs/drivers/<driver>.md`, its captures `docs/fixtures/<driver>-<version>/`, its scrub script `scripts/sanitize-<driver>.py`, and its wire-contract and replay cases `internal/device/contract_<driver>_test.go` and `internal/informloop/replay_<driver>_test.go`.
+- `internal/drivers/<driver>` — one driver per vendor/OS (`arista-eos`, `aruba-mas`, `proxmox`, `podman`, `sonic`, `apc-pdu`, `apc-ups`, `apc-backups`, and `stub`, a file-described device for controller experiments), each with its own [`CLAUDE.md`](CLAUDE.md) of working notes; its write-up is `docs/drivers/<driver>.md`, its captures `docs/fixtures/<driver>-<version>/`, its scrub script `scripts/sanitize-<driver>.py`, and its wire-contract and replay cases `internal/device/contract_<driver>_test.go` and `internal/informloop/replay_<driver>_test.go`.
 - [`internal/device`](internal/device) — the inform session (forked from unifi-emu), payload,
   capability claims, persisted adoption state.
 - [`internal/unificfg`](internal/unificfg) — parses the controller's `system_cfg` pushes.

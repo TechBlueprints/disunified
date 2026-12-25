@@ -1,0 +1,11 @@
+
+Codes: C - connected
+       O - OSPF, O(IA) - OSPF inter area
+       O(E1) - OSPF external type 1, O(E2) - OSPF external type 2
+       O(N1) - OSPF NSSA type 1, O(N2) - OSPF NSSA type 2
+       M - mgmt, S - static, * - candidate default
+       D - DHCP 
+
+C        192.0.2.2  /24 is directly connected: vlan20
+C        192.0.2.1   /32 is directly connected: vlan20
+

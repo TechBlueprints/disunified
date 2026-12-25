@@ -1,0 +1,358 @@
+Building Configuration...
+ 
+#
+# Configuration file for ArubaOS
+# ArubaOS Version 7.4.1.10 65516
+version 7.4
+enable secret "******"
+hostname "host-24"
+clock timezone CST -6
+controller config 4
+ip access-list eth validuserethacl
+  permit any 
+!
+netservice svc-dhcp udp 67 68
+netservice svc-dns udp 53
+netservice svc-ftp tcp 21
+netservice svc-h323-tcp tcp 1720
+netservice svc-h323-udp udp 1718 1719
+netservice svc-http tcp 80
+netservice svc-https tcp 443
+netservice svc-icmp 1
+netservice svc-kerberos udp 88
+netservice svc-natt udp 4500
+netservice svc-ntp udp 123
+netservice svc-sip-tcp tcp 5060
+netservice svc-sip-udp udp 5060
+netservice svc-sips tcp 5061
+netservice svc-smtp tcp 25
+netservice svc-ssh tcp 22
+netservice svc-telnet tcp 23
+netservice svc-tftp udp 69
+netservice svc-vocera udp 5002
+ip access-list stateless allowall-stateless
+  any any any  permit 
+!
+ip access-list session cplogout
+  user   alias controller svc-https  dst-nat 8081 
+!
+ip access-list stateless cplogout-stateless
+  user   alias controller sys-svc-https  dst-nat 8081 
+!
+ip access-list stateless dhcp-acl-stateless
+  any any svc-dhcp  permit 
+!
+ip access-list stateless dns-acl-stateless
+  any any svc-dns  permit 
+!
+ip access-list stateless http-acl-stateless
+  any any svc-http  permit 
+!
+ip access-list stateless https-acl-stateless
+  any any svc-https  permit 
+!
+ip access-list stateless icmp-acl-stateless
+  any any svc-icmp  permit 
+!
+ip access-list stateless logon-control-stateless
+  any any svc-icmp  permit 
+  any any svc-dns  permit 
+  any any svc-dhcp  permit 
+  any any svc-natt  permit 
+!
+ip access-list session validuser
+  network 169.254.0.0 255.255.0.0 any any  deny 
+  any any any  permit 
+!
+user-role authenticated
+ access-list stateless allowall-stateless
+!
+user-role denyall
+!
+user-role denydhcp
+!
+user-role guest
+ access-list stateless http-acl-stateless
+ access-list stateless https-acl-stateless
+ access-list stateless dhcp-acl-stateless
+ access-list stateless icmp-acl-stateless
+ access-list stateless dns-acl-stateless
+!
+user-role logon
+ access-list stateless logon-control-stateless
+!
+user-role preauth
+!
+!
+
+crypto ipsec transform-set default-boc-bm-transform esp-aes256 esp-sha-hmac
+crypto ipsec transform-set default-rap-transform esp-aes256 esp-sha-hmac
+
+
+ssh mgmt-auth public-key
+!
+
+
+ntp server 192.0.2.3  
+
+firewall disable-stateful-h323-processing
+!
+ip domain lookup
+!
+aaa authentication mac "default"
+!
+aaa authentication dot1x "default"
+!
+aaa server-group "default"
+ auth-server Internal
+ set role condition role value-of
+!
+aaa profile "default"
+!
+aaa authentication captive-portal "default"
+!
+aaa authentication vpn "default"
+!
+aaa authentication mgmt
+!
+aaa authentication wired
+!
+web-server
+!
+papi-security
+!
+aaa password-policy mgmt
+!
+traceoptions
+!
+probe-profile "default"
+   protocol icmp 
+!
+qos-profile "default"
+!
+policer-profile "default"
+!
+ip-profile
+!
+lcd-menu
+!
+interface-profile ospf-profile "default"
+   area 0.0.0.0
+!
+interface-profile pim-profile "default"
+!
+interface-profile igmp-profile "default"
+!
+stack-profile
+!
+ipv6-profile
+!
+activate-service-firmware
+!
+aruba-central
+!
+rogue-ap-containment
+!
+interface-profile switching-profile "access"
+   switchport-mode trunk
+   access-vlan 20
+   native-vlan 20
+   trunk allowed vlan 8,20,25,200
+!
+interface-profile switching-profile "ap"
+   switchport-mode trunk
+   access-vlan 20
+   native-vlan 20
+   trunk allowed vlan 8,20,25
+!
+interface-profile switching-profile "default"
+   access-vlan 20
+   native-vlan 20
+!
+interface-profile switching-profile "profile-1"
+   switchport-mode trunk
+   access-vlan 20
+   native-vlan 20
+   trunk allowed vlan 8,10,20,25,200
+!
+interface-profile switching-profile "profile-2"
+   switchport-mode trunk
+   access-vlan 20
+   native-vlan 20
+   trunk allowed vlan 5,8,10,15,20,25,200
+!
+interface-profile switching-profile "storage"
+   access-vlan 15
+   native-vlan 15
+!
+interface-profile switching-profile "uplink"
+   switchport-mode trunk
+!
+interface-profile tunneled-node-profile "default"
+!
+interface-profile poe-profile "default"
+!
+interface-profile poe-profile "poe-factory-initial"
+   enable
+!
+interface-profile enet-link-profile "default"
+!
+interface-profile lldp-profile "default"
+!
+interface-profile lldp-profile "lldp-factory-initial"
+   lldp transmit
+   lldp receive
+!
+interface-profile mstp-profile "default"
+!
+interface-profile pvst-port-profile "default"
+!
+vlan-profile dhcp-snooping-profile "default"
+!
+vlan-profile mld-snooping-profile "default"
+!
+vlan-profile igmp-snooping-profile "default"
+!
+vlan-profile igmp-snooping-profile "igmp-snooping-factory-initial"
+!
+spanning-tree
+   mode mstp
+!
+gvrp
+!
+mstp
+!
+lacp
+!
+vlan "1"
+   igmp-snooping-profile "igmp-snooping-factory-initial"
+!
+vlan "5"
+   description "vlan-5"
+!
+vlan "8"
+   description "vlan-8"
+!
+vlan "10"
+   description "vlan-10"
+!
+vlan "15"
+   description "vlan-15"
+!
+vlan "20"
+   description "vlan-20"
+!
+vlan "21"
+   description "vlan-21"
+!
+vlan "25"
+   description "vlan-25"
+!
+vlan "200"
+   description "vlan-200"
+!
+interface gigabitethernet "0/0/0"
+   description "host-9"
+   switching-profile "profile-2"
+!
+interface gigabitethernet "0/0/1"
+   description "host-10"
+   switching-profile "profile-2"
+!
+interface gigabitethernet "0/0/2"
+   description "host-11"
+   switching-profile "profile-2"
+!
+interface gigabitethernet "0/0/3"
+   description "host-12"
+   switching-profile "profile-2"
+!
+interface gigabitethernet "0/0/4"
+   description "host-13"
+   switching-profile "profile-1"
+!
+interface gigabitethernet "0/0/5"
+   description "host-14"
+   switching-profile "ap"
+!
+interface gigabitethernet "0/0/6"
+   description "host-15"
+   switching-profile "ap"
+!
+interface gigabitethernet "0/0/8"
+   description "host-16"
+   switching-profile "profile-2"
+!
+interface gigabitethernet "0/0/9"
+   switching-profile "profile-2"
+!
+interface gigabitethernet "0/0/10"
+   description "host-17"
+!
+interface gigabitethernet "0/0/11"
+   description "host-18"
+!
+interface gigabitethernet "0/0/12"
+   description "host-19"
+   switching-profile "access"
+!
+interface gigabitethernet "0/0/21"
+   description "host-20"
+   switching-profile "profile-2"
+!
+interface gigabitethernet "0/0/23"
+   description "host-21"
+   switching-profile "uplink"
+!
+interface gigabitethernet "0/1/0"
+   description "host-22"
+   mtu 9000
+   switching-profile "profile-2"
+!
+interface gigabitethernet "0/1/1"
+   description "host-23"
+   switching-profile "profile-2"
+!
+interface gigabitethernet "0/1/2"
+   switching-profile "profile-2"
+!
+interface gigabitethernet "0/1/3"
+   switching-profile "profile-2"
+!
+interface gigabitethernet "1/0/1"
+!
+interface vlan "1"
+   shutdown
+!
+interface vlan "20"
+   description "host-5"
+   ip address 192.0.2.1 255.255.255.0
+!
+interface mgmt
+!
+device-group ap
+!
+interface-group gigabitethernet "default"
+   apply-to ALL
+   lldp-profile "lldp-factory-initial"
+   poe-profile "poe-factory-initial"
+!
+
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+
+!
+
+process monitor log
+end
+

@@ -287,6 +287,52 @@ traffic, §9.5).
 
 ---
 
+## `aruba-mas` — Aruba Mobility Access Switch (S2500, ArubaOS 7.4)
+
+Write-up: [`drivers/aruba-mas.md`](drivers/aruba-mas.md). Fixture: [`fixtures/aruba-mas-7.4.1/`](fixtures/aruba-mas-7.4.1).
+
+Verified on one switch, an **S2500-24P on ArubaOS 7.4.1.10**, 2026-12-23:
+every command the driver runs was captured there, the parser tests read
+those captures, and the payload passes the same wire contract as a real
+UniFi switch's inform. **Read-only** — `control: {ports: "off"}` is required.
+
+### Requirements on the switch
+
+- SSH password authentication, and a login user that may `enable`. Nothing
+  else: the driver runs `no paging` and `show` commands only.
+- Reachability from the host running the bridge. The session is a pty shell;
+  it stays open across polls.
+
+### Verified
+
+| What | Where |
+|---|---|
+| Identity: vendor, model, version, hostname, MAC, uptime, memory, CPU | `show version`, `show inventory`, `show hostname`, `show cpu`, `show memory` |
+| Addresses, MGMT out-of-band port | `show ip interface brief` |
+| 28 ports: state, description, MAC, duplex/speed, MTU, flaps, counters, PoE, STP | `show interface`, `show interface status`, `show spanning-tree`, `show poe` |
+| VLANs per port: access PVID, trunk native and allowed set | `show vlan`, `show trunk` |
+| MAC table with VLANs | `show mac-address-table` |
+| LLDP neighbours (name, remote port, capabilities) | `show lldp neighbor` |
+| Optic identity per cage | `show interface transceivers` |
+| Temperatures, PSU capacity/serial/temps/tachometers, PoE draw | `show inventory`, `show poe` |
+| Timezone, NTP servers, STP mode/priority/root | `show running-config`, `show spanning-tree` |
+
+### Known limits (by design) — PRs welcome with a capture
+
+- **Fans are RPM-only.** ArubaOS 7 reports tachometers, never a speed
+  percentage, so `has_fan` is false and the PSU row carries its fans. A PR
+  needs a way to derive the percentage (there is none in `show inventory`).
+- **No PSU output watts**, no MAC-table capacity, no FEC, no optic alarm bits.
+  Each is a field ArubaOS 7 does not serve.
+- **LLDP chassis IDs truncate at 16 characters**, so a MAC chassis ID is
+  reported only when all six octets survive. The neighbour's name and remote
+  port still identify it.
+- **No writes.** Port state, names, VLANs, speed and PoE are reported, not
+  set. A PR would add `Controller` behind the CLI's `interface` config mode,
+  with a live round-trip on one unused port.
+
+---
+
 ## `apc-pdu`, `apc-ups`, `apc-backups` — APC power devices
 
 Write-ups: [`drivers/apc-pdu.md`](drivers/apc-pdu.md), [`drivers/apc-ups.md`](drivers/apc-ups.md), [`drivers/apc-backups.md`](drivers/apc-backups.md).

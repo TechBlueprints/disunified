@@ -1,0 +1,19 @@
+
+Capability codes: (R)Router, (B)Bridge, (A)Access Point, (P)Phone, (S)Station
+                  (r)Repeater, (O)Other
+LLDP Neighbor Information
+-------------------------
+Local Intf  Chassis ID         Capability  Remote Intf        Expiry (Secs)  System Name
+----------  ----------         ----------  -----------        -------------  -----------
+GE0/0/2     02:00:00:00:00:8   B:R:A:S     Port 54            104            host-11              
+GE0/0/5     02:00:00:00:00:50  B:R:A:S     02:00:00:00:00:50  112            host-25
+GE0/0/6     02:00:00:00:00:8   B:R:A:S     02:00:00:00:00:42  116            host-26
+GE0/0/8     02:00:00:00:00:24  B:R:A:S     02:00:00:00:00:24  114            host-16              
+GE0/0/10    02:00:00:00:00:62  B:R:A:S     02:00:00:00:00:62  115            host-17
+GE0/0/12    02:00:00:00:00:35  B           02:00:00:00:00:35  107            host-27
+GE0/0/21    02:00:00:00:00:8   B:R:A:S     Port 54            106            host-28              
+GE0/1/1     02:00:00:00:00:8   B:R:A:S     Port 54            104            host-9               
+GE0/1/2     02:00:00:00:00:8   B:R:A:S     Port 54            104            host-29              
+
+Number of neighbors: 9
+

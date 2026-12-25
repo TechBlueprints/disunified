@@ -189,6 +189,12 @@ type Config struct {
 	// OnLayoutChange runs after a collect whose port layout (lane counts,
 	// interface names) differs from the previous one — a cage split or joined.
 	OnLayoutChange func(snap *devicemodel.Snapshot)
+	// OnDescribed runs after a collect in which the driver rewrote one or
+	// more port descriptions from the device's own neighbour discovery
+	// (snap.Described): the controller draws a port's name from its
+	// description, so its record is provisioned again from this snapshot
+	// rather than waiting for an unrelated layout change.
+	OnDescribed func(snap *devicemodel.Snapshot)
 	// DeviceHost is the address the bridge reaches the switch at, for the
 	// out-of-band management warning ("" = unknown).
 	DeviceHost string
@@ -1851,6 +1857,12 @@ func (l *Loop) collect(ctx context.Context) {
 		}
 		l.layoutByPort = byPort
 		l.saveLayout()
+	}
+	if len(snap.Described) > 0 {
+		l.cfg.Logger.Printf("[%s] port descriptions rewritten from LLDP on ports %v", l.desc.MAC, snap.Described)
+		if l.cfg.OnDescribed != nil {
+			l.cfg.OnDescribed(snap)
+		}
 	}
 }
 
