@@ -217,6 +217,16 @@ switch the same day (§8 there).
     `fe80::N` too -- its EUI-64 half is the interface's MAC;
   - a real MAC address or serial number, even as a "sample" in a unit test
     (use `02:00:00:xx:xx:xx` / `aa:bb:cc:dd:ee:ff`, `SSJ00000000`);
+    **including the separatorless form**: a controller names a device's
+    serial after its MAC, twelve hex digits with no separators, which is
+    neither a colon MAC nor an `SSJ`/digit serial, so both rules above
+    missed it and a real one shipped in a doc with `check-site-info.sh`
+    green (2026-12-23). Do not write an example one here. That
+    script now flags a 12-hex value within four non-alphanumerics of
+    `serial`/`mac`/`hwaddr`/`macaddr`/`chassis`. It stays keyword-scoped on
+    purpose: a bare 12-hex token is also a git abbreviation, a container-id
+    prefix and fixture payload (364 distinct in this tree), so flagging all
+    of them would bury the one that matters;
   - device, site or host names, the LAN topology (which port goes where,
     what is live), deployment hosts and paths, credential locations.
   All of that lives in `local-information/` (gitignored except its README;

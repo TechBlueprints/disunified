@@ -97,5 +97,22 @@ git add fixture.json
 expect "a serial that is SSJ but not all zeros is refused" 1 "$near"
 reset
 
+# A controller names a device's serial after its MAC with no separators; that
+# shape is neither a colon MAC nor an SSJ/digit serial, so it needs its own
+# rule. The keyword has to sit next to the value.
+bare=$(printf '%s%s' 3C5A9B 2F1D08)   # assembled so this file passes the checker
+printf '| device | serial %s | adopted |\n' "$bare" > fixture.md
+printf '{"serial": "%s"}\n' "$bare" > fixture.json
+printf 'snmp.hwaddr=%s\n' "$bare" > fixture.txt
+git add fixture.md fixture.json fixture.txt
+expect "a bare MAC-shaped serial in prose is refused" 1 "$bare"
+expect "a bare MAC-shaped serial in JSON is refused" 1 "$bare"
+expect "a bare MAC-shaped serial in text is refused (--staged)" 1 "$bare" --staged
+reset
+printf '{"serial": "%s", "mac": "%s", "id": "%s"}\n' 020000112233 020000000041 37e36f5adb2b > fixture.json
+git add fixture.json
+expect "scrub-vocabulary MACs, and a bare hex id with no MAC keyword, pass" 0 "ok: no secrets"
+reset
+
 [ "$fails" -eq 0 ] && echo "check-site-info: all rules behave" && exit 0
 exit 1

@@ -25,7 +25,7 @@ so the captured file ([`fixtures/controller-10.6.106/system_cfg.txt`](fixtures/c
 **Every "verify" row needs a capture: Clint sets the feature in the UI (port 2 for port-level
 settings), the bridge records the delta.** That is the capture campaign in §4.
 
-## 0. Two drivers, one map
+## 0. Drivers and one map
 
 Each table carries a status column per driver. **Arista** is the DCS-7160
 on EOS 4.26.14M ([`docs/drivers/arista-eos.md`](drivers/arista-eos.md)); **Proxmox** is a VE 9.1
@@ -35,6 +35,26 @@ flow control, so those capabilities are not claimed and the UI hides them.
 STP on Proxmox is claimed and honoured only on a node whose bridge runs
 under mstpd ([`docs/drivers/proxmox.md`](drivers/proxmox.md) §4b). Both verified live on Network
 10.6.106, 2026-09-19/20.
+
+**TP-Link is not a third column.** `tplink-easysmart`
+([`docs/drivers/tplink-easysmart.md`](drivers/tplink-easysmart.md)) is a driver for a
+consumer Easy Smart switch whose only write is the switch's own address; it claims none of the
+port apply side, so a column would be a wall of `n/a` that hides which rows it *does* fill. Its
+coverage, and every gap with the proof a PR would need, is
+[`docs/support-matrix.md`](support-matrix.md#tplink-easysmart--tp-link-tl-sg108e-easy-smart-switch-ports-read-only).
+Read from the tables above, it fills only device→controller rows:
+
+| Section | Rows it fills | Notes |
+|---|---|---|
+| §1 identity | `mac`, `model`, `model_display`, `version`, `ip`, `hostname` | the identity block (TLVs 1–9); `serial` is unknown to the protocol |
+| §1 clocks | none | the protocol reports no uptime, so the driver sends none |
+| §2 ports | `port_idx`, `ifname`, `name`, `enable`, `up`, `speed`, `full_duplex`, `media` | TLVs 4096/8706; `media` fixed at `MediaCopper1G`, names synthesised as `Port<N>` |
+| §2 counters | `rx_packets`, `tx_packets`, `rx_errors`, `tx_errors` | TLV 16384 good/bad counts; no bytes, dropped, or multicast counters |
+| §2 VLAN | `vlan` (native/PVID) only | TLV 4608; no VLAN table, so no tagged VLANs |
+| not filled | `lldp_table`, `mac_table`, `sfp_*`, PoE, STP, LAG, mirror, storm control, byte counters | the protocol exposes no neighbour or MAC table, so topology placement is absent by design |
+
+Every controller→device row (§3) and every `setstate`/`cmd` path is **n/a**: the driver writes
+nothing, and `system_cfg` is followed read-only.
 
 ## 1. Device → controller: device-level fields
 
