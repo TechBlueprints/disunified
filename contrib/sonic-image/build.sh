@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# build.sh -- build SONiC 202511 with IGMP/MLD snooping (the Micas l2mcd series
-# in ./series) for the virtual switch and for Broadcom, unattended.
+# build.sh -- build SONiC with IGMP/MLD snooping (the Micas l2mcd series in
+# ./series, or ./series-202611) for the virtual switch and for Broadcom,
+# unattended.
 #
 #   ./build.sh                 preflight, prepare, vs, broadcom, summary
 #   ./build.sh preflight       only check the host
@@ -11,15 +12,19 @@
 # everything to $WORK/logs and the images to $OUT/<build id>/.
 #
 # Settings (environment):
-#   WORK=~/sonic-igmp         where the trees and logs go (needs ~300 GB)
+#   RELEASE=202511            202511 (./series) or 202611 (./series-202611): the SONiC
+#                             branch, the series and the Debian release of the containers
+#   WORK=~/sonic-igmp         where the trees and logs go (needs ~300 GB); for 202611
+#                             ~/sonic-igmp-202611, so neither release overwrites the other's
 #   OUT=$WORK/out             where the images go, one directory per build id
 #   JOBS=4                    SONIC_BUILD_JOBS (packages built in parallel)
 #   DX010_SAI=legacy-th       legacy-th: DX010 on libsaibcm 13.2.1 (series 0005), image
 #                             sonic-broadcom-legacy-th.bin; xgs: leave 0005 out, the
-#                             DX010 takes the 14.3 SAI from sonic-broadcom.bin
+#                             DX010 takes the XGS SAI (14.3 on 202511, 16.1 on 202611)
+#                             from sonic-broadcom.bin
 #   BUILD_NUMBER=YYYYMMDD     the number in the build id <branch>.<number>-<sha>
-#   FOLLOW_HEAD=0             1: build on the current 202511 tips with git am -3
-#                             instead of the bases in series/BASES
+#   FOLLOW_HEAD=0             1: build on the release branch's current tips with
+#                             git am -3 instead of the bases in the series' BASES
 #   FAILFAST=1                build l2mcd, swss and docker-l2mcd before the vs image
 #   PLATFORMS="vs broadcom"   what "all" builds
 #   VS_DOCKER=0               1: also build docker-sonic-vs.gz
@@ -29,8 +34,13 @@
 set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-SERIES=$HERE/series
-WORK=${WORK:-$HOME/sonic-igmp}
+RELEASE=${RELEASE:-202511}
+export -n RELEASE                        # this script's own; make must not see it
+case "$RELEASE" in                       # SLAVE: the Debian release the containers build in
+  202511) SERIES=$HERE/series;        SLAVE=bookworm; WORK=${WORK:-$HOME/sonic-igmp} ;;
+  202611) SERIES=$HERE/series-202611; SLAVE=trixie;   WORK=${WORK:-$HOME/sonic-igmp-202611} ;;
+  *) echo "RELEASE must be 202511 or 202611, not '$RELEASE'" >&2; exit 2 ;;
+esac
 OUT=${OUT:-$WORK/out}
 JOBS=${JOBS:-4}
 DX010_SAI=${DX010_SAI:-legacy-th}
@@ -41,7 +51,8 @@ PLATFORMS=${PLATFORMS:-vs broadcom}
 VS_DOCKER=${VS_DOCKER:-0}
 RESUME=${RESUME:-0}
 SKIP_PREFLIGHT=${SKIP_PREFLIGHT:-0}
-BRANCH=igmp-202511                       # local branch name; it is the first part of the build id
+SUBMODULES="sonic-swss sonic-swss-common sonic-utilities sonic-l2mcd sonic-mgmt-common sonic-sairedis"
+BRANCH=igmp-$RELEASE                     # local branch name; it is the first part of the build id
 URL_BUILDIMAGE=https://github.com/sonic-net/sonic-buildimage.git
 export BUILD_NUMBER
 export GIT_COMMITTER_NAME=${GIT_COMMITTER_NAME:-sonic-igmp-build}
@@ -54,6 +65,7 @@ mkdir -p "$LOGS"
 log()  { printf '%s  %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOGS/build.log"; }
 die()  { log "ERROR: $*"; exit 1; }
 base_of() { awk -v r="$1" '$1 == r {print $2}' "$SERIES/BASES"; }
+patches_of() { sed 's/#.*//' "$SERIES/$1/series" | awk 'NF {print $1}'; }   # a series may hold comments only: no patches
 
 on_error() {
   local rc=$? line=$1
@@ -92,7 +104,7 @@ preflight() {
   chk  "overlay module" '[ -d /sys/module/overlay ]' "sudo modprobe overlay"
   chk  "/dev/kvm (the vs image is installed in a KVM guest, as root inside the privileged slave)" '[ -c /dev/kvm ]' "on a Proxmox guest: CPU type host, nested virtualisation on"
   chk  "git >= 2.25" '[ "$(printf "%s\n2.25\n" "$(git --version | awk "{print \$3}")" | sort -V | head -n 1)" = 2.25 ]'
-  chk  "github reachable" 'git ls-remote --exit-code "$URL_BUILDIMAGE" refs/heads/202511 >/dev/null 2>&1'
+  chk  "github reachable" 'git ls-remote --exit-code "$URL_BUILDIMAGE" "refs/heads/$RELEASE" >/dev/null 2>&1'
   local cores mem free
   cores=$(nproc); mem=$(awk '/MemTotal/ {printf "%d", $2 / 1048576}' /proc/meminfo)
   mkdir -p "$WORK"; free=$(df -BG --output=avail "$WORK" | tail -n 1 | tr -dc 0-9)
@@ -100,6 +112,10 @@ preflight() {
   warn "memory: ${mem} GB (64 planned; JOBS=$JOBS)" '[ "$mem" -ge 32 ]'
   chk  "free disk at $WORK: ${free} GB (two trees need ~250-300)" '[ "$free" -ge 220 ]'
   warn "docker root has room: $(df -BG --output=avail "$(docker info -f "{{.DockerRootDir}}" 2>/dev/null || echo /)" | tail -n 1 | tr -dc 0-9) GB" '[ "$(df -BG --output=avail "$(docker info -f "{{.DockerRootDir}}" 2>/dev/null || echo /)" | tail -n 1 | tr -dc 0-9)" -ge 60 ]' "slave images live there"
+  local r
+  for r in sonic-buildimage $SUBMODULES; do
+    [ -f "$SERIES/$r/series" ] || { log "FAIL  $SERIES/$r/series is missing (a repository without patches has one with a comment only)"; fail=1; }
+  done
   case "$DX010_SAI" in legacy-th|xgs) ;; *) log "FAIL  DX010_SAI must be legacy-th or xgs"; fail=1;; esac
   [ "$fail" = 0 ] || die "preflight failed"
 }
@@ -107,10 +123,12 @@ preflight() {
 # ---------------------------------------------------------------------------
 apply_series() {   # apply_series <dir> <series name> [skip-glob]
   local dir=$1 name=$2 skip=${3:-} p list=()
+  [ -f "$SERIES/$name/series" ] || { echo "$SERIES/$name/series is missing"; return 1; }
   while read -r p; do
     [ -n "$skip" ] && [[ $p == $skip ]] && { echo "skipping $p"; continue; }
     list+=("$SERIES/$name/$p")
-  done < "$SERIES/$name/series"
+  done < <(patches_of "$name")
+  [ "${#list[@]}" -gt 0 ] || { echo "$name: no patches on $RELEASE"; return 0; }
   if [ "$FOLLOW_HEAD" = 1 ]; then
     git -C "$dir" am -3 --keep-non-patch --whitespace=nowarn "${list[@]}"
   else
@@ -121,8 +139,8 @@ apply_series() {   # apply_series <dir> <series name> [skip-glob]
 do_prepare() {
   local bi=$PREP/sonic-buildimage base
   rm -rf "$PREP"; mkdir -p "$PREP"
-  git clone --single-branch --branch 202511 "$URL_BUILDIMAGE" "$bi"
-  if [ "$FOLLOW_HEAD" = 1 ]; then base=$(git -C "$bi" rev-parse origin/202511)
+  git clone --single-branch --branch "$RELEASE" "$URL_BUILDIMAGE" "$bi"
+  if [ "$FOLLOW_HEAD" = 1 ]; then base=$(git -C "$bi" rev-parse "origin/$RELEASE")
   else base=$(base_of sonic-buildimage); git -C "$bi" cat-file -e "$base^{commit}"; fi
   git -C "$bi" checkout -q -B "$BRANCH" "$base"
   if [ "$DX010_SAI" = xgs ]; then apply_series "$bi" sonic-buildimage '0005-*'
@@ -132,7 +150,7 @@ do_prepare() {
   make -C "$bi" init
 
   local sub dir want have
-  for sub in sonic-swss sonic-swss-common sonic-utilities sonic-l2mcd sonic-mgmt-common sonic-sairedis; do
+  for sub in $SUBMODULES; do
     dir=$bi/src/$sub
     have=$(git -C "$dir" rev-parse HEAD)
     want=$(base_of "$sub")
@@ -146,10 +164,11 @@ do_prepare() {
 
   {
     echo "prepared   $(date -u +%FT%TZ)"
+    echo "release    $RELEASE"
     echo "dx010_sai  $DX010_SAI"
     echo "follow     $FOLLOW_HEAD"
     echo "buildimage $(git -C "$bi" rev-parse HEAD) on $base"
-    for sub in sonic-swss sonic-swss-common sonic-utilities sonic-l2mcd sonic-mgmt-common sonic-sairedis; do
+    for sub in $SUBMODULES; do
       echo "$sub $(git -C "$bi/src/$sub" rev-parse HEAD) on $(base_of "$sub")"
     done
     echo "series sha256:"; (cd "$SERIES" && find . -name '*.patch' | sort | xargs sha256sum)
@@ -175,12 +194,12 @@ do_tree() {   # copy the prepared tree for one platform (relocatable after make 
 
 do_configure() { make -C "$WORK/tree-$1/sonic-buildimage" configure PLATFORM="$1"; }
 
-do_failfast() {   # the changed packages first, in the bookworm slave
+do_failfast() {   # the changed packages first, in the slave the containers build in
   local bi=$WORK/tree-$1/sonic-buildimage
-  BLDENV=bookworm make -C "$bi" -f Makefile.work SONIC_BUILD_JOBS="$JOBS" \
-    target/debs/bookworm/libswsscommon_1.0.0_amd64.deb \
-    target/debs/bookworm/l2mcd_1.0.0_amd64.deb \
-    target/debs/bookworm/swss_1.0.0_amd64.deb \
+  BLDENV=$SLAVE make -C "$bi" -f Makefile.work SONIC_BUILD_JOBS="$JOBS" \
+    target/debs/$SLAVE/libswsscommon_1.0.0_amd64.deb \
+    target/debs/$SLAVE/l2mcd_1.0.0_amd64.deb \
+    target/debs/$SLAVE/swss_1.0.0_amd64.deb \
     target/docker-l2mcd.gz
 }
 
@@ -238,7 +257,7 @@ summary() {
 # ---------------------------------------------------------------------------
 touch "$LOGS/build.log.start"
 cmd=${1:-all}
-log "build.sh $cmd: WORK=$WORK OUT=$OUT JOBS=$JOBS DX010_SAI=$DX010_SAI BUILD_NUMBER=$BUILD_NUMBER FOLLOW_HEAD=$FOLLOW_HEAD"
+log "build.sh $cmd: RELEASE=$RELEASE WORK=$WORK OUT=$OUT JOBS=$JOBS DX010_SAI=$DX010_SAI BUILD_NUMBER=$BUILD_NUMBER FOLLOW_HEAD=$FOLLOW_HEAD"
 case "$cmd" in
   preflight) preflight ;;
   prepare)   [ "$SKIP_PREFLIGHT" = 1 ] || preflight; prepare ;;

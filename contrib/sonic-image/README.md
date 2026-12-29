@@ -6,7 +6,7 @@ the `sonic` driver's hardware runs. What each patch enables, and when the
 image is needed at all, is [`docs/drivers/sonic-running.md`](../../docs/drivers/sonic-running.md)
 §3; the record of building and testing it is [`docs/drivers/sonic.md`](../../docs/drivers/sonic.md) §8.
 
-**Licensing.** The patches under `series/` modify SONiC, which is licensed
+**Licensing.** The patches under `series/` and `series-202611/` modify SONiC, which is licensed
 under the Apache License 2.0 (`series/LICENSE`, SONiC's own copy); they are
 offered under the same terms. Four of them are upstream pull requests or
 commits carried as they are, rebased onto this series' bases (their PR or
@@ -37,6 +37,31 @@ The why, the validation plan and the hard unknowns are in
 | `vs-stp-hold/` | (on a VS with the bridge's deb) the VLAN hold of sonic-swss 0006: a Redis MONITOR kept to the VLAN and STP writes, a run-time VLAN, spanning tree off/on/off through the bridge's stored push, a MONITOR from an armed image's first boot, and the parser that reduces them (its README) |
 | `vs-stp-test.sh` | (on the VS, after the image's l2mcd is swapped for the one under test) IGMP across a port spanning tree holds: a neighbour namespace without STP with two legs into Ethernet8 and Ethernet12, a host behind Ethernet16, the kernel bridge in user-space STP mode with Ethernet12 blocking; receive, send, leave and STP-off checks (`docs/drivers/sonic.md` §11.43). Without a VS guest, the build host runs the VS image itself: `kvm` in a privileged bookworm slave container with `--network host`, user-mode networking with `restrict=on` and `hostfwd=tcp:127.0.0.1:2222-:22` (a `docker -p` publish of qemu's forward times out at the SSH banner), and a key put in admin's `authorized_keys` over the serial socket. The VS host has no `bridge(8)`, and systemd refuses a fourth swss restart in quick succession |
 | `dry-run.sh` | (in the Claude desktop app's Terminal panel, run it as `env -u GIT_CONFIG_PARAMETERS ./dry-run.sh`: the panel sets `safe.bareRepository=explicit`, which refuses the script's bare object stores) every check that does not need the build host (the series applies, templates render, YANG parses, rules resolve, CLI compiles); it passed on 2026-11-01 (`dry-run.log`) and again on 2026-11-07 with sonic-buildimage 0013 (the Mac's work clones of sonic-swss and sonic-l2mcd lag the series, so that run fetched those two from upstream; it needs bash 4+, e.g. Homebrew's) |
+
+## Two releases: `RELEASE`
+
+`build.sh` and `dry-run.sh` work on SONiC 202511 unless told otherwise;
+`RELEASE=202611` in front of either selects the port to **202611**. Everything
+else in this file describes 202511, which stays the release to build until a
+202611 image has been confirmed on a switch (none has been built yet).
+
+| | `RELEASE=202511` (default) | `RELEASE=202611` |
+|---|---|---|
+| patches, bases, rebase record | `series/` | `series-202611/` (same numbers and names; what is different is in its `CONFLICTS.md`) |
+| local branch, first part of the build id | `igmp-202511` | `igmp-202611` |
+| the changed containers and the fail-fast stage | Debian bookworm | Debian trixie |
+| build trees (`WORK`) | `~/sonic-igmp` | `~/sonic-igmp-202611` |
+| SAI for the DX010 (`DX010_SAI=legacy-th` / `xgs`) | 13.2.1.100 / 14.3 | 13.2.1.141 / 16.1 |
+
+```bash
+RELEASE=202611 PYTHON=/tmp/v/bin/python ./dry-run.sh
+RELEASE=202611 PLATFORMS=vs ./build.sh
+```
+
+`dry-run.sh` exits 2, not 0, while a repository's directory in the series has no
+`series` file: it prints `wait` for each check that needs it, and `build.sh`'s
+preflight refuses to start. A repository that needs no patches has a `series` file
+holding only a comment.
 
 ## The series in one table
 

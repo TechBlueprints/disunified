@@ -1,0 +1,12 @@
+# <series dir> <base commit> <base date>: each series applies with git am
+# on exactly this commit. sonic-buildimage 202611 pins sonic-swss,
+# sonic-swss-common, sonic-utilities, sonic-mgmt-common and sonic-sairedis at
+# these same commits; sonic-l2mcd is the submodule commit patch 0002 of
+# sonic-buildimage adds.
+sonic-buildimage c0c54000eaa22a34fec9947ccd0539fce03592e2 2026-12-23
+sonic-swss 77f2a9c663ed60c3da00e71e604d0d211f56263d 2026-12-20
+sonic-swss-common 4e6e5e1f47314f82c5ab3fc52a19acb0a601fba2 2026-12-12
+sonic-utilities e01741e3786770d35d4d98562f51cbf10896978c 2026-12-11
+sonic-l2mcd 651a13bdf036e719661d38de0463b1c5e1c5726c 2026-08-13
+sonic-mgmt-common cfca79172dd27fada092555ed9646979595ed6a2 2026-12-16
+sonic-sairedis 18d5724e4df8d18d38ad55f750a0e51ce08324e2 2026-12-12
