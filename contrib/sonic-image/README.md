@@ -58,6 +58,11 @@ RELEASE=202611 PYTHON=/tmp/v/bin/python ./dry-run.sh
 RELEASE=202611 PLATFORMS=vs ./build.sh
 ```
 
+For 202611 `build.sh` passes `--sysctl net.ipv6.conf.all.disable_ipv6=0` to the build
+container through `SONIC_BUILDER_EXTRA_CMDLINE`: a unit test in the release's own
+sonic-platform-daemons (`ycabled`, `ipv6_soc`) listens on `[::1]`, which a container on
+Docker's default bridge does not have. Set the variable yourself to replace it.
+
 `dry-run.sh` exits 2, not 0, while a repository's directory in the series has no
 `series` file: it prints `wait` for each check that needs it, and `build.sh`'s
 preflight refuses to start. A repository that needs no patches has a `series` file
