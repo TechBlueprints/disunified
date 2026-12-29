@@ -1,20 +1,25 @@
 # Installed by the disunified bridge's sonic driver (docs/drivers/sonic.md 11.47).
 # Its stop takes every front-panel port down in the chip before syncd and
 # swss stop, for the stops that never run SONiC's reboot script (and its
-# pre-check): systemctl reboot, shutdown, poweroff, a swss or syncd stop or
-# restart, config reload. Ordered after syncd and swss, so it is stopped
-# before them; part of both, so stopping either stops it first; wanted by
-# swss, so every start of swss (a boot, a restart, config reload's restart
-# of sonic.target) starts it again. Never WantedBy=sonic.target: a target is
+# pre-check): systemctl reboot, shutdown, poweroff, a swss stop or restart,
+# config reload. Ordered after syncd and swss, so it is stopped before them;
+# part of swss, so stopping swss stops it first; wanted by swss, so every
+# start of swss (a boot, a restart, config reload's restart of sonic.target)
+# starts it again. Never WantedBy=sonic.target: a target is
 # ordered after the units it wants, swss is ordered after sonic.target, and
 # that cycle made systemd drop sonic.target's start at boot (the lab VS,
 # 2026-12-03: no swss, no syncd). A warm or fast restart keeps the ports up
 # (l2d checks STATE_DB), and so does a stop with syncd already gone (the
 # reboot script's own leave ran before).
+# Not part of syncd: 202611's swss.sh stops syncd with --job-mode=fail while a
+# restart of swss still holds this unit's start job, and systemd then refused
+# the stop as contradicting it: swss came up on the old syncd and restarted
+# once more (the lab VS, 2026-12-29). A stop of syncd alone, by hand, has no
+# leave for that.
 [Unit]
 Description=disunified leave: front-panel ports down in the chip before syncd stops
 After=database.service swss.service syncd.service
-PartOf=swss.service syncd.service
+PartOf=swss.service
 
 [Service]
 Type=oneshot

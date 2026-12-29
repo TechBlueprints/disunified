@@ -13672,7 +13672,14 @@ exits 0: a failure is logged at ERR and the stop goes on.
   checked on the VS): it reaches the pre-check.
 
 **A swss restart and `config reload` leave too.** The chip is detached
-there as well until syncd starts again, so the unit is part of both. swss's
+there as well until syncd starts again, so the unit is part of swss, whose
+stop takes syncd with it. (Until 2026-12-29 it was part of syncd too. On the
+202611 image `swss.sh` stops syncd with `systemctl stop --job-mode=fail`;
+while a `systemctl restart swss` still held the unit's start job, systemd
+refused that stop as contradicting it, swss came up on the old syncd and
+restarted once more. Part of swss alone, two restarts and a `config reload`
+on the 202611 lab VS each went through once, the ports dark first. A stop
+of syncd alone, by hand, has no leave.) swss's
 start flushes APPL_DB and rebuilds it from CONFIG_DB, so the ports come back
 by themselves. A swss restart stops the unit and does not start it again
 (the restart reaches it through `PartOf` as a stop; no start followed on the
