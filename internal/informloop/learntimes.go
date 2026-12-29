@@ -197,6 +197,9 @@ func (t *learnTimes) write() error {
 	if err := os.MkdirAll(filepath.Dir(t.path), 0o755); err != nil {
 		return err
 	}
+	// Not synced to the disk, unlike the state files (internal/atomicfile):
+	// it is rewritten whenever a MAC is learned or leaves, on some devices to
+	// flash, and a lost or empty file only costs the learn times.
 	tmp := t.path + ".tmp"
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", tmp, err)

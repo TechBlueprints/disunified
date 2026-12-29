@@ -834,7 +834,7 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     (`docker run -u root`), with the tree's `target/debs/bookworm` installed.
 - **A LAG's L2MC member keeps the egress ports it was made with
   (`docs/drivers/sonic.md` §8.16, measured on a test LAG 2026-11-15; fixed
-  by sonic-swss 0005, not yet in an image).** The legacy-TH SAI programs
+  by sonic-swss 0005, in the DX010's image since 2026-11-16).** The legacy-TH SAI programs
   one egress per LAG member distributing at creation and never follows a
   change. A removal after another member started distributing is refused
   ITEM_NOT_FOUND (`mcast egress remove failed with error Entry not found`).
@@ -867,7 +867,7 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   port netdevs bypass the kernel bridge, and its CPU sends bypass the chip's
   STP check: before 0019, a port l2d held blocking became a router port and a
   group member, and IGMP crossed it both ways. 0019 reads the kernel bridge
-  port state; the running image (`20261116-6c8eb1cf7`) does not have it.
+  port state; the DX010's images have it since 2026-12-02.
   Facts that cost time on the way:
   - A bridge port's state reaches userspace in an AF_BRIDGE `RTM_NEWLINK`
     whose `IFLA_PROTINFO` type carries `NLA_F_NESTED`; mask the flag.
@@ -1415,7 +1415,8 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     `FLEX_COUNTER_TABLE` entry into FLEX_COUNTER_DB. syncd still reads that
     queue and takes the entry as a per-port add.
   - **The driver re-sends** an entry unpolled in two collects. The real
-    fix is the kit's sonic-sairedis 0001, not yet in an image.
+    fix is the kit's sonic-sairedis 0001, in the DX010's images since
+    2026-12-02.
 - **A fresh capture** is `ssh <switch> 'python3 -' < internal/drivers/sonic/collect.py
   > raw` (as the login user, read-only), then `scripts/sanitize-sonic.py raw
   <image dir>/collect-<name>.txt` beside that image's `config-help.txt`. A
@@ -1816,7 +1817,7 @@ was restarted.
     when checking where a secret went.
   - **A closed port is in the hold VLAN alone (`dot1x_hold.go`, l2d's "VLAN
     placement", `docs/drivers/sonic.md` §11.26.15, 2026-12-01; proven on the
-    lab VS, not yet on the DX010).** Options `dot1x_hold_vlan` /
+    lab VS, and on the DX010 2026-12-02).** Options `dot1x_hold_vlan` /
     `dot1x_anchor_vlan` (4093 / 4092, `off`), reserved while 802.1X is on:
     made before the batch, kept by the prune, hidden, refused in a push. The
     controller's VLANs for a held port are l2.json's `dot1x.vlans` and its

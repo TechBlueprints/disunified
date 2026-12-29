@@ -25,6 +25,9 @@ import (
 // untagged VLAN, VLAN config on a LAG member or a mirror destination, a
 // missing VLAN or PortChannel), so a wrong order fails a test.
 type FixtureRunner struct {
+	// the capture split into its sections, and the text that was split
+	split    map[string]string
+	splitOf  string
 	Fixture  string
 	Help     map[string]string // "config interface --help" -> output
 	Commands []string          // every write, in order, as sent (with sudo)
@@ -378,16 +381,34 @@ func (f *FixtureRunner) Run(_ context.Context, command, stdin string) (string, e
 		return "", nil
 	case command == batchCommand:
 		out := ""
+		var putBack []string
 		for _, line := range strings.Split(stdin, "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" || line == "set -e" {
+				continue
+			}
+			if line == "echo "+batchSaving {
+				out += batchSaving + "\n"
 				continue
 			}
 			if line == "echo "+batchDone {
 				out += batchDone + "\n"
 				continue
 			}
+			if line == putBackDone {
+				putBack = nil
+				continue
+			}
+			if m := putBackRe.FindStringSubmatch(line); m != nil {
+				putBack = strings.Split(strings.ReplaceAll(m[1], `'\''`, "'"), "; ")
+				continue
+			}
 			if err := f.apply(line); err != nil {
+				for _, l := range putBack { // the shell's exit trap
+					if perr := f.apply(strings.TrimSuffix(l, " >/dev/null 2>&1")); perr != nil {
+						return out, fmt.Errorf("exit trap: %s: %w", l, perr)
+					}
+				}
 				f.batchEnded()
 				return out, fmt.Errorf("%s: %w", line, err) // set -e: the batch stops here
 			}
@@ -407,8 +428,17 @@ func (f *FixtureRunner) Close() error {
 
 // --- the capture's CONFIG_DB ---
 
+// sections is the capture split once per change of its text: the simulated
+// orchagent looks tables up for every rule it checks.
+func (f *FixtureRunner) sections() map[string]string {
+	if f.split == nil || f.splitOf != f.Fixture {
+		f.split, f.splitOf = sections(f.Fixture), f.Fixture
+	}
+	return f.split
+}
+
 func (f *FixtureRunner) table(sec string) table {
-	t, err := parseTable(sec, sections(f.Fixture)[sec])
+	t, err := parseTable(sec, f.sections()[sec])
 	if err != nil || t == nil {
 		return table{}
 	}
@@ -524,6 +554,9 @@ func (f *FixtureRunner) isMirrorDst(iface string) bool {
 	}
 	return false
 }
+
+// putBackRe is putBackTrap's line.
+var putBackRe = regexp.MustCompile(`^trap 'set \+e; (.*)' EXIT$`)
 
 // apply records one write and applies it to the capture.
 func (f *FixtureRunner) apply(line string) error {

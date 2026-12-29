@@ -62,6 +62,23 @@ contract is `internal/devicemodel/driver.go` + `model.go`.
   `docs/adding-a-device.md` §2; counters that exist only as text go through
   a `TextRunner`-style capability, never through guessing.
 - Live verification order and what to record is in `docs/adding-a-device.md` §4.
+- **Replace a file on a device with a temporary file in the same directory
+  and `mv -f`.** `install -D` removes the old file first: a reader in
+  between finds none, and a power cut leaves an empty one.
+- **A failed second step is remembered.** The file has its wanted text but
+  the reload, restart or save after it failed: comparing the text alone
+  says "nothing to do" for ever. Keep "not done yet" and run it again.
+- **Take away only what the bridge made.** "Not in this push" is not "the
+  operator removed it": a bond, a mirror session or a routed network is
+  removed only when the state directory says the bridge made it.
+- **A guard for the bridge's own way in asks about the way the transport
+  uses**: over SSH, TCP 22 to the device; on the device, the controller's
+  answers from its inform port. Prove it with a probe after the write.
+- **A refused setting stops only what depends on it.** Run the independent
+  steps, join the errors; guards, blocks and access rules never wait for
+  NTP or a name.
+- **A power cycle is sent once.** An on or off may be repeated when no answer
+  came; a repeated cycle drops the load a second time.
 - **A host read over SSH uses `internal/sshrun`** (`Runner` + `SSH`), one
   script per poll printing tagged sections, and a `FixtureRunner` that
   serves the capture and records writes. Reduce the script's output *on
@@ -92,7 +109,8 @@ contract is `internal/devicemodel/driver.go` + `model.go`.
   card's own file, and a card's config.ini uploads share one `Uploads` gate
   (the appliers', the driver's `ApplyAddress` and the PDU's outlet names;
   a new upload takes its turn there too, `Uploads.Take`): the card drops an upload that lands
-  while it applies the last.
+  while it applies the last. Files go to and from a card through
+  `apcnmc.FTP`, whose deadline covers every connection of the transfer.
 - **`reach` is not a driver** either: the MAC, netmask, gateway, gateway
   MAC and reported address of a device that cannot report them itself
   (`apc-ups`, `apc-backups`, `stub`). The netmask and gateway come from the

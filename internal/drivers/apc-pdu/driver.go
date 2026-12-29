@@ -115,6 +115,7 @@ var (
 	_ devicemodel.Device            = (*Collector)(nil)
 	_ devicemodel.OutletController  = (*Collector)(nil)
 	_ devicemodel.OutletCycler      = (*Collector)(nil)
+	_ devicemodel.OutletPlanner     = (*Collector)(nil)
 	_ devicemodel.Capable           = (*Collector)(nil)
 	_ devicemodel.AddressController = (*Collector)(nil)
 	_ devicemodel.SyslogController  = (*Collector)(nil)

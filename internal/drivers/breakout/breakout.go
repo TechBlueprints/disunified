@@ -1,6 +1,6 @@
 // Package breakout presents a split cage of another bridged switch as a
-// five-port switch of its own (a "lane switch"): ports 1..4 are the lanes,
-// port 5 is the breakout cable, marked as the uplink. It has no device of
+// five-port switch of its own (a "lane switch"): port 1 is the breakout
+// cable, marked as the uplink, ports 2..5 are the lanes. It has no device of
 // its own -- it reads the lanes from its parent driver's last snapshot and
 // writes them through the parent's own plan (devicemodel.LaneProvider) --
 // and runs in the same process as its parent, as another entry of the same

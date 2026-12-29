@@ -76,39 +76,6 @@ func (c *Client) ManagementIPv6(ctx context.Context, vlan int) (bool, error) {
 	return false, fmt.Errorf("no network with VLAN %d on site %s", vlan, c.Site)
 }
 
-// SeedPortConfig writes the switch's own per-port state into the
-// controller as port overrides — native VLAN, tagged set, disabled — for
-// every port the controller has not configured yet. It runs once when the
-// adoption handshake completes, so the controller's first push describes
-// the switch as it is instead of "every port at its defaults", which would
-// have the bridge strip whatever the switch had (a Proxmox guest's VLAN
-// tag, 2026-09-20). Ports whose VLANs are not site networks are left alone
-// and named in the returned notes. UniFi is the source of truth from then on.
-func (c *Client) SeedPortConfig(ctx context.Context, mac string, snap *devicemodel.Snapshot) (seeded int, notes []string, err error) {
-	dev, err := c.DeviceByMAC(ctx, mac)
-	if err != nil {
-		return 0, nil, err
-	}
-	nets, err := c.Networks(ctx)
-	if err != nil {
-		return 0, nil, err
-	}
-	overrides, seeded, notes := seedOverrides(snap, nets, dev.PortOverrides, nil)
-	if seeded == 0 {
-		return 0, notes, nil
-	}
-	fields := map[string]any{"port_overrides": overrides}
-	for _, o := range dev.OOBPortConfig {
-		if on, _ := o["enabled"].(bool); on {
-			fields["oob_port_config"] = []map[string]any{}
-		}
-	}
-	if err := c.UpdateDevice(ctx, dev.ID, fields); err != nil {
-		return 0, notes, fmt.Errorf("seed port config: %w", err)
-	}
-	return seeded, notes, nil
-}
-
 // configured reports whether an override carries real port configuration.
 // The controller expands a name-only override into `forward: all` with the
 // default network, which is still "unconfigured": only a profile, a

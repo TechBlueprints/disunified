@@ -401,6 +401,12 @@ func (c *Collector) applyL3(ctx context.Context) (int, error) {
 		}
 		changed += len(pl.ops)
 	}
+	// What the batch wrote is the driver's from here on, whatever becomes of
+	// the DHCP servers: unrecorded, it would count as the operator's own and
+	// never be taken away again.
+	written := pl.managed.clone()
+	written.DHCPd = append([]string(nil), m.DHCPd...)
+	c.keepL3(written)
 	if len(pl.dhcpd) > 0 {
 		b, _ := json.Marshal(pl.dhcpd)
 		var names []string
@@ -421,15 +427,21 @@ func (c *Collector) applyL3(ctx context.Context) (int, error) {
 	if c.state == st {
 		c.state = pl.sim
 	}
-	before := c.managedL3
-	c.managedL3 = pl.managed
 	c.mu.Unlock()
-	if !reflect.DeepEqual(before, pl.managed) {
+	c.keepL3(pl.managed)
+	return changed, nil
+}
+
+func (c *Collector) keepL3(m l3Managed) {
+	c.mu.Lock()
+	before := c.managedL3
+	c.managedL3 = m
+	c.mu.Unlock()
+	if !reflect.DeepEqual(before, m) {
 		if err := c.saveManaged(); err != nil {
 			c.Log.Printf("sonic: keeping %s: %v (the bridge's L3 ownership is held in memory)", managedFile, err)
 		}
 	}
-	return changed, nil
 }
 
 // l3Plan is planL3's result.
@@ -571,7 +583,16 @@ func (c *Collector) planL3(st *swState, d devicemodel.DeviceDesired, m l3Managed
 			note("network %q (%s): DHCP relay on a routed port is not something SONiC's relay configures; not relayed", r.in.Name, r.in.Where())
 			continue
 		}
-		wantRelay[atoi(id)] = r.in.DHCP.Relays
+		// The servers go into a root command line: addresses only.
+		var servers []string
+		for _, s := range r.in.DHCP.Relays {
+			if net.ParseIP(s) == nil {
+				note("network %q (%s): DHCP relay server %q is not an IP address; left out", r.in.Name, r.in.Where(), s)
+				continue
+			}
+			servers = append(servers, s)
+		}
+		wantRelay[atoi(id)] = servers
 	}
 	relayVLANs := map[int]bool{}
 	for _, id := range m.Relays {

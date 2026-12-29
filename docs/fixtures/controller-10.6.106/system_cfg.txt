@@ -2,7 +2,7 @@
 unifi.version=10.6.106
 unifi.anonymous_controller_id=<id>
 unifi.anonymous_site_id=<id>
-unifi.reporterid=0cbe76bc-d618-41ac-b86a-c7a9a796eba6
+unifi.reporterid=00000000-0000-0000-0000-000000000001
 unifi.siteid=<id>
 unifi.idp=enabled
 unifi.mcip=239.254.127.63

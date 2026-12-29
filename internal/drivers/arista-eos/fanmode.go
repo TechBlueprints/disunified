@@ -85,7 +85,7 @@ func (c *Collector) ApplyFanMode(ctx context.Context, mode devicemodel.FanMode) 
 	}
 	batch := append([]string{"enable", "configure"}, cmds...)
 	batch = append(batch, "end", "write memory")
-	if err := c.t.Configure(ctx, batch); err != nil {
+	if err := c.configure(ctx, batch); err != nil {
 		return fmt.Errorf("eos fan mode %s: %w", mode, err)
 	}
 	c.mu.Lock()

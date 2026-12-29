@@ -3,16 +3,19 @@ package sonic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/TechBlueprints/disunified/internal/atomicfile"
 	"github.com/TechBlueprints/disunified/internal/devicemodel"
 	"github.com/TechBlueprints/disunified/internal/sshrun"
 )
@@ -61,7 +64,14 @@ func (c *Collector) loadManaged() error {
 	}
 	var m managedSet
 	if err := json.Unmarshal(b, &m); err != nil {
-		return fmt.Errorf("sonic: %s: %w", managedFile, err)
+		// Not worth the switch: what the bridge owned is read again from the
+		// pushes. The file is kept for the operator.
+		p := filepath.Join(c.StateDir, managedFile)
+		c.Log.Printf("sonic: WARNING: %s does not parse (%v): moved to %s.damaged and taken as empty; an address, route, DHCP server or BGP object the bridge added and UniFi no longer names stays until removed by hand", managedFile, err, managedFile)
+		if err := os.Rename(p, p+".damaged"); err != nil {
+			c.Log.Printf("sonic: moving %s aside: %v", managedFile, err)
+		}
+		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -97,11 +107,7 @@ func (c *Collector) saveManaged() error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, managedFile+".tmp")
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, managedFile))
+	return atomicfile.Write(filepath.Join(dir, managedFile), append(b, '\n'), 0o600)
 }
 
 func sortedSet(m map[string]bool) []string {
@@ -224,21 +230,34 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 		return 0, fmt.Errorf("sonic device apply: %w", err)
 	}
 	defer unlock()
-	n, err := c.applyDevice(ctx, d)
-	if err != nil {
-		return n, err
+	// A step the switch refuses must not keep the ones after it from being
+	// written: the DHCP guard, the client Block and the ACL rules come late,
+	// and one refused NTP server would leave them off for good. Only a switch
+	// that no longer answers ends the row.
+	n := 0
+	var errs []error
+	step := func(f func(context.Context) (int, error)) bool {
+		if len(errs) > 0 && (ctx.Err() != nil || lostSwitch(errs[len(errs)-1])) {
+			return false
+		}
+		m, err := f(ctx)
+		n += m
+		if err != nil {
+			errs = append(errs, err)
+		}
+		return err == nil
 	}
+	state := func() *swState {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.state
+	}
+	step(c.saveAgain)
+	step(func(ctx context.Context) (int, error) { return c.applyDevice(ctx, d) })
 	// Not a UniFi setting: the default route the driver configures must
 	// be in the kernel as well as in FRR (kroute.go).
-	m, err := c.applyKernelRoute(ctx)
-	n += m
-	if err != nil {
-		return n, err
-	}
-	c.mu.Lock()
-	st := c.state
-	c.mu.Unlock()
-	if st != nil && !st.stpFeature {
+	step(c.applyKernelRoute)
+	if st := state(); st != nil && !st.stpFeature {
 		c.l2SetSTP(d)
 		c.l2SetDot1X(d, nasAddr(c.CurrentAddress()))
 		if d.Dot1X != nil && d.Dot1X.Enabled && d.Dot1X.FallbackVLAN > 0 {
@@ -249,57 +268,32 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 			// (docs/drivers/sonic.md §11.26.16).
 			c.warnOnce(fmt.Sprintf("dot1x guest %d", d.Dot1X.FallbackVLAN), "802.1X's Unauthorized VLAN (VLAN %d) is not applied: a host that is not admitted stays out of every VLAN (docs/drivers/sonic.md §11.26.16)", d.Dot1X.FallbackVLAN)
 		}
-		m, err = c.applyL2(ctx)
-		n += m
-		if err != nil {
-			return n, err
-		}
+		step(c.applyL2)
 	}
 	c.l3Set(d)
-	m, err = c.applyL3(ctx)
-	n += m
-	if err != nil {
-		return n, err
-	}
-	// Not a UniFi setting: the image's switch-wide DHCP trap, off unless
-	// a VLAN relays (dhcp_relay.go). After the L3 batch, which turns it on
-	// before a relay command and may have removed the last relay.
-	m, err = c.applyDHCPRelayFeature(ctx)
-	n += m
-	if err != nil {
-		return n, err
+	if step(c.applyL3) {
+		// Not a UniFi setting: the image's switch-wide DHCP trap, off unless
+		// a VLAN relays (dhcp_relay.go). After the L3 batch, which turns it on
+		// before a relay command and may have removed the last relay; not
+		// after one that failed, whose relays are not known.
+		step(c.applyDHCPRelayFeature)
 	}
 	c.bgpSet(d)
-	m, err = c.applyBGP(ctx)
-	n += m
-	if err != nil {
-		return n, err
-	}
+	step(c.applyBGP)
 	c.ospfSet(d)
-	m, err = c.applyOSPF(ctx)
-	n += m
-	if err != nil {
-		return n, err
-	}
-	c.mu.Lock()
-	st = c.state
-	c.mu.Unlock()
-	if st != nil {
+	step(c.applyOSPF)
+	if st := state(); st != nil {
 		c.aclSet(d, st)
-		m, err := c.applyACL(ctx)
-		n += m
-		if err != nil {
-			return n, err
-		}
+		step(c.applyACL)
 	}
 	c.igmpSet(d)
-	m, err = c.applyIGMP(ctx)
-	n += m
-	if err != nil {
-		return n, err
-	}
-	return n, nil
+	step(c.applyIGMP)
+	return n, errors.Join(errs...)
 }
+
+// lostSwitch: the command did not fail on the switch; the switch did not
+// answer, or went away under it.
+func lostSwitch(err error) bool { return isDialError(err) || sshrun.SessionDropped(err) }
 
 func (c *Collector) applyDevice(ctx context.Context, d devicemodel.DeviceDesired) (int, error) {
 	c.mu.Lock()
@@ -369,11 +363,12 @@ func (c *Collector) applyDevice(ctx context.Context, d devicemodel.DeviceDesired
 				add("sonic-db-cli CONFIG_DB hset "+sshrun.ShellQuote("NTP|global")+" src_intf "+src, "", func(s *swState) { s.ntpGlobal["src_intf"] = src })
 			}
 		}
-		want := map[string]bool{}
+		want, unresolved := map[string]bool{}, false
 		for _, h := range d.NTPServers {
 			ip, err := c.pinnedIP("ntp", h, pins, func(ip string) bool { return sim.ntp[ip] })
 			if err != nil {
-				note("NTP server %s; skipped", err)
+				unresolved = true
+				note("NTP server %s; skipped, and the servers the switch has stay until it resolves", err)
 				continue
 			}
 			want[ip] = true
@@ -384,30 +379,39 @@ func (c *Collector) applyDevice(ctx context.Context, d devicemodel.DeviceDesired
 			}
 		}
 		for _, ip := range sortedSet(sim.ntp) {
-			if want[ip] {
+			// One DNS fault must not leave the switch without a time server.
+			if want[ip] || unresolved {
 				continue
 			}
 			a := ip
 			add("config ntp del "+a, "", func(s *swState) { delete(s.ntp, a) })
 		}
-		mNTP = want
+		if !unresolved {
+			mNTP = want
+		}
 		dropPins("ntp", d.NTPServers, pins)
 		if len(ops) == ntpOps {
 			c.chronyNudge(ctx, snap, st, dial) // an NTP write restarts chrony anyway
 		}
 	}
 	if d.ManageSyslog {
-		want := map[string]bool{}
+		want, unresolved := map[string]bool{}, false
 		var hosts []string
 		for _, h := range d.SyslogHosts {
 			host, port := h, "514"
 			if hh, pp, err := net.SplitHostPort(h); err == nil {
 				host, port = hh, pp
 			}
+			// The port goes into a root command line.
+			if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+				note("syslog host %s: port %q is not a port number; skipped", host, port)
+				continue
+			}
 			hosts = append(hosts, host)
 			ip, err := c.pinnedIP("syslog", host, pins, func(ip string) bool { _, ok := sim.syslog[ip]; return ok })
 			if err != nil {
-				note("syslog host %s; skipped", err)
+				unresolved = true
+				note("syslog host %s; skipped, and the hosts the switch has stay until it resolves", err)
 				continue
 			}
 			want[ip] = true
@@ -430,13 +434,15 @@ func (c *Collector) applyDevice(ctx context.Context, d devicemodel.DeviceDesired
 			on[ip] = true
 		}
 		for _, ip := range sortedSet(on) {
-			if want[ip] {
+			if want[ip] || unresolved {
 				continue
 			}
 			a := ip
 			add("config syslog del "+a, "", func(s *swState) { delete(s.syslog, a) })
 		}
-		mSyslog = want
+		if !unresolved {
+			mSyslog = want
+		}
 		dropPins("syslog", hosts, pins)
 	}
 
@@ -535,7 +541,7 @@ func (c *Collector) applyDevice(ctx context.Context, d devicemodel.DeviceDesired
 	if len(ymlDrop) > 0 {
 		c.Log.Printf("sonic apply switch: %s <community> x%d (/etc/sonic/snmp.yml, before the snmp restarts)", snmpYmlCommand, len(ymlDrop))
 		if _, err := c.run(ctx, snmpYmlCommand, snmpYmlScript(ymlDrop)); err != nil {
-			return 0, fmt.Errorf("sonic apply switch settings: snmp.yml: %s", redact(err.Error(), ymlDrop...))
+			return 0, fmt.Errorf("sonic apply switch settings: snmp.yml: %w", redact(err, ymlDrop...))
 		}
 		changed++
 		c.mu.Lock()
@@ -562,7 +568,7 @@ func (c *Collector) applyDevice(ctx context.Context, d devicemodel.DeviceDesired
 	logged = append(logged, "sudo config save -y")
 	c.Log.Printf("sonic apply switch: %s", strings.Join(logged, " ; "))
 	if err := c.runBatch(ctx, cmds); err != nil {
-		return 0, fmt.Errorf("sonic apply switch settings: %s", redact(err.Error(), d.SNMPCommunity, mSNMP))
+		return 0, fmt.Errorf("sonic apply switch settings: %w", redact(err, append(sortedSet(st.snmp), d.SNMPCommunity, mSNMP)...))
 	}
 	c.mu.Lock()
 	c.state = sim
@@ -759,14 +765,27 @@ func equalSets(a, b map[string]bool) bool {
 }
 
 // redact keeps SNMP communities out of an error that echoes a command.
-func redact(s string, secrets ...string) string {
+func redact(err error, secrets ...string) error {
+	s := err.Error()
+	secrets = slices.Clone(secrets)
+	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) }) // one may hold another
 	for _, x := range secrets {
 		if x != "" {
 			s = strings.ReplaceAll(s, x, "<community>")
 		}
 	}
-	return s
+	return redacted{s, err}
 }
+
+// redacted is an error whose text carries no secret; what it wraps still
+// tells a lost switch from a refused command (lostSwitch).
+type redacted struct {
+	text string
+	err  error
+}
+
+func (r redacted) Error() string { return r.text }
+func (r redacted) Unwrap() error { return r.err }
 
 // --- SSH keys ---
 

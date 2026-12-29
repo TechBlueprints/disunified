@@ -111,28 +111,40 @@ func (Driver) Open(ctx context.Context, cfg devicemodel.DriverConfig) (devicemod
 		if cfg.Username == "" || cfg.Password == "" {
 			return nil, errors.New("arista-eos: eAPI needs a username and password")
 		}
-		t = NewEAPI(cfg.URL, cfg.Username, cfg.Password, true, 20*time.Second)
+		// Off by default: a switch's own certificate is self-signed.
+		verify := false
+		switch v := strings.ToLower(strings.TrimSpace(cfg.Options["tls_verify"])); v {
+		case "", "false", "off":
+		case "true", "on":
+			verify = true
+		default:
+			return nil, fmt.Errorf("arista-eos: options.tls_verify %q: must be true or false", v)
+		}
+		t = NewEAPI(cfg.URL, cfg.Username, cfg.Password, !verify, 20*time.Second)
 		host, redial = eapiHost(cfg.URL), func(h string) Transport {
-			return NewEAPI(replaceHost(cfg.URL, h), cfg.Username, cfg.Password, true, 20*time.Second)
+			return NewEAPI(replaceHost(cfg.URL, h), cfg.Username, cfg.Password, !verify, 20*time.Second)
 		}
 	case cfg.SSH != "":
-		user, host, ok := strings.Cut(cfg.SSH, "@")
+		user, target, ok := strings.Cut(cfg.SSH, "@")
 		if !ok {
 			return nil, fmt.Errorf("arista-eos: SSH target must be user@host, got %q", cfg.SSH)
 		}
-		t = NewSSH(host, user)
-		sshHost := host
-		host, redial = strings.Split(sshHost, ":")[0], func(h string) Transport {
-			if _, port, ok := strings.Cut(sshHost, ":"); ok {
+		name, port, hasPort := strings.Cut(target, ":")
+		dial := func(h string) Transport {
+			if hasPort {
 				h += ":" + port
 			}
-			return NewSSH(h, user)
+			s := NewSSH(h, user)
+			s.KeyFile, s.KnownHosts = cfg.Options["ssh_key"], cfg.Options["known_hosts"]
+			return s
 		}
+		t, host, redial = dial(name), name, dial
 	default:
 		return nil, errors.New("arista-eos: set an eAPI URL or an SSH target")
 	}
 	c := NewCollector(t)
-	c.host, c.redial = host, redial
+	c.host, c.redial = numericHost(ctx, host), redial
+	_, c.keyIsLogin = t.(*SSH)
 	c.mgmtPort = mgmtPort(cfg)
 	if local {
 		c.local, c.probeAddr, c.probe = true, probeAddr, tcpProbe
@@ -144,6 +156,7 @@ func (Driver) Open(ctx context.Context, cfg devicemodel.DriverConfig) (devicemod
 		c.SetSSHKeyUser(user)
 	}
 	if u := cfg.Options["ssh_key_user"]; u != "" {
+		c.keyIsLogin = c.keyIsLogin && u == c.sshKeyUser
 		c.SetSSHKeyUser(u)
 	}
 	switch m := cfg.Options["dhcp_guard"]; m {
@@ -155,6 +168,22 @@ func (Driver) Open(ctx context.Context, cfg devicemodel.DriverConfig) (devicemod
 		return nil, fmt.Errorf("arista-eos: options.dhcp_guard %q: want %s or %s", m, guardExact, guardEdge)
 	}
 	return c, nil
+}
+
+// numericHost is a target given by name as the address it has now: an address
+// change and the check on the bridge's own access compare it with the switch's
+// interfaces. A name that does not resolve stays a name.
+func numericHost(ctx context.Context, host string) string {
+	if host == "" || net.ParseIP(host) != nil {
+		return host
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+	if err != nil || len(ips) == 0 {
+		return host
+	}
+	return ips[0].String()
 }
 
 // Compile-time checks: the collector is a full read/write Device.

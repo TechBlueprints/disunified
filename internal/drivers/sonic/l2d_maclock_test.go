@@ -73,6 +73,9 @@ func TestL2dMacLocking(t *testing.T) {
 	if !has("own BPDU and listed source", "STATE row null") {
 		t.Errorf("the switch's own BPDU, its own transmissions or a listed source were counted:\n%s", show("own BPDU and listed source"))
 	}
+	if n := strings.Count(show("made-up sources"), "LOG MAC locking: 02:"); n > 10 || !strings.Contains(show("made-up sources"), `"drops": "46"`) {
+		t.Errorf("made-up sources: %d lines logged:\n%s", n, show("made-up sources"))
+	}
 	s := "source not on the list"
 	if !has(s, "STATE before publish null") || !has(s, "SET DUI_MACLOCK_TABLE|Ethernet36 drops=5 last_mac=02:00:00:00:00:91") ||
 		!has(s, `STATE row {"drops": "5", "last_mac": "02:00:00:00:00:91"}`) {

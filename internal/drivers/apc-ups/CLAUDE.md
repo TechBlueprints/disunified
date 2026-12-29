@@ -10,7 +10,7 @@ Read `internal/drivers/CLAUDE.md` first. Full write-up: `docs/drivers/apc-ups.md
   → Advanced, then Configuration → Modbus. Until then 502 is *refused* (the
   stack answers with RST), not filtered — refusal proves the host is up.
 - **Read in the four blocks NUT's `apc_modbus` uses** — (0,27), (128,44),
-  (516,120), (1026,22) — on one persistent connection. The map is sparse: a
+  (516,120), (1026,48; NUT reads 22) — on one persistent connection. The map is sparse: a
   read across an undefined address gets exception 0x02, and a burst of
   short-lived connections made the real unit refuse connections for a while
   (2026-09-26). Never probe it with a socket-per-register scanner.
@@ -119,8 +119,8 @@ Read `internal/drivers/CLAUDE.md` first. Full write-up: `docs/drivers/apc-ups.md
   reaches the bridge. The provisioner seeds the placeholder overrides off
   so the surge row draws "Not Powered". `docs/drivers/apc-ups.md` §6b.
 - **Safe Shutdown Pairing needs the 2U Pro (`USPDA2B`, `type usp`) to
-  offer a UDM**; NUT Server is gated on `smart_power_caps` bit 1 (claimed
-  0). Both in `docs/drivers/apc-ups.md` §8.
+  offer a UDM**; NUT Server is gated on `smart_power_caps` bit 1, which
+  every UPS claims since 2026-09-27. Both in `docs/drivers/apc-ups.md` §8.
 - **The config block is read 1026..1073 (48 registers), past NUT's 22**, to
   reach the outlet groups' load-shed settings. Names from APC's *Modbus
   Register Map - Smart-UPS* (990-9840A, the SMT/SMX/SRT map): 1029 is
@@ -133,8 +133,8 @@ Read `internal/drivers/CLAUDE.md` first. Full write-up: `docs/drivers/apc-ups.md
   **On the unit neither group sheds** (config 0, time-on-battery 32767 =
   never), so both PDUs stay on until the battery is exhausted; the start-up
   log now prints each group's policy (`LoadShed`). The registers are
-  ReadWrite -- a shed policy could be set over Modbus -- but the bridge
-  only reads them.
+  ReadWrite -- `shed_on_battery_after` sets a shed policy (next item);
+  without it the bridge only reads them.
 - **`shed_on_battery_after` writes the unit's load-shed policy** (the
   driver's second and only other write path besides the command word):
   `1068+g` = seconds, then `1056+2g` low word = existing bits with

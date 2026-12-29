@@ -71,7 +71,7 @@ func main() {
 
 		// Identity (defaults come from the device when a driver is configured)
 		mac      = flag.String("mac", envChain("", "DUI_MAC", "STU_MAC"), "device MAC to present (default: the device's system MAC)")
-		serial   = flag.String("serial", envChain("", "DUI_SERIAL", "STU_SERIAL"), "device serial (default: the device's serial)")
+		serial   = flag.String("serial", envChain("", "DUI_SERIAL", "STU_SERIAL"), "device serial to report, at most 12 characters (default: the 12 digits of the MAC)")
 		ip       = flag.String("ip", envChain("", "DUI_IP", "STU_IP"), "device IP to report (default: the device address from -device-url/-device-ssh when it is an IP literal)")
 		hostname = flag.String("hostname", envChain("", "DUI_HOSTNAME", "STU_HOSTNAME"), "device hostname to report (default: the device's hostname)")
 		version  = flag.String("version", envChain("", "DUI_VERSION", "STU_VERSION"), "firmware version to report, digits and dots such as 7.2.123.16565 (default: the model's UniFi firmware version; for a device claimed as the USW Leaf, the device's own reduced to digits and dots: EOS 4.26.14M goes out as 4.26.14)")
@@ -88,11 +88,12 @@ func main() {
 		switchSSHFlag  = flag.String("switch-ssh", "", "pre-rename alias for -device-ssh")
 		controlPorts   = flag.String("control-ports", envChain("", "DUI_CONTROL_PORTS", "STU_CONTROL_PORTS"), "write controller port config to the device: \"all\" (the default when the driver can), \"off\", or a list like \"2,5-8\"")
 		controlOutlets = flag.String("control-outlets", envChain("", "DUI_CONTROL_OUTLETS", "STU_CONTROL_OUTLETS"), "switch and name a power device's outlets from the controller: \"all\" (the default when the driver can), \"off\", or a list like \"2,5-8\"")
-		controlNUT     = flag.Bool("control-nut", envChain("", "DUI_CONTROL_NUT") == "1", "power devices: claim the NUT-server capability so the controller's NUT Server switch runs a NUT server in the bridge (off by default)")
+		controlNUT     = flag.Bool("control-nut", envChain("", "DUI_CONTROL_NUT") == "1", "no effect, kept for existing command lines: every UPS offers the NUT server, and the controller's NUT Server switch alone starts it")
 
 		// Controller REST API (names)
-		unifiURL  = flag.String("unifi-url", envChain("", "DUI_UNIFI_URL", "STU_UNIFI_URL"), "controller URL for the REST API, e.g. https://unifi.example.net (needs STU_UNIFI_API_KEY)")
+		unifiURL  = flag.String("unifi-url", envChain("", "DUI_UNIFI_URL", "STU_UNIFI_URL"), "controller URL for the REST API, e.g. https://unifi.example.net (needs DUI_UNIFI_API_KEY)")
 		unifiSite = flag.String("unifi-site", envChain("default", "DUI_UNIFI_SITE", "STU_UNIFI_SITE"), "controller site")
+		unifiTLS  = flag.Bool("unifi-tls-verify", envChain("", "DUI_UNIFI_TLS_VERIFY") == "1", "check the certificate of -unifi-url (off by default: a UniFi console's own certificate is self-signed)")
 		provision = flag.Bool("provision-names", envChain("1", "DUI_PROVISION_NAMES", "STU_PROVISION_NAMES") != "0", "name the device \"<vendor> <model>\" and ports after the device's interfaces via the REST API, touching only controller-default names (needs -unifi-url)")
 
 		// One-shots
@@ -177,7 +178,7 @@ func main() {
 		username:     envChain("", "DUI_DEVICE_USER", "STU_SWITCH_USER", "STU_EOS_USER"),
 		password:     envChain("", "DUI_DEVICE_PASS", "STU_SWITCH_PASS", "STU_EOS_PASS"),
 		controlPorts: *controlPorts, controlOutlets: *controlOutlets, controlNUT: *controlNUT,
-		unifiURL: *unifiURL, unifiSite: *unifiSite, unifiKey: envChain("", "DUI_UNIFI_API_KEY", "STU_UNIFI_API_KEY"), provision: *provision,
+		unifiURL: *unifiURL, unifiSite: *unifiSite, unifiTLSVerify: *unifiTLS, unifiKey: envChain("", "DUI_UNIFI_API_KEY", "STU_UNIFI_API_KEY"), provision: *provision,
 		collectOnce: *collectOnce, logger: log.Default(),
 	}
 	if err := runOne(ctx, o); err != nil {
@@ -214,6 +215,7 @@ type options struct {
 	recordMaxSize                              int64               // 0 = the loop's default (8 MB), -1 = no cap
 	recordKeep                                 int                 // 0 = the loop's default (3)
 	unifiURL, unifiSite, unifiKey              string
+	unifiTLSVerify                             bool // check the REST API's certificate
 	provision                                  bool
 	collectOnce                                bool
 	logger                                     *log.Logger
@@ -327,7 +329,7 @@ func configOptions(f *config.File, sw config.Device) options {
 		applyTimeout:  parseApplyTimeout(sw.Control.ApplyTimeout),
 		fanMode:       fanModeOf(sw.FanMode),
 		recordMaxSize: sw.ReplyLog.Bytes(), recordKeep: sw.ReplyLog.Keep,
-		unifiURL: f.Controller.APIURL, unifiSite: f.Controller.Site, unifiKey: f.Controller.APIKey(), provision: true,
+		unifiURL: f.Controller.APIURL, unifiSite: f.Controller.Site, unifiKey: f.Controller.APIKey(), unifiTLSVerify: f.Controller.TLSVerify, provision: true,
 		logger: logger, stateDir: filepath.Join(f.StateDir, "state", sw.Name), name: sw.Name,
 		children:     childrenOf(sw.Children),
 		laneSwitches: f.LaneSwitchesOf(sw.Name),
@@ -407,13 +409,11 @@ func openAndStart(ctx context.Context, drv devicemodel.Driver, cfg devicemodel.D
 	if prepare != nil {
 		prepare(sw)
 	}
-	started := time.Now()
 	snap, err := sw.Start(ctx)
 	if err != nil {
 		_ = sw.Close()
 		return nil, nil, err
 	}
-	_ = started
 	return sw, snap, nil
 }
 
@@ -507,7 +507,7 @@ func runOne(ctx context.Context, o options) error {
 		// override (docs/drivers/apc-ups.md §14).
 		var prepare func(devicemodel.Device)
 		if o.unifiURL != "" && o.unifiKey != "" {
-			lookup := cachedSiteNetwork(unifiapi.New(o.unifiURL, o.unifiKey, o.unifiSite, true), 5*time.Minute)
+			lookup := cachedSiteNetwork(unifiapi.New(o.unifiURL, o.unifiKey, o.unifiSite, !o.unifiTLSVerify), 5*time.Minute)
 			prepare = func(d devicemodel.Device) {
 				if u, ok := d.(devicemodel.SiteNetworkUser); ok {
 					u.SetSiteNetworkLookup(lookup)
@@ -568,7 +568,9 @@ func runOne(ctx context.Context, o options) error {
 			al := o.autoLanes(log, lp, snap.System.MAC)
 			al.bindDeclared(o.laneSwitches, o.declared)
 			al.startAdopted()
-			go al.watch(ctx)
+			wctx, wcancel := context.WithCancel(ctx)
+			defer wcancel() // the watcher ends with this device's run
+			go al.watch(wctx)
 		}
 	}
 
@@ -666,9 +668,23 @@ func runOne(ctx context.Context, o options) error {
 	}
 
 	// --- Controller URL ---
-	url, err := informURLFor(o)
-	if err != nil {
-		return err
+	// A name that does not resolve is retried, as the device's start is: the
+	// gateway that answers DNS may still be coming up, and a device dropped
+	// here stayed down for as long as another kept the process alive.
+	var url string
+	for wait := 15 * time.Second; ; wait = min(2*wait, 5*time.Minute) {
+		if url, err = informURLFor(o); err == nil {
+			break
+		}
+		if o.controller == "" {
+			return err // nothing to resolve: the configuration names no controller
+		}
+		log.Printf("%v; retrying in %s", err, wait)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
 	}
 
 	desc, err := device.DescriptorFor(profile.Model, snap, device.Identity{
@@ -732,7 +748,7 @@ func runOne(ctx context.Context, o options) error {
 		defer nut.Close()
 	}
 	if versionPinned {
-		sess.PinVersion()
+		sess.PinVersion(o.version)
 	}
 	if snap != nil {
 		sess.SetSnapshot(snap)
@@ -781,7 +797,7 @@ func runOne(ctx context.Context, o options) error {
 		if key == "" {
 			log.Printf("provision-names: no UNIFI API key set (DUI_UNIFI_API_KEY), skipping")
 		} else {
-			api := unifiapi.New(o.unifiURL, key, o.unifiSite, true)
+			api := unifiapi.New(o.unifiURL, key, o.unifiSite, !o.unifiTLSVerify)
 			api.PowerPath = desc.Type == "usp"
 			seed := !o.noSeed && o.controlPorts != ""
 			var (
@@ -886,7 +902,7 @@ func runOne(ctx context.Context, o options) error {
 		RecordMaxSize: o.recordMaxSize,
 		RecordKeep:    o.recordKeep,
 		DeviceHost:    hostOf(o.deviceURL, o.deviceSSH),
-		GatewayIP:     o.controller,
+		GatewayIP:     controllerAddr(url),
 		OnLayoutChange: func(snap *devicemodel.Snapshot) {
 			if layoutChanged != nil {
 				layoutChanged(snap)
@@ -960,12 +976,13 @@ func runOne(ctx context.Context, o options) error {
 		if o.unifiURL == "" || o.unifiKey == "" {
 			log.Printf("control: no controller API URL or key (DUI_UNIFI_API_KEY): the management network's IPv6 setting cannot be read, and the device's IPv6 is left as it is")
 		} else {
-			loopCfg.ManagementIPv6 = cachedManagementIPv6(unifiapi.New(o.unifiURL, o.unifiKey, o.unifiSite, true), time.Minute)
+			loopCfg.ManagementIPv6 = cachedManagementIPv6(unifiapi.New(o.unifiURL, o.unifiKey, o.unifiSite, !o.unifiTLSVerify), time.Minute)
 			log.Printf("control: the device takes the gateway's IPv6 router advertisements on its management interface while the controller runs IPv6 on the management network")
 		}
 	}
 	loopCfg.ControlIGMP, loopCfg.ControlNTP, loopCfg.ControlSyslog, loopCfg.ControlHostname = true, true, true, true
 	loopCfg.ControlReboot, loopCfg.ControlSSHKeys, loopCfg.ControlSNMP = true, true, true
+	loopCfg.AllowInitialChanges = o.allowInitialChanges // ports and outlets
 	if o.controlPorts != "" {
 		ctl, ok := sw.(devicemodel.Controller)
 		if sw == nil || !ok {
@@ -977,7 +994,6 @@ func runOne(ctx context.Context, o options) error {
 		}
 		loopCfg.Controller = ctl
 		loopCfg.ControlPorts = allow
-		loopCfg.AllowInitialChanges = o.allowInitialChanges
 		// EOS 7160 and Linux bridges forward jumbo at L2 unconditionally; a
 		// driver that can turn it off (SONiC, by port MTU) says so.
 		if js, ok := ctl.(devicemodel.JumboSwitcher); !ok || !js.SwitchesJumbo() {
@@ -1041,6 +1057,15 @@ func informURLFor(o options) (string, error) {
 		return "", fmt.Errorf("resolve controller %q: %v", o.controller, err)
 	}
 	return "http://" + ipLit + ":8080/inform", nil
+}
+
+// controllerAddr is an inform URL's host when it is an address, else "".
+func controllerAddr(informURL string) string {
+	u, err := url.Parse(informURL)
+	if err != nil || net.ParseIP(u.Hostname()) == nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // probeAddr is an inform URL's host:port (the scheme's port when the URL
@@ -1160,24 +1185,10 @@ func resolveIPv4(s string) (string, error) {
 	return "", fmt.Errorf("no IPv4 address for %s", s)
 }
 
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
-
 // envChain returns the first non-empty environment variable among keys, in
 // order, else def. Used to prefer the current DUI_ names while still reading
 // the pre-rename STU_ (and older STU_EOS_) names, so existing env files keep
 // working.
-// flagGiven reports whether the named flag was set on the command line.
-func flagGiven(name string) bool {
-	given := false
-	flag.Visit(func(f *flag.Flag) { given = given || f.Name == name })
-	return given
-}
-
 func envChain(def string, keys ...string) string {
 	for _, k := range keys {
 		if v := os.Getenv(k); v != "" {

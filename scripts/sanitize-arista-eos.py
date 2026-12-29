@@ -86,7 +86,18 @@ SECRET_RE = re.compile(r'^(username \S+ .*secret \S+ )\S+$')
 SSHKEY_RE = re.compile(r'^(username \S+ ssh-key (?:secondary )?\S+ )\S+(?: .*)?$')
 HOSTLINE_RE = re.compile(r'^(hostname|dns domain|ip domain-name) \S+$')
 
+COMMUNITY_RE = re.compile(r'^(snmp-server community )\S+(.*)$')
+# `enable secret sha512 X`, `radius-server host H key 7 X`, `neighbor N password 7 X`
+CREDENTIAL_RE = re.compile(r'^((?:.*\s)?(?:secret|password|key|passphrase)(?: (?:\d+|md5|sha\d+))? )\S+$')
+TEXTLINE_RE = re.compile(r'^(description|name|snmp-server (?:location|contact)) (\S.*)$')
+
 def scrub_config_line(s):
+    m = COMMUNITY_RE.match(s)
+    if m:
+        return m.group(1) + '<community>' + m.group(2)
+    m = TEXTLINE_RE.match(s)
+    if m:
+        return m.group(1) + ' ' + (m.group(2) if m.group(2) == 'default' else 'scrubbed')
     m = SECRET_RE.match(s)
     if m:
         return m.group(1) + '<hash>'
@@ -96,6 +107,9 @@ def scrub_config_line(s):
     m = HOSTLINE_RE.match(s)
     if m:
         return m.group(1) + (' switch' if m.group(1) == 'hostname' else ' example.net')
+    m = CREDENTIAL_RE.match(s)
+    if m:
+        return m.group(1) + '<secret>'
     return s
 
 def scrub_str(s, key=None):
@@ -134,6 +148,7 @@ for path in sys.argv[1:]:
         with open(path) as f:
             text = f.read()
         text = TEXT_SN_RE.sub(lambda m: m.group(1) + placeholder_serial(m.group(2)), text)
+        text = '\n'.join(re.match(r'\s*', l).group(0) + scrub_config_line(l.lstrip()) for l in text.split('\n'))
         text = MAC_RE.sub(lambda m: map_mac(m.group(0)), text)
         text = IP_RE.sub(lambda m: map_ip(m.group(0)), text)
         with open(path, 'w') as f:

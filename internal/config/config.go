@@ -5,7 +5,10 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -44,6 +47,11 @@ type Controller struct {
 	APIURL    string `yaml:"api_url"`     // optional: https://<controller> for the REST API (naming)
 	APIKeyEnv string `yaml:"api_key_env"` // env var holding the API key (default DUI_UNIFI_API_KEY, then STU_UNIFI_API_KEY)
 	Site      string `yaml:"site"`        // default "default"
+	// TLSVerify checks api_url's certificate (its name and its issuer, by
+	// the host's trusted roots). Off by default, because a UniFi console's
+	// own certificate is self-signed: then whoever can answer for the
+	// controller's address on the LAN is handed the API key.
+	TLSVerify bool `yaml:"tls_verify"`
 }
 
 // Device is one bridged device (a switch, today).
@@ -223,7 +231,8 @@ type Child struct {
 // Settings), IGMP snooping, NTP, the remote syslog host, the hostname, SSH
 // keys, SNMP, Restart -- follows the controller whenever the driver can
 // apply it, with no per-setting opt-in. The retired keys (address, igmp,
-// ntp, syslog, hostname, reboot, ssh_keys, snmp) still load and are ignored.
+// ntp, syslog, hostname, reboot, ssh_keys, snmp) still load and are ignored
+// (retiredControl).
 type Control struct {
 	Ports string `yaml:"ports"` // unset/"all", "off", or "2,5-8"
 	// Outlets is the power-device equivalent of Ports. An outlet carries
@@ -249,6 +258,21 @@ type Control struct {
 	// NoSeed skips seeding the controller's port config from the switch on
 	// adoption (default: seed when api_url is set).
 	NoSeed bool `yaml:"no_seed"`
+
+	retiredControl `yaml:",inline"`
+}
+
+// retiredControl are the per-setting keys control: once had. Load refuses a
+// key it does not know, so they are named here; nothing reads them.
+type retiredControl struct {
+	Address  any `yaml:"address"`
+	IGMP     any `yaml:"igmp"`
+	NTP      any `yaml:"ntp"`
+	Syslog   any `yaml:"syslog"`
+	Hostname any `yaml:"hostname"`
+	Reboot   any `yaml:"reboot"`
+	SSHKeys  any `yaml:"ssh_keys"`
+	SNMP     any `yaml:"snmp"`
 }
 
 // ReplyLog is the size cap on a device's reply log (every controller reply,
@@ -299,14 +323,18 @@ func ParseSize(s string) (int64, error) {
 	return n * mult, nil
 }
 
-// Load reads and validates a config file.
+// Load reads and validates a config file. A key it does not know is an
+// error: a misspelled control.ports would otherwise read as unset, which
+// means every port.
 func Load(path string) (*File, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	var f File
-	if err := yaml.Unmarshal(b, &f); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) { // EOF: an empty file, refused below
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if f.Controller.Host == "" && f.Controller.InformURL == "" {

@@ -84,7 +84,7 @@ ports:
   it) and the next inform reports the change; a change of the port layout
   is logged.
 
-The other two files in [`docs/fixtures/stub/`](../fixtures/stub/) are the
+The other files in [`docs/fixtures/stub/`](../fixtures/stub/) are the
 same cage split 2x50G (two lanes, two empty ports) and with port 1
 reporting 75000 Mb/s ([`docs/breakout-lag.md`](../breakout-lag.md) §5.1).
 
@@ -108,4 +108,4 @@ firmware upgrades are reported as on every device.
 - Only documentation-range identifiers in a committed file
   (`scripts/check-site-info.sh`).
 
-Tests: `internal/drivers/stub/stub_test.go`, over the three files.
+Tests: `internal/drivers/stub/stub_test.go`, over the files there.

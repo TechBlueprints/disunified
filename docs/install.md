@@ -4,16 +4,16 @@ Written for someone (or some agent) who has never seen this project. Every
 step has a check. Total time for one device: about 20 minutes plus one click
 in the UniFi UI.
 
-> **Experimental software, no warranty of any kind.** With `control` on,
-> the bridge rewrites your device's configuration (VLANs, port state,
+> **Experimental software, no warranty of any kind.** The bridge writes
+> from its first run; there is no read-only mode (§5). It rewrites your device's configuration (VLANs, port state,
 > speeds, STP, LACP, reboots) to match the controller. Back up the
-> device's config, keep out-of-band access to it, and enable control for
-> one unused port before all of them. Verified only on the hardware and
+> device's config, keep out-of-band access to it, and set `control.ports`
+> to one unused port before all of them. Verified only on the hardware and
 > versions listed in the README; see its "Status" section before step 1.
 
 ## 0. What you need
 
-- A UniFi Network controller (tested: Network 10.6 on a UniFi OS gateway),
+- A UniFi Network controller (tested: Network 10.6 and 11.0 on a UniFi OS gateway),
   reachable from where the bridge runs on TCP 8080 (inform) and 443 (API).
 - A device with a supported driver (`disunified -list-drivers`) and an
   account on it. For control (not just monitoring) the account needs write
@@ -33,8 +33,8 @@ in the UniFi UI.
   names as a `config.ini` upload over FTP ([`docs/drivers/apc-pdu.md`](drivers/apc-pdu.md) §2, §5).
   For the APC UPS driver, Modbus enabled on the unit's display (Configuration
   → Menu Type → Advanced, then Configuration → Modbus) and no credentials
-  (`auth: none`); the port's MAC, netmask and gateway MAC go in `options`
-  because Modbus carries no network identity ([`docs/drivers/apc-ups.md`](drivers/apc-ups.md) §2, §5).
+  (`auth: none`); Modbus carries no network identity, so the bridge finds
+  the port's MAC, netmask and gateway itself and `options` only override them ([`docs/drivers/apc-ups.md`](drivers/apc-ups.md) §2, §5).
   For the Podman driver, root SSH to the host with a key, `python3` on it,
   and -- if the bridge runs on that very host -- a leg on a Podman bridge
   network to reach it, because a macvlan container cannot talk to its own
@@ -75,15 +75,20 @@ container install proper.
 
 ```sh
 export DUI_DEVICE_USER=stu DUI_DEVICE_PASS='...'
-./disunified -collect-once -device-url https://192.0.2.3/command-api
+./disunified -driver arista-eos -collect-once -device-url https://192.0.2.3/command-api
 ```
 or, with the image:
 
 ```sh
 docker run --rm -e DUI_DEVICE_USER -e DUI_DEVICE_PASS \
   ghcr.io/techblueprints/disunified:latest \
-  -collect-once -device-url https://192.0.2.3/command-api
+  -driver arista-eos -collect-once -device-url https://192.0.2.3/command-api
 ```
+Nothing goes to the controller, but it is not a pure read: it runs the
+driver's start and first collect. `proxmox` tags guests and writes lldpd's
+file (restarting lldpd), `podman` writes its slot file, `apc-ups` writes the
+load-shed policy when `shed_on_battery_after` is set; the others only read.
+
 **Check:** JSON with the device's model, every port, and `suggested_model`.
 If it fails, the error names the command or credential at fault; fix that
 before going on. `-driver <name>` (or `DUI_DRIVER`) names the driver, e.g.
@@ -123,8 +128,8 @@ child. `report: lldp` or `report: mac` on a child reports only that entry
 (for telling which one the controller places by; unset = both).
 
 A **lane switch** presents a split cage of another device as a five-port
-switch of its own ([`docs/drivers/breakout.md`](drivers/breakout.md)): ports
-1-4 are the cage's lanes, port 5 the breakout cable.
+switch of its own ([`docs/drivers/breakout.md`](drivers/breakout.md)): port 1
+is the breakout cable, ports 2-5 the cage's lanes.
 
 **It appears by itself.** When a cage of a `sonic` or `arista-eos` device
 is split (a breakout cable on a port left on Auto, a forced lane speed, or
@@ -219,7 +224,8 @@ tries a few first. Adoption takes the device as it is: with `api_url` and an
 API key set, the bridge seeds the controller's port settings from the
 device's live state, and the loop holds the first push while it would still
 change a port's own settings or switch an outlet, until the controller
-agrees with the device -- jumbo frames are a device-wide setting, like NTP
+agrees with the device (for outlets that hold covers the first push of every
+run, not only of an adoption) -- jumbo frames are a device-wide setting, like NTP
 or the hostname, and follow the controller from the first push (every
 switch driver plans its pushes; without `api_url`, set the
 ports in UniFi to match, or `allow_initial_changes: true` to take UniFi's
@@ -240,7 +246,7 @@ The device's own management address follows the controller's **IP
 Settings** too, with no key, for every driver that can write it. A static
 setting is applied; DHCP only when it replaces a static setting you chose,
 never as the controller's default (so a fresh adoption moves nothing) — and
-`arista-eos` and `podman` decline DHCP outright, because they cannot confirm
+`arista-eos`, `sonic` and `podman` decline DHCP outright, because they cannot confirm
 a lease (`podman` also applies a static address only if the host already
 carries it: "make the lease permanent", never "move the host"). It is the
 answer to a fact every adoption meets: adopting a device deletes the client
@@ -251,12 +257,14 @@ reverts unless the switch answers at the new address, but a device without
 that safety net simply takes it, so have another way in before you change a
 device's IP Settings in UniFi.
 
-Two more UPS-only switches live in the same block: `control.outlets`
-(switch outlet groups from the UI; off by default, an outlet is real load)
-and `control.nut` (claim the NUT-server capability: the UI's **NUT Server**
-switch then runs a NUT server in the bridge, which needs its port reachable --
+On a UPS `control.outlets` is the switched outlet groups (all of them
+unless you say otherwise; an outlet is real load). The UI's **NUT Server**
+switch alone starts and stops a NUT server in the bridge: every UPS offers
+it, and the older `control.nut` key is read and changes nothing. It needs its
+port reachable (
 `3493:3493` published, or the container on a macvlan network with its own
-address; [`docs/drivers/apc-ups.md`](drivers/apc-ups.md) §12).
+address; [`docs/drivers/apc-ups.md`](drivers/apc-ups.md) §12), and anyone
+who reaches the port can read the UPS's status: publish it to your LAN only.
 There is no per-setting opt-in for anything else UniFi configures on its
 own devices: whenever the driver can apply it, ports written or not, the
 controller's STP, IGMP snooping, NTP servers, time zone, remote logging host
@@ -302,10 +310,34 @@ overheat shutdown is left
 
 Things to know before you flip it: UniFi becomes the source of truth for
 port config and VLAN membership on that device; the device's own VLAN list
-is extended with the site's VLANs; IGMP snooping follows UniFi's
+is extended with the site's VLANs, and a VLAN no port or network of UniFi's
+uses any more is deleted; IGMP snooping follows UniFi's
 per-network setting (UniFi defaults it off, EOS on: the first push turns it
 off on every network not enabled in UniFi). Read
 [`docs/feature-map.md`](feature-map.md) for what each feature maps to on your driver.
+
+### What the bridge refuses, and what it holds
+
+- **A key it does not know ends the start** (`config.yaml`), naming the key: a
+  misspelled `control.ports` would read as "every port". The retired
+  `control.*` keys (`address`, `ntp`, `reboot` and the like) still load and do
+  nothing.
+- **An adopted device takes only encrypted replies**, and only AES-GCM ones
+  once it informs with it.
+- **The API key goes to one host**: a redirect to another is refused.
+  `controller.tls_verify: true` (`-unifi-tls-verify`,
+  `DUI_UNIFI_TLS_VERIFY=1`) also checks the certificate of `api_url`. It is
+  off by default because a console's own certificate is self-signed; without
+  it, whoever can answer for the console's address on your LAN gets the key.
+- **Pushed text that would end up in a command** (a server name, a community, a
+  time zone) is left out with a log line when it is not one plain word.
+- **A changed controller address in the config wins** over the one kept in
+  `device.json`; until you change it, an address the controller itself moved
+  the device to stays.
+- **A pinned `firmware:` / `-version` wins** over an emulated upgrade.
+- **The NUT server** admits 128 sessions, 8 from one address, and answers
+  `DATA-STALE` once the last reading is more than 5 minutes old.
+- **One bridge per Proxmox node**: a second entry for the same node is refused.
 
 ## 6. Run it for good
 
@@ -428,7 +460,7 @@ runs one bridge whose config names that node only; the bridges share
 nothing but pmxcfs (`/etc/pve`), where the guests' port numbers already
 live in their tags ([`docs/drivers/proxmox.md`](drivers/proxmox.md) §1c).
 The driver runs its commands on the node (`options.transport: local`), so
-no host holds a root key to the nodes. Not yet verified live.
+no host holds a root key to the nodes. Live since 2026-11-17.
 
 1. **Get the deb.** From a release: `disunified_<version>_amd64.deb`. Or
    build it as in §7 step 1; Proxmox VE has `dpkg-deb`, so a tree staged on

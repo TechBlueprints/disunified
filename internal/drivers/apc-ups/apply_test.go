@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -167,5 +169,73 @@ func TestApplyOutletsBeforeAnySnapshotFails(t *testing.T) {
 	c := NewCollector(fr)
 	if _, err := c.ApplyOutlets(context.Background(), desired(2, false)); err == nil {
 		t.Error("apply with no snapshot succeeded")
+	}
+}
+
+// On battery the unit sheds a switched group by itself. The controller still
+// wants it on; switching it back would spend the battery the shed saves.
+func TestAShedGroupStaysOffOnBattery(t *testing.T) {
+	c, fr := startFixture(t)
+	ctx := context.Background()
+	setStatus := func(set, clear uint32) {
+		st := uint32(fr.Regs[regStatus])<<16 | uint32(fr.Regs[regStatus+1])
+		st = st&^clear | set
+		fr.Regs[regStatus], fr.Regs[regStatus+1] = uint16(st>>16), uint16(st)
+	}
+	setStatus(statusOnBattery, statusOnline)
+	fr.Regs[regOutletGroup0+3+1] &^= outletGroupOn
+	if _, err := c.Collect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.PlanOutlets(desired(2, true)); len(got) != 0 {
+		t.Errorf("PlanOutlets on battery = %v", got)
+	}
+	if n, err := c.ApplyOutlets(ctx, desired(2, true)); n != 0 || err != nil || len(fr.Writes) != 0 {
+		t.Fatalf("on battery: changed=%d err=%v writes=%v", n, err, fr.Writes)
+	}
+	setStatus(statusOnline, statusOnBattery)
+	if _, err := c.Collect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := c.ApplyOutlets(ctx, desired(2, true)); n != 1 || err != nil {
+		t.Errorf("mains back: changed=%d err=%v", n, err)
+	}
+}
+
+// The answer to a power cycle that got lost does not mean the unit did not do
+// it: one request, no second.
+func TestAPowerCycleIsSentOnce(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var requests atomic.Int32
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			buf := make([]byte, 260)
+			if n, _ := conn.Read(buf); n > 0 {
+				requests.Add(1)
+			}
+			conn.Close() // no answer
+		}
+	}()
+	m := NewModbus(ln.Addr().String())
+	m.Timeout = time.Second
+	for _, tc := range []struct {
+		cmd  uint32
+		want int32
+	}{{cmdOutputReboot, 1}, {cmdOutputOn, 2}} {
+		requests.Store(0)
+		if err := m.WriteRegisters(context.Background(), regOutletCommand, commandWords(tc.cmd, groupTarget(1))); err == nil {
+			t.Error("an unanswered write was reported as done")
+		}
+		if got := requests.Load(); got != tc.want {
+			t.Errorf("command %#x was sent %d times, want %d", tc.cmd, got, tc.want)
+		}
 	}
 }

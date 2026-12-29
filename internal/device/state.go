@@ -8,17 +8,23 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+
+	"github.com/TechBlueprints/disunified/internal/atomicfile"
 )
 
 // State is everything the controller gave the device that must survive a
 // restart. Losing Key after adoption means the controller no longer
 // recognises the device's informs and it has to be forgotten and re-adopted.
 type State struct {
-	Key         string                     `json:"authkey"`
-	CfgVersion  string                     `json:"cfgversion"`
-	Adopted     bool                       `json:"adopted"`
-	UseAESGCM   bool                       `json:"use_aes_gcm"`
-	InformURL   string                     `json:"inform_url"`
+	Key        string `json:"authkey"`
+	CfgVersion string `json:"cfgversion"`
+	Adopted    bool   `json:"adopted"`
+	UseAESGCM  bool   `json:"use_aes_gcm"`
+	InformURL  string `json:"inform_url"`
+	// ConfiguredURL is the inform URL the operator's configuration named when
+	// InformURL was last taken from it (NewSession).
+	ConfiguredURL string `json:"configured_url,omitempty"`
+
 	Provisioned map[string]json.RawMessage `json:"provisioned,omitempty"` // setstate tables, echoed back
 
 	// SystemCfg is the last system_cfg fully applied to the switch, and
@@ -82,6 +88,7 @@ func (st State) equal(o State) bool {
 		st.SystemCfg != o.SystemCfg || st.PendingCfgVersion != o.PendingCfgVersion || st.PendingSystemCfg != o.PendingSystemCfg ||
 		st.Firmware != o.Firmware || st.FirmwareBase != o.FirmwareBase ||
 		st.BlockedSTAKnown != o.BlockedSTAKnown || !equalStrings(st.BlockedSTA, o.BlockedSTA) ||
+		st.DHCPPending != o.DHCPPending || st.ConfiguredURL != o.ConfiguredURL ||
 		!maps.Equal(st.AppliedLayout, o.AppliedLayout) {
 		return false
 	}
@@ -109,12 +116,12 @@ func (s *Store) Load() (State, error) {
 		return st, err
 	}
 	if err := json.Unmarshal(b, &st); err != nil {
-		return st, fmt.Errorf("state file %s: %w", s.Path, err)
+		return st, fmt.Errorf("state file %s does not parse, and it holds the adopted key: restore it from a backup, or remove it and forget and re-adopt the device in UniFi (the device stays down until then): %w", s.Path, err)
 	}
 	return st, nil
 }
 
-// Save writes atomically (temp file + rename).
+// Save writes atomically (temp file, sync, rename).
 func (s *Store) Save(st State) error {
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
@@ -123,9 +130,5 @@ func (s *Store) Save(st State) error {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
 		return err
 	}
-	tmp := s.Path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.Path)
+	return atomicfile.Write(s.Path, append(b, '\n'), 0o600)
 }

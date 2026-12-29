@@ -181,3 +181,61 @@ func TestOpenNeedsURLAndLogin(t *testing.T) {
 		t.Errorf("Open: addr %q base %q", c.Addr, c.r.(*Web).Base)
 	}
 }
+
+// pageRunner serves another runner's pages through edit.
+type pageRunner struct {
+	Runner
+	edit func(name, body string) string
+}
+
+func (r pageRunner) Pages(ctx context.Context, names ...string) (map[string]string, error) {
+	pages, err := r.Runner.Pages(ctx, names...)
+	out := map[string]string{}
+	for n, b := range pages {
+		out[n] = r.edit(n, b)
+	}
+	return out, err
+}
+
+// An outlet's index is its row's place, so a row the page parser missed would
+// move every group after it; and a home page without a charge is not an empty
+// battery.
+func TestCollectRefusesAPageItDidNotUnderstand(t *testing.T) {
+	c, _, _ := startFixture(t)
+	r := c.r
+	for _, tc := range []struct{ name, page, old, new string }{
+		{"outlet row", "uloutcfg2", "", ""},
+		{"home page", "home", "", "<html><form action=/Forms/login1></form></html>"},
+	} {
+		c.r = pageRunner{r, func(name, body string) string {
+			if name != tc.page {
+				return body
+			}
+			if tc.new != "" {
+				return tc.new
+			}
+			rows := outletCfgRe.FindAllString(body, -1)
+			if len(rows) < 3 {
+				t.Fatalf("%d outlet rows in the fixture", len(rows))
+			}
+			return strings.Replace(body, rows[len(rows)-2], "", 1)
+		}}
+		if _, err := c.Collect(context.Background()); err == nil {
+			t.Errorf("%s: a page that was not understood was taken", tc.name)
+		}
+	}
+	// The same at the very first collect, with nothing to compare with.
+	c.rows = nil
+	if _, err := c.Collect(context.Background()); err == nil {
+		t.Error("the first collect took the shortened home page")
+	}
+	for _, rows := range [][]outletRow{
+		{{Kind: "MOG", N: 1}, {Kind: "SOG", N: 2}},
+		{{Kind: "MOG", N: 2}, {Kind: "SOG", N: 1}},
+		{{Kind: "SOG", N: 1}, {Kind: "MOG", N: 1}},
+	} {
+		if checkOutlets(rows, 0) == nil {
+			t.Errorf("taken: %+v", rows)
+		}
+	}
+}

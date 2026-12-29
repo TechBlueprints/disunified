@@ -179,7 +179,7 @@ func (f *FixtureRunner) lldpcli(a []string) error {
 	f.ensureSection("lldp_med")
 	type tlvs struct{ caps, pol string }
 	ports := map[string]tlvs{}
-	for _, l := range strings.Split(sections(f.Fixture)["lldp_med"], "\n") {
+	for _, l := range strings.Split(f.sections()["lldp_med"], "\n") {
 		fs := strings.Fields(l)
 		if len(fs) < 2 {
 			continue

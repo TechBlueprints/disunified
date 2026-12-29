@@ -12,7 +12,7 @@ import (
 // capture's l2d section is the switch's state, and each write updates it the
 // way the switch would, so the next Collect reads it back.
 
-var installRe = regexp.MustCompile(`^t=\$\(mktemp\) && echo (\S+) \| base64 -d > "\$t" && sudo install -D -m (\d+) "\$t" (\S+) && rm -f "\$t"$`)
+var installRe = regexp.MustCompile(`^t=\$\(mktemp\) && echo (\S+) \| base64 -d > "\$t" && sudo install -D -m (\d+) "\$t" (\S+)\.new && sudo sync \S+ && sudo mv -f \S+ \S+ && rm -f "\$t" \|\| \{ rm -f "\$t"; exit 1; \}$`)
 
 // confTakenRe is confTakenWait's line.
 var confTakenRe = regexp.MustCompile(`^for i in \$\(seq 50\); do \[ "\$\(cat ` + regexp.QuoteMeta(l2dConfTaken) + ` 2>/dev/null\)" = ([0-9a-f]{64}) \] && break; sleep 0\.1; done$`)

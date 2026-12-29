@@ -198,10 +198,10 @@ collect() {
   id=$(build_id "$bi"); out=$OUT/$id
   mkdir -p "$out"
   case "$plat" in
-    vs) for f in sonic-vs.img.gz sonic-vs.bin docker-sonic-vs.gz; do [ -f "$bi/target/$f" ] && cp "$bi/target/$f" "$out/"; done ;;
+    vs) for f in sonic-vs.img.gz sonic-vs.bin docker-sonic-vs.gz; do if [ -f "$bi/target/$f" ]; then cp "$bi/target/$f" "$out/" || return 1; fi; done ;;
     broadcom)
       for f in sonic-broadcom.bin sonic-broadcom-legacy-th.bin sonic-broadcom-dnx.bin; do
-        [ -f "$bi/target/$f" ] && cp "$bi/target/$f" "$out/"
+        if [ -f "$bi/target/$f" ]; then cp "$bi/target/$f" "$out/" || return 1; fi
       done
       # install.sh inside the payload carries image_version="<id>"; best effort
       for f in "$out"/*.bin; do
@@ -210,7 +210,8 @@ collect() {
       done ;;
   esac
   cp "$PREP/MANIFEST" "$out/MANIFEST"
-  (cd "$out" && sha256sum -- *.gz *.bin 2>/dev/null > SHA256SUMS || true)
+  (cd "$out" && sha256sum -- *.gz *.bin 2>/dev/null > SHA256SUMS || true)   # one of the two globs matches nothing
+  [ -s "$out/SHA256SUMS" ] || { log "FAIL  no image for $plat in $bi/target"; return 1; }
   echo "$id" > "$out/BUILD_ID"
   log "images for $plat in $out (build id $id)"
   sed 's/^/        /' "$out/SHA256SUMS" | tee -a "$LOGS/build.log"

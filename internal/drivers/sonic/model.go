@@ -536,8 +536,8 @@ func opticOf(x, d map[string]string) *devicemodel.Optic {
 		o.TempC, o.HasDOM = t, true
 		o.VoltageV, _ = atof(d["voltage"])
 		o.TxBiasMA, _ = atof(d["tx1bias"])
-		o.TxPowerDBm, _ = atof(d["tx1power"])
-		o.RxPowerDBm, _ = atof(d["rx1power"])
+		o.TxPowerDBm = dBm(d["tx1power"])
+		o.RxPowerDBm = dBm(d["rx1power"])
 	}
 	return o
 }

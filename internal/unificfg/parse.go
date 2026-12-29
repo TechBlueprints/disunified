@@ -9,8 +9,10 @@ package unificfg
 import (
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"net"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -338,6 +340,10 @@ type IPMatch struct {
 	PortRange string // .port_range as pushed ("1-65535"), "" when absent
 }
 
+// maxSecurityMACs bounds the index of a pushed port-security.mac.<n>: the
+// list is sized by it, and no switch holds a thousand addresses on a port.
+const maxSecurityMACs = 1024
+
 // AnyPort is the port_range a side with no port is pushed with; AnyIP the
 // ip of the UI's Any side.
 const (
@@ -609,6 +615,7 @@ var (
 func Parse(text string) *Config {
 	c := &Config{Raw: map[string]string{}, Ports: map[int]Port{}, Outlets: map[int]Outlet{}}
 	routeGW, defaultRoute := map[string]string{}, map[string]bool{}
+	nameservers := map[int]string{}
 	vlans := map[int]*VLAN{}
 	type membership struct {
 		slot, port int
@@ -697,7 +704,8 @@ func Parse(text string) *Config {
 				}
 			case strings.HasPrefix(k, "resolv.nameserver.") && strings.HasSuffix(k, ".ip"):
 				if v != "" && v != "0.0.0.0" {
-					c.Address.DNS = append(c.Address.DNS, v)
+					n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(k, "resolv.nameserver."), ".ip"))
+					nameservers[n] = v
 				}
 			}
 			c.Raw[k] = v
@@ -990,7 +998,7 @@ func Parse(text string) *Config {
 				p.Dot1XIdleTimeout, _ = strconv.Atoi(v)
 			default:
 				if n, ok := strings.CutPrefix(m[2], "port-security.mac."); ok {
-					if k, err := strconv.Atoi(n); err == nil && k > 0 {
+					if k, err := strconv.Atoi(n); err == nil && k > 0 && k <= maxSecurityMACs {
 						for len(p.SecurityMACs) < k {
 							p.SecurityMACs = append(p.SecurityMACs, "")
 						}
@@ -1354,7 +1362,7 @@ func Parse(text string) *Config {
 	if syslogEnabled && syslogIP != "" {
 		h := syslogIP
 		if syslogPort != "" && syslogPort != "514" {
-			h += ":" + syslogPort
+			h = net.JoinHostPort(h, syslogPort)
 		}
 		c.SyslogHosts = []string{h}
 	}
@@ -1368,7 +1376,10 @@ func Parse(text string) *Config {
 				c.Address.Gateway = gw
 			}
 		}
-		sort.Strings(c.Address.DNS)
+		// In slot order: the first is the one the operator prefers.
+		for _, n := range slices.Sorted(maps.Keys(nameservers)) {
+			c.Address.DNS = append(c.Address.DNS, nameservers[n])
+		}
 	}
 	return c
 }

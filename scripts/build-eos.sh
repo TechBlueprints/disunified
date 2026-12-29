@@ -19,7 +19,12 @@ esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
-version=${VERSION:-"0.0.0+$(git log -1 --format=%cd --date=format:%Y%m%d).$(git rev-parse --short HEAD)"}
+if [ -z "${VERSION:-}" ]; then
+    VERSION="0.0.0+$(git log -1 --format=%cd --date=format:%Y%m%d).$(git rev-parse --short HEAD)"
+    # Not the commit it names: say so in the version the binary reports.
+    [ -z "$(git status --porcelain --untracked-files=no)" ] || VERSION="$VERSION+dirty"
+fi
+version=$VERSION
 out="$root/dist/eos/disunified"
 rm -rf "$out"
 mkdir -p "$out"

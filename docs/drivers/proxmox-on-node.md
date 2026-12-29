@@ -73,8 +73,8 @@ it fails without changing another node's guest.
 
 **Built 2026-11-17** (`collector.go` `build`, `parse.go`
 `crossCheckGuests`/`nodeName`; tests in `pmxcfs_test.go` and
-`internal/informloop/replay_proxmox_test.go`), fixture-tested only; the
-unmounted-namespace check of §7 step 2 is the live test. The errors read:
+`internal/informloop/replay_proxmox_test.go`), fixture-tested, and run
+live that day with the unmounted-namespace check of §7 step 2 (§8). The errors read:
 
 - `proxmox startup: proxmox: /etc/pve/.vmlist is empty: pmxcfs is not
   mounted (is pve-cluster running?); no guest can be read` (at `Start`;
@@ -132,8 +132,8 @@ Tests, all from the existing captures in `docs/fixtures/proxmox-9.1.6/`
 ### 4.2 `options.transport`
 
 **Built 2026-11-17** (`internal/drivers/proxmox/driver.go`: `openTransport`,
-`openSSH`, `openLocal`; `driver_test.go`, `TestOpenTransport`). Not yet run
-on a node. The review of every `Run` call found nothing that assumes an SSH
+`openSSH`, `openLocal`; `driver_test.go`, `TestOpenTransport`); live since
+the same day (§8). The review of every `Run` call found nothing that assumes an SSH
 session; the `options.probe` and `options.state_dir` the bridge injects for
 every driver are not read. The config loader and `main` had required
 `url:` or `ssh:` of every device and, without either, ran it with no
@@ -166,7 +166,7 @@ SSH runner without dialling; `local` builds without `ssh:`; `local` with an
 
 **Built 2026-11-17** (`deploy/deb/*`, `deploy/config.example.yaml`,
 `docs/install.md` §7b). The package was staged with `scripts/build-deb.sh
-amd64` on a host without `dpkg-deb` and never installed on a node;
+amd64` on a host without `dpkg-deb`, and installed on the nodes the same day (§8);
 `prerm` and `postrm` needed no change (purge removes only the SONiC
 drop-in directory (`disunified.service.d`) and a symlinked `/etc/disunified`, never the node's
 config or state).
@@ -241,8 +241,8 @@ removes this bridge's `unifi.` tags from its templates (operator tags and
 other bridges' tags kept, in order); a template left with no tag gets `qm
 set <id> --delete tags`. Neither capture holds a template: the test makes
 captured guests templates (`template: 1`) the way other tests edit
-captures. Not run live: whether `qm set` on a template takes `--tags` and
-`--delete tags` (expected: tags are not a disk change). A template with no
+captures. Run live the same day (§8): `qm set` on a template takes
+`--delete tags`. A template with no
 NIC is not seen, since the parser emits a guest through its NICs.
 
 ### 5.5 The loop: a snapshot that changes between start and the first cycle

@@ -500,6 +500,32 @@ func (pl *plan) portFeatures(ds []devicemodel.PortDesired, caps devicemodel.Capa
 	pl.applFlush()
 }
 
+// keptTargets are the interfaces of the switch's ports the push leaves out:
+// one the loop withholds (its occupant is new) keeps what it has, which here
+// means the isolation group and the static entries it is in -- both are
+// written whole, from every port.
+func (pl *plan) keptTargets(ds []devicemodel.PortDesired) map[string]bool {
+	pushed := map[int]bool{}
+	for _, d := range ds {
+		pushed[d.Index] = true
+	}
+	kept := map[string]bool{}
+	for idx, p := range pl.ports {
+		if pushed[idx] || len(p.Interfaces) == 0 {
+			continue
+		}
+		for _, t := range pl.secureTargets(devicemodel.PortDesired{Index: idx}) {
+			kept[t] = true
+		}
+	}
+	for _, d := range ds {
+		for _, t := range pl.secureTargets(d) {
+			delete(kept, t) // a PortChannel some other member of which is pushed
+		}
+	}
+	return kept
+}
+
 func (pl *plan) isolation(ds []devicemodel.PortDesired) {
 	want := map[string]bool{}
 	first := 0
@@ -511,6 +537,11 @@ func (pl *plan) isolation(ds []devicemodel.PortDesired) {
 			first = d.Index
 		}
 		for _, t := range pl.secureTargets(d) {
+			want[t] = true
+		}
+	}
+	for t := range pl.keptTargets(ds) {
+		if pl.sim.pf.iso[t] {
 			want[t] = true
 		}
 	}
@@ -599,8 +630,12 @@ func (pl *plan) portSecurity(ds []devicemodel.PortDesired, dot1x bool) {
 			}
 		}
 	}
+	kept := pl.keptTargets(ds)
 	keys := make([]string, 0, len(pl.sim.pf.fdb))
-	for k := range pl.sim.pf.fdb {
+	for k, port := range pl.sim.pf.fdb {
+		if _, ok := wantFDB[k]; !ok && kept[port] {
+			wantFDB[k] = port
+		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)

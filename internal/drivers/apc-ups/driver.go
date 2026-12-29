@@ -85,7 +85,7 @@ func init() { devicemodel.RegisterDriver(Driver{}) }
 func (Driver) Name() string { return "apc-ups" }
 
 func (Driver) Describe() string {
-	return "APC Smart-UPS over Modbus TCP on its SmartConnect port (read-only: load, power, battery); verified on SMTL1500RM3UC / UPS 15.5"
+	return "APC Smart-UPS over Modbus TCP on its SmartConnect port (load, power, battery; switches the outlet groups); verified on SMTL1500RM3UC / UPS 15.5"
 }
 
 // Open builds the Modbus client and the collector; Start then reads the

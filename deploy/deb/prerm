@@ -7,6 +7,9 @@ case "$1" in
 remove|deconfigure)
     if [ -d /run/systemd/system ]; then systemctl stop disunified >/dev/null 2>&1 || true; fi
     systemctl disable disunified >/dev/null 2>&1 || true
+    # For a later install: dpkg hands its postinst the old version all the
+    # same, which there means "an update".
+    : > /var/lib/misc/disunified.removed 2>/dev/null || true
     ;;
 esac
 exit 0

@@ -67,6 +67,20 @@ HEX32_RE = re.compile(r'\b[0-9a-f]{32}\b')   # auth keys, site key, guest tokens
 
 SECRET_KEYS = {'_authkey', 'x_authkey', 'authkey', 'guest_token', 'password', 'x_password', 'x_secret', 'secret',
                'username', 'credential', 'community', 'psk', 'x_ssh_hostkey_fingerprint'}
+# A key this script has never met is secret by its name, as in
+# internal/unificfg/secrets.go: the next capture comes from another corner of
+# the controller (a gateway, a WLAN, the site's settings).
+SECRET_RE = re.compile(r'^x_|pass|secret|psk|key|token|credential', re.I)
+NOT_SECRET = {'key_mgmt', 'keepalive', 'monkey'}
+ENUM_RE = re.compile(r'[A-Z][A-Z0-9]*(_[A-Z0-9]+)+')   # an alert's `key` names its kind (NETWORK_LOOP_DETECTED_BY)
+def is_secret(key, value):
+    return key in SECRET_KEYS or bool(key and key not in NOT_SECRET and SECRET_RE.search(key) and not ENUM_RE.fullmatch(value))
+# Where a site is and whose it is.
+PLACE_KEYS = {'isp', 'isp_name', 'isp_organization', 'isp_city', 'city', 'region', 'street', 'location', 'contact',
+              'snmp_location', 'snmp_contact', 'country_name'}
+WLAN_KEYS = {'essid', 'ssid', 'bssid_name'}
+COORD_KEYS = {'latitude', 'longitude', 'lat', 'lon', 'lng'}
+EMAIL_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
 ID_KEYS = {'anon_id', 'guid', 'hash_id', '_id', '_devsiteid', 'device_id', 'uuid', 'id', 'site_id',
            'unifi.anonymous_controller_id', 'unifi.anonymous_site_id', 'unifi.siteid', 'unifi.reporterid'}
 HOST_KEYS = {'hostname', 'fqdn', 'name', 'uplink_device_name', 'neighborDevice', 'systemName'}
@@ -244,6 +258,7 @@ def scrub_frr_b64(v):
 FQDN_RE = re.compile(r'\b[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*){2,}\b')
 
 def scrub_plain(s):
+    s = EMAIL_RE.sub('person@example.net', s)
     s = MAC_RE.sub(lambda m: map_mac(m.group(0)), s)
     s = FQDN_RE.sub(lambda m: m.group(0) if IP_RE.fullmatch(m.group(0)) or m.group(0).endswith(('.ubnt.com', '.ntp.org', '.ui.com')) else map_host(m.group(0)), s)
     s = IP_RE.sub(lambda m: map_ip(m.group(0)), s)
@@ -370,8 +385,12 @@ def scrub(o, key=None):
     if isinstance(o, str):
         if key in ('system_cfg', 'mgmt_cfg'):
             return scrub_cfg_text(o)
-        if key in SECRET_KEYS:
+        if is_secret(key, o):
             return '<secret>' if o else o
+        if key in PLACE_KEYS:
+            return 'scrubbed' if o else o
+        if key in WLAN_KEYS:
+            return map_wlan(o)
         if key == 'hash_id' and isinstance(o, str) and o:
             # 16 hex digits on a real device: the placeholder keeps the
             # length, as a serial's does (docs/wire-shapes.md §1)
@@ -391,6 +410,8 @@ def scrub(o, key=None):
         if key in HOST_KEYS:
             return map_host(o)
         return scrub_plain(o)
+    if key in COORD_KEYS and isinstance(o, (int, float)) and not isinstance(o, bool):
+        return 0.0
     return o
 
 args = sys.argv[1:]

@@ -97,5 +97,33 @@ git add fixture.json
 expect "a serial that is SSJ but not all zeros is refused" 1 "$near"
 reset
 
+# One made-up address in every spelling, at the start of a line too.
+a=5a b=1f c=c2 d=0a e=d3 f=61
+for m in "$a:$b:$c:$d:$e:$f" "$a-$b-$c-$d-$e-$f" "$a $b $c $d $e $f" "$a$b.$c$d.$e$f" "8.000.$a:$b:$c:$d:$e:$f" "\"mac\": \"$a$b$c$d$e$f\""; do
+  printf '%s\n' "$m" > fixture.txt
+  git add fixture.txt
+  expect "the MAC spelled '$m' is refused" 1 "$f"
+  expect "the MAC spelled '$m' is refused (--staged)" 1 "$f" --staged
+  reset
+done
+printf '02 00 00 00 00 01\n02-00-00-00-00-01\nmac=020000000001\nff-ff-ff-ff-ff-00\n' > fixture.txt
+git add fixture.txt
+expect "the vocabulary passes in every spelling" 0 "ok: no secrets"
+reset
+
+# An added line that begins with ++ is not a diff header.
+printf '++ %s\n' "someone@$dom" > fixture.txt
+git add fixture.txt
+expect "an added line that begins with ++ is read" 1 "someone@$dom" --staged
+reset
+
+# No check that could not run says ok.
+expect "nothing staged is not a pass" 1 "nothing was checked" --staged
+printf "a clean line\n" > fixture.txt; git add fixture.txt
+expect "no denylist is said" 0 "denylist.txt here"
+(cd / && "$work/scripts/check-site-info.sh") > fixture.out 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ! grep -q '^ok' fixture.out && echo "ok: outside a repository it fails" || { echo "FAIL: outside a repository (exit $rc)"; fails=$((fails + 1)); }
+rm -f fixture.out
+
 [ "$fails" -eq 0 ] && echo "check-site-info: all rules behave" && exit 0
 exit 1

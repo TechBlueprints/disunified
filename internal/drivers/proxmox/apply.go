@@ -2,6 +2,7 @@ package proxmox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -149,7 +150,11 @@ func (c *Collector) planPort(d devicemodel.PortDesired) (n, want guestNIC, ok bo
 	}
 	want = n
 	want.LinkDown = !d.Enabled
-	if d.VLANSet {
+	if d.VLANSet && d.NativeVLAN <= 0 {
+		// Proxmox has no port without an untagged VLAN: VLAN 1 is not what
+		// the push asked for.
+		c.warnOnce(fmt.Sprintf("native-none-%d", d.Index), "port %d: the push names no native VLAN; its VLANs are left as they are", d.Index)
+	} else if d.VLANSet {
 		want.Tag, want.Trunks = vlanToConfig(d)
 	}
 	if want.LinkDown == n.LinkDown && want.Tag == n.Tag && equalInts(want.Trunks, n.Trunks) {
@@ -228,7 +233,7 @@ func renderNICOptions(raw string, want guestNIC) string {
 	return strings.Join(parts, ",")
 }
 
-var safeOptions = regexp.MustCompile(`^[A-Za-z0-9=:,;._-]+$`)
+var safeOptions = regexp.MustCompile(`^[A-Za-z0-9=:,;._/-]+$`) // "/": a container's ip=<address>/<prefix>
 
 // setNIC writes a guest NIC's option string with the node's own tool.
 func (c *Collector) setNIC(ctx context.Context, n guestNIC, raw string) error {
@@ -286,22 +291,32 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 	stpManaged, stpVersion := c.stpManaged, c.stpVersion
 	c.mu.Unlock()
 	changed := 0
+	// Each setting on its own: the guard and the client Block at the end must
+	// not wait for an NTP server the node refuses.
+	var errs []error
 	switch {
 	case d.STPSet && !stpManaged && d.STPEnabled:
 		c.warnOnce("stp", "the controller wants STP %s (priority %d); this node's bridge is not under mstpd (docs/drivers/proxmox.md §4b) so STP is neither claimed nor changed", d.STPMode, d.STPPriority)
 	case d.STPSet && stpManaged:
 		// Version follows the controller; priority never does (enforceSTP
 		// pins the maximum so the node cannot become root).
-		if d.STPEnabled && d.STPMode != "" && d.STPMode != stpVersion {
+		// The version goes into a root command line: one of mstpd's own, or
+		// nothing.
+		known := d.STPMode == "stp" || d.STPMode == "rstp" || d.STPMode == "mstp"
+		if d.STPEnabled && d.STPMode != "" && !known {
+			c.warnOnce("stp-version", "the controller wants STP version %q, which mstpd does not have; left at %s", d.STPMode, stpVersion)
+		}
+		if d.STPEnabled && known && d.STPMode != stpVersion {
 			cmd := fmt.Sprintf("mstpctl setforcevers %s %s", c.Bridge, d.STPMode)
 			c.Log.Printf("proxmox %s: %s", c.node, cmd)
 			if _, err := c.r.Run(ctx, cmd, ""); err != nil {
-				return changed, err
+				errs = append(errs, err)
+			} else {
+				c.mu.Lock()
+				c.stpVersion = d.STPMode
+				c.mu.Unlock()
+				changed++
 			}
-			c.mu.Lock()
-			c.stpVersion = d.STPMode
-			c.mu.Unlock()
-			changed++
 		}
 		if !d.STPEnabled {
 			c.warnOnce("stp-off", "the controller wants STP off; a node under mstpd keeps RSTP running (it is what protects the node's own uplinks) and reports it")
@@ -325,12 +340,13 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 			cmd := fmt.Sprintf("echo %s > /sys/class/net/%s/bridge/multicast_snooping", v, c.Bridge)
 			c.Log.Printf("proxmox %s: %s", c.node, cmd)
 			if _, err := c.r.Run(ctx, cmd, ""); err != nil {
-				return changed, err
+				errs = append(errs, err)
+			} else {
+				c.mu.Lock()
+				c.snooping = want
+				c.mu.Unlock()
+				changed++
 			}
-			c.mu.Lock()
-			c.snooping = want
-			c.mu.Unlock()
-			changed++
 		}
 	}
 	if d.ManageNTP && d.NTPServers != nil {
@@ -346,7 +362,7 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 			want = ""
 		}
 		var cmds []string
-		if want != ntpManaged {
+		if want != ntpManaged || c.ntpRetry {
 			if want == "" {
 				cmds = append(cmds, "rm -f /etc/chrony/sources.d/disunified.sources")
 			} else {
@@ -357,6 +373,8 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 			// A pool from chrony.conf stays until chronyd restarts; a
 			// reload re-reads only the sources directories.
 			cmds = append(cmds, `sed -i -E 's/^((server|pool) )/#disunified: \1/' /etc/chrony/chrony.conf`, "systemctl restart chrony")
+		} else if c.ntpRetry {
+			cmds = append(cmds, "systemctl restart chrony")
 		} else if len(cmds) > 0 {
 			cmds = append(cmds, "chronyc reload sources")
 		}
@@ -367,28 +385,27 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 				c.Log.Printf("proxmox %s: NTP servers -> %v", c.node, d.NTPServers)
 			}
 			if _, err := c.r.Run(ctx, strings.Join(cmds, " && "), want+"\n"); err != nil {
-				return changed, err
+				c.ntpRetry = true
+				errs = append(errs, err)
+			} else {
+				c.ntpRetry = false
+				c.mu.Lock()
+				c.ntpManaged, c.ntpOwn = want, nil
+				c.mu.Unlock()
+				changed++
 			}
-			c.mu.Lock()
-			c.ntpManaged, c.ntpOwn = want, nil
-			c.mu.Unlock()
-			changed++
 		}
 	}
 	n, err := c.applyGuard(ctx, d)
 	changed += n
-	if err != nil {
-		return changed, err
-	}
+	errs = append(errs, err)
 	n, err = c.applyBlock(ctx, d)
 	changed += n
-	if err != nil {
-		return changed, err
-	}
+	errs = append(errs, err)
 	if d.ManageSyslog && len(d.SyslogHosts) > 0 {
 		c.warnOnce("syslog", "the controller's remote syslog host %v is not applied: Proxmox logs through journald", d.SyslogHosts)
 	}
-	return changed, nil
+	return changed, errors.Join(errs...)
 }
 
 // EnsureVLANs checks the site's VLANs against the bridge's bridge-vids; a

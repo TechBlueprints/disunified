@@ -152,7 +152,7 @@ func TestStatePersistsAcrossRestart(t *testing.T) {
 	if !st.Adopted || !st.UseAESGCM || st.Key != "0123456789abcdef0123456789abcdef" || st.CfgVersion != "a" || len(st.Provisioned["port_overrides"]) == 0 {
 		t.Errorf("persisted state = %+v", st)
 	}
-	s2 := NewSession(testDesc(), "http://ignored:8080/inform", st, store, time.Now())
+	s2 := NewSession(testDesc(), "http://192.0.2.1:8080/inform", st, store, time.Now())
 	if s2.InformURL() != "http://192.0.2.1:8080/inform" || !s2.Adopted() || !s2.UseAESGCM() {
 		t.Errorf("resumed session = url %s adopted %v gcm %v", s2.InformURL(), s2.Adopted(), s2.UseAESGCM())
 	}
@@ -254,10 +254,30 @@ func TestFirmwareVersionIsTheSwitchsOwn(t *testing.T) {
 	// A pinned version follows neither.
 	pinned, _ := DescriptorFor("UDC48X6", snap, Identity{MAC: snap.System.MAC, Version: "9.9.9"})
 	p := NewSession(pinned, "http://192.0.2.1:8080/inform", State{}, nil, time.Now())
-	p.PinVersion()
+	p.PinVersion("9.9.9")
 	p.SetSnapshot(upgraded)
 	if got := p.Version(); got != "9.9.9" {
 		t.Errorf("pinned version = %q", got)
+	}
+	// Nor an Update from the controller, whichever way it arrives, and
+	// nothing of it is kept for the next start.
+	for _, r := range []informResponse{{Type: "upgrade", Version: "7.3.109.16640"}, {Type: "cmd", Cmd: "upgrade", Version: "7.3.109.16640"}} {
+		p.mu.Lock()
+		if r.Type == "cmd" {
+			p.applyCmd(time.Now(), r)
+		} else {
+			p.takeUpgrade(r.Version)
+		}
+		p.mu.Unlock()
+		if got := p.Version(); got != "9.9.9" || p.st.Firmware != "" {
+			t.Errorf("after an Update (%s): version %q, stored %q", r.Type, got, p.st.Firmware)
+		}
+	}
+	// A pin set after an Update had been taken wins over it at the start.
+	p = NewSession(pinned, "http://192.0.2.1:8080/inform", State{Firmware: "7.3.109.16640"}, nil, time.Now())
+	p.PinVersion("9.9.9")
+	if got := p.Version(); got != "9.9.9" {
+		t.Errorf("pinned over a stored upgrade = %q", got)
 	}
 }
 

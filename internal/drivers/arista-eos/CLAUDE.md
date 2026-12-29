@@ -162,7 +162,7 @@ that cost time on Clint's DCS-7160-48TC6-F.
   typed without a newline, then `?`. Inside `configure session X` ... `abort`
   it shows a mode's options without changing anything.
 - The firmware version reported to the controller is EOS's own
-  (`4.26.14M`), not the UniFi model profile's; `-version` overrides it, and
+  (sent as `4.26.14`), not the UniFi model profile's; `-version` overrides it, and
   an emulated upgrade from the controller masks it until EOS itself moves.
 - Fans on 4.26.14M (the switch's own CLI help, 2026-11-14): `environment
   fan-speed auto`, a fixed `override <30-100>` (held whatever the

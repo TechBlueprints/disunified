@@ -200,13 +200,13 @@ trial_remove() {
     local v i
     for i in 1 2 3; do
       echo "0x141 0x0" | sudo tee "$CPLD/setreg" > /dev/null
-      v=$(cpld141)
+      v=$(cpld141) || v=
       is_zero "$v" && break
       sleep 1
     done
     if ! is_zero "$v"; then
       sudo timeout 60 /usr/local/bin/watchdogutil disarm || true   # its constructor writes 0x141 = 0 too
-      v=$(cpld141)
+      v=$(cpld141) || v=
     fi
     if ! is_zero "$v"; then
       say "the CPLD watchdog did not turn off (0x141 reads '${v:-nothing}'): not confirming;"
@@ -283,7 +283,16 @@ carry_driver_files() {
 }
 
 arm() {
-  local bin=$1 sum=$2 min=${3:-20} trace=${4:-} old new before rw
+  local bin=$1 sum=$2 min=20 trace="" old new before rw a
+  shift 2
+  for a in "$@"; do   # [minutes] [trace], in either order
+    case "$a" in
+      trace) trace=trace ;;
+      ''|*[!0-9]*) echo "'$a' is neither a number of minutes nor 'trace': nothing was done"; exit 2 ;;
+      *) min=$((10#$a)) ;;
+    esac
+  done
+  [ "$min" -ge 5 ] || { echo "$min minutes is less than a boot takes: nothing was done"; exit 2; }
   [ -f "$bin" ] || { echo "no image file $bin"; exit 2; }
   echo "$sum  $bin" | sha256sum -c - || { echo "sha256 mismatch"; exit 2; }
   old=$(current); before=$(images)
@@ -303,12 +312,15 @@ arm() {
   gone=$(echo "$before" | grep -vx "$old" || true)
   [ -z "$gone" ] || say "the install will delete: $(echo "$gone" | tr '\n' ' ')(install.sh keeps only $old and the new image)"
   say "installing $bin beside $old"
+  # From here until the new image holds its dead-man, a stop (an error, a lost
+  # session) must not leave it the default: the install makes it that.
+  ARM_OLD=$old
+  trap 'rc=$?; if [ -n "$ARM_OLD" ]; then say "arm stopped halfway (exit $rc): $ARM_OLD stays the default, nothing boots the new image"; inst set-default "$ARM_OLD" || say "set-default FAILED: run: sudo sonic-installer set-default $ARM_OLD"; fi' EXIT
   inst install -y "$bin"
   sudo tail -n 3 "$LOG" 2>/dev/null || true
   new=$(comm -13 <(echo "$before" | sort) <(images | sort) | head -n 1)
   [ -n "$new" ] || { echo "could not find the newly installed image (sonic-installer list)"; images; exit 3; }
   inst set-default "$old"
-  inst set-next-boot "$new"
   rw=/host/image-${new#SONiC-OS-}/rw
   [ -d "/host/image-${new#SONiC-OS-}" ] || { echo "no /host/image-${new#SONiC-OS-} for $new"; exit 3; }
   sudo mkdir -p "$rw/etc/systemd/system/timers.target.wants"
@@ -354,7 +366,7 @@ EOF
   # platform/<platform>/ on its first boot (rc.local's firsttime block), so the
   # package comes back with the image; its config and state are in /host.
   local deb plat
-  deb=$(ls -1 /host/disunified/disunified_*.deb 2>/dev/null | tail -n 1 || true)
+  deb=$(ls -1t /host/disunified/disunified_*.deb 2>/dev/null | sed -n 1p || true)   # the newest file, whatever its name sorts as
   if [ -n "$deb" ]; then
     plat=$(sed -n 's/^onie_platform=//p' /host/machine.conf)
     if [ -n "$plat" ] && [ -d "/host/image-${new#SONiC-OS-}/platform/$plat" ]; then
@@ -366,7 +378,7 @@ EOF
   fi
   sudo install -d -o admin -g admin -m 700 "$rw/home/admin" "$rw/home/admin/.ssh"
   sudo install -o admin -g admin -m 600 /home/admin/.ssh/authorized_keys "$rw/home/admin/.ssh/authorized_keys"
-  sudo sh -c 'getent shadow admin | cut -d: -f2 > /host/sonic-upgrade.admin-hash && chmod 600 /host/sonic-upgrade.admin-hash'
+  sudo sh -c 'umask 077; getent shadow admin | cut -d: -f2 > /host/sonic-upgrade.admin-hash && chmod 600 /host/sonic-upgrade.admin-hash'
   sudo mkdir -p "$rw/usr/local/sbin" "$rw/etc/systemd/system/multi-user.target.wants"
   sudo tee "$rw/usr/local/sbin/sonic-upgrade-carry.sh" > /dev/null <<'EOF'
 #!/bin/sh
@@ -396,6 +408,8 @@ EOF
     say "trial pieces placed: boot trace, CPLD watchdog fed every 20 s (120 s), watchdog-control's disarm logged"
   fi
   printf 'old=%s\nnew=%s\narmed=%s\nminutes=%s\n' "$old" "$new" "$(date -u +%FT%TZ)" "$min" | sudo tee "$STATE" > /dev/null
+  inst set-next-boot "$new"   # last: everything the new image needs to come back from is in it
+  ARM_OLD=""
   say "armed: default stays $old, next boot (once) $new, dead-man ${min} min after it boots"
   sudo sonic-installer list
   echo "now: sudo reboot   (then, on $new: sonic-upgrade.sh confirm, or let the dead-man return to $old)"
@@ -447,6 +461,7 @@ rollback() {
   # shellcheck disable=SC1090
   . <(sudo cat "$STATE")
   inst set-default "$old"
+  sudo rm -f /host/sonic-upgrade.admin-hash    # only the new image's first boot reads it
   say "rolling back to $old now"
   sudo reboot
 }

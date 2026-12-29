@@ -6,14 +6,18 @@ sonic-net bases are the **current 202511 branch heads**, and they are also the
 exact commits sonic-buildimage 202511 pins for its submodules, so the series
 and the build tree agree.
 
+The counts are those of 2026-12-28: buildimage 17, swss 7, l2mcd 19, sairedis
+1 (ours, no upstream series; `docs/drivers/sonic.md` §11.41). The conflicts
+below were worked through when the first patches of each were made.
+
 | Series | Upstream source | Base (202511 head) | Source's merge base | Base is newer by |
 |---|---|---|---|---|
-| sonic-buildimage (13) | sonic-net/sonic-buildimage#24327 @ `80aa33e2de01` (draft, 10 commits) + 10 of ours + #26983 unchanged (0011); 0012 (the DX010 fan floor, 2026-11-03) touches only `fancontrol-F2B`; 0013 (the DIMM sensor's limits, 2026-11-07) only `sensors.conf`; 0015 (the two 0x48 sensors' limits, 2026-11-26) `sensors.conf` and the platform package's `platform-modules-dx010.init`; 0016 (fancontrol following several sensors, 2026-11-26) only the platform package's `services/fancontrol/fancontrol`, which no other patch touches | `1354e0ce4630` 2026-11-01 | `97a82c196d` 2026-06-11 | 154 commits |
-| sonic-swss (1) | sonic-net/sonic-swss#3950 @ `0a10a61735df` (draft, 13 commits) | `177c7a009f5e` 2026-09-19 | `d43da01824` 2026-06-07 | 14 commits |
+| sonic-buildimage | sonic-net/sonic-buildimage#24327 @ `80aa33e2de01` (draft, 10 commits) + 10 of ours + #26983 unchanged (0011); 0012 (the DX010 fan floor, 2026-11-03) touches only `fancontrol-F2B`; 0013 (the DIMM sensor's limits, 2026-11-07) only `sensors.conf`; 0015 (the two 0x48 sensors' limits, 2026-11-26) `sensors.conf` and the platform package's `platform-modules-dx010.init`; 0016 (fancontrol following several sensors, 2026-11-26) only the platform package's `services/fancontrol/fancontrol`, which no other patch touches | `1354e0ce4630` 2026-11-01 | `97a82c196d` 2026-06-11 | 154 commits |
+| sonic-swss | sonic-net/sonic-swss#3950 @ `0a10a61735df` (draft, 13 commits) | `177c7a009f5e` 2026-09-19 | `d43da01824` 2026-06-07 | 14 commits |
 | sonic-swss-common (2) | sonic-net/sonic-swss-common#1093 @ `a78b0db83f5e` (draft, 7 commits, 5 of them L2MC); 0002 upstream `1431c3d` (libyang 3) | `e59457c6da43` 2026-07-21 | `7e5d563980` 2025-12-17 | 7 commits |
 | sonic-utilities (1) | sonic-net/sonic-utilities#4100 @ `226ec54abc25` (draft, 19 commits) | `73f8c019ff7c` 2026-10-20 | `ae048e7021` 2026-06-03 | 21 commits |
 | sonic-mgmt-common (1) | upstream `cdb612e` (#157, libyang 3), item 8 | `b5f84b0644d9` 2025-12-05 | n/a | n/a |
-| sonic-l2mcd (7) | `jasper-hou-micas/sonic-l2mcd-micas` `dev` = `l2mcd-pre` = `651a13bdf036` 2026-08-14 + 7 of ours | `651a13bdf036` | n/a | n/a |
+| sonic-l2mcd | `jasper-hou-micas/sonic-l2mcd-micas` `dev` = `l2mcd-pre` = `651a13bdf036` 2026-08-14 + 7 of ours | `651a13bdf036` | n/a | n/a |
 
 ## Textual conflicts
 
@@ -84,13 +88,11 @@ sonic-buildimage:
    DX010 is the same BCM56960. With 0005 the DX010's image is
    **`target/sonic-broadcom-legacy-th.bin`** (sonic-broadcom.bin then refuses it).
    `build.sh DX010_SAI=xgs` leaves 0005 out.
-6. `0006` traps IGMP the way a UniFi ECS switch (Ubiquiti's own SONiC, read
-   2026-11-01) does: the five IGMP trap types only, at cir 128 / cbs 160 pps on
+6. `0006` traps the five IGMP trap types only, at cir 128 / cbs 160 pps on
    queue 1, priority 1. The PR also trapped the four MLD types, which sends every
    MLD packet on every VLAN (IPv6 neighbour discovery's joins among them) to the
-   CPU once the feature is on; UniFi configures no MLD snooping and the ECS traps
-   none. The ECS also traps `pim` in that group; not followed, because this
-   l2mcd's socket filter only takes IGMP. Applies with or without 0005.
+   CPU once the feature is on, and UniFi configures no MLD snooping. `pim` is not
+   trapped: this l2mcd's socket filter only takes IGMP. Applies with or without 0005.
 7. `0007` is sonic-net/sonic-buildimage#27355, "[platform] Restore Celestica
    platform API wheels" (Rustiqly, open since 2026-05, review required, base master),
    cherry-picked unchanged from its head `748ad3bb4c40` with author and title kept; it
@@ -200,13 +202,12 @@ change. Query path only; the harness's packet cases are unaffected, and its thre
 
 ## Logging (sonic-l2mcd 0010)
 
-docker-l2mcd starts `l2mcd -n 1`, as the ECS image does. `-n 1` routes every
+docker-l2mcd starts `l2mcd -n 1`. `-n 1` routes every
 per-VLAN debug line to syslog at NOTICE, and l2mcmgrd sets l2mcd's level to its own
-swss level, NOTICE by default, right after start: so all of them were written. The
-ECS writes them only to its local syslog (its rsyslog has no remote rule); SONiC
+swss level, NOTICE by default, right after start: so all of them were written. SONiC
 forwards syslog to the remote host the controller pushes, which received ~75 lines/s.
 0010 routes those lines at INFO and turns the IPv6 receive path's per-frame ERRs
-into counters; `-n 1` and the start line stay the ECS's. A start-up level in l2mcd
+into counters; `-n 1` and the start line stay. A start-up level in l2mcd
 itself would not hold: l2mcmgrd overrides it within a second.
 
 ## The review comments on #3950, checked against the PR head
@@ -226,7 +227,7 @@ attribute serves IPv4 and IPv6 (that is how the SAI defines it).
 
 ## Compile status
 
-Nothing here has been compiled: the Mac has no container runtime and creating one
-would mean a VM. `build.sh` builds `libswsscommon`, `l2mcd`, `swss` and
+Every patch of the series is in an image that was built and has run on the
+DX010 (`docs/drivers/sonic-running.md` §3.3). Written before the first build: `build.sh` builds `libswsscommon`, `l2mcd`, `swss` and
 `docker-l2mcd` first (`FAILFAST=1`, in the bookworm slave) so a compile error in the
 series surfaces in about an hour instead of after the full image.

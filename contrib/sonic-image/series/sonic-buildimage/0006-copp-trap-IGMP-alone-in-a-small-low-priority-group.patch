@@ -1,23 +1,19 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Clint Goudie-Nice <clint-goudie-nice@example.net>
 Date: Sun, 1 Nov 2026 04:32:23 -0700
-Subject: [PATCH 06/10] copp: trap IGMP the way UniFi's own SONiC switches do;
- no MLD
+Subject: [PATCH 06/10] copp: trap IGMP alone, in a small low-priority group
 
 The IGMP trap group from #24327 trapped IGMP and MLD at 600 pps to
-queue 3. A UniFi ECS switch (Ubiquiti's SONiC 4.0.1, 202106, l2mcd from
-the same Broadcom lineage) traps igmp_leave, igmp_query and
-igmp_v1/v2/v3_report (with pim) in one group at cir 128 / cbs 160
-packets per second, queue 1, priority 1, action trap -- and no MLD at
-all: UniFi configures IGMP snooping only. Follow it:
+queue 3. Keep it to what IGMP snooping needs:
 
 - trap_ids: the five IGMP types; the four MLD types are dropped. With
   them, every MLD report and query on every VLAN (IPv6 neighbour
   discovery's solicited-node joins among them) went to the CPU as soon
-  as the feature was enabled, whether or not any VLAN had MLD snooping;
-  config mld-snooping learns nothing without them, which is what a
-  UniFi-managed switch needs.
-- l2mcd_group: cir 128, cbs 160, queue 1, trap_priority 1.
+  as the feature was enabled, whether or not any VLAN had MLD snooping.
+  config mld-snooping learns nothing without them.
+- l2mcd_group: cir 128, cbs 160, queue 1, trap_priority 1. IGMP is a few
+  packets per host and query interval, and it must not crowd out the
+  protocols the switch itself lives on.
 - pim is not added: this l2mcd's receive filter takes IPv4 protocol 2
   (IGMP) only, so trapping PIM would move PIM off the ASIC for nothing.
 

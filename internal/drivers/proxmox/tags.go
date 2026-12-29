@@ -35,6 +35,9 @@ const tagPrefix = "unifi."
 // pveTag is Proxmox's own tag validation (PVE::JSONSchema::PVE_TAG_RE).
 var pveTag = regexp.MustCompile(`(?i)^[a-z0-9_][a-z0-9_\-\+\.]*$`)
 
+// nicPart is a tag's last part, the guest's NIC.
+var nicPart = regexp.MustCompile(`^net[0-9]+$`)
+
 // portClaim is one parsed tag.
 type portClaim struct {
 	Port   int
@@ -68,7 +71,9 @@ func parseClaim(tag string) (portClaim, bool) {
 	default:
 		return portClaim{}, false
 	}
-	if i < len(f) && strings.HasPrefix(f[i], "vmbr") {
+	// Any bridge name, as String writes it: br0, an SDN vnet. A name that reads
+	// as a NIC ("net1") cannot be told from one, so it stays the NIC.
+	if i < len(f) && f[i] != "" && !nicPart.MatchString(f[i]) {
 		c.Bridge = f[i]
 		i++
 	}

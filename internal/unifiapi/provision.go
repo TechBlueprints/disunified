@@ -8,17 +8,6 @@ import (
 	"github.com/TechBlueprints/disunified/internal/devicemodel"
 )
 
-// ProvisionNames names the device and its ports after the switch using
-// namer: on first provision and whenever the port layout changes. Only
-// names that are still controller defaults are touched, so operator renames
-// survive. isDefaultPortName reports whether a controller-side port name is
-// a default for that port index (the caller combines the namer's defaults
-// with the profile's and the controller's generic names).
-func (c *Client) ProvisionNames(ctx context.Context, mac string, snap *devicemodel.Snapshot, namer devicemodel.Namer, defaultDeviceNames []string, isDefaultPortName func(idx int, name string) bool) (renamedDevice bool, renamedPorts int, err error) {
-	r, err := c.Provision(ctx, mac, snap, namer, defaultDeviceNames, isDefaultPortName, false)
-	return r.RenamedDevice, r.RenamedPorts, err
-}
-
 // ProvisionResult is what one Provision call changed.
 type ProvisionResult struct {
 	RenamedDevice bool
@@ -28,9 +17,20 @@ type ProvisionResult struct {
 	Notes         []string // ports that could not be seeded, with the reason
 }
 
-// Provision names the device and its ports (see ProvisionNames) and, when
-// seed is set, also writes each configured port's live state as its port
-// override where the controller has none yet (see SeedPortConfig), in one
+// Provision names the device and its ports after the switch using namer: on
+// first provision and whenever the port layout changes. Only names that are
+// still controller defaults are touched, so operator renames survive.
+// isDefaultPortName reports whether a controller-side port name is a default
+// for that port index (the caller combines the namer's defaults with the
+// profile's and the controller's generic names).
+//
+// When seed is set it also writes each port's live state -- native VLAN,
+// tagged set, disabled -- as its port override where the controller has none
+// yet, so the controller's first push describes the switch as it is instead
+// of "every port at its defaults", which would have the bridge strip
+// whatever the switch had (a Proxmox guest's VLAN tag, 2026-09-20). Ports
+// whose VLANs are not site networks are left alone and named in the notes;
+// UniFi is the source of truth from then on. Names and seed go in one
 // read-modify-write: two separate updates raced on a stale read and lost a
 // name (2026-09-20). Slots that are empty in the snapshot (a guest deleted)
 // lose their override except its name and, when seeding, are written

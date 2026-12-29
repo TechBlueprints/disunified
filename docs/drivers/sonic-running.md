@@ -18,7 +18,7 @@ what SONiC can do when asked.
 
 ## 1. Deployment A: the bridge over SSH
 
-The original shape, and the only one for every other driver. The bridge
+The original shape. (Proxmox and the Arista can run on their device too.) The bridge
 runs in the release container (or as a binary on any host), logs into the
 switch as its login user over SSH with a key, reads the Redis databases in
 one `exec` per poll and writes the controller's config through SONiC's
@@ -129,8 +129,7 @@ on 2026-11-02 this way ([`sonic-on-switch.md`](sonic-on-switch.md) §10a);
 the reverse is the same steps backwards.
 
 **Which to choose.** Over SSH for a switch at the edge, for several switches
-from one bridge, for a first try (`-collect-once` from anywhere), and for any
-non-SONiC device. On the switch for a core switch, or wherever the bridge
+from one bridge, and for a first try (`-collect-once` from anywhere). On the switch for a core switch, or wherever the bridge
 must not depend on the links it manages. The driver's features are the same
 in both.
 
@@ -151,7 +150,7 @@ image. Two things do not, and one platform needs help:
 | **The DX010 itself on 202511** | n/a | **does not run**: orchagent's telemetry query crashes the Tomahawk-1 SAI, the CPLD driver panics kernel 6.12 on its first write, pmon has no platform (no fans, PSUs, temperatures) | runs: the four platform patches (§3.1) |
 | **Switch MAC ACL rules** | no: no L2 table type or outer-MAC match in orchagent; refused with a log | no | **yes, written and `Active` in the chip on the DX010 2026-11-06**, the entry matching exactly the blocked MAC's frames (a dropped switched frame not yet seen: one linked port): `sonic-swss 0003` (`sonic.md` §11.7.8) |
 | Unknown-unicast storm detection (anomaly 4) | not on the DX010's legacy-TH SAI (no sampling without `linux-bcm-genl`); untried on other SAIs | the same | **yes, verified by hand on the DX010 2026-11-15**: sonic-buildimage 0014 loads the module the SAI samples through, l2d counts the flooded unicast in the samples ([`sonic.md`](sonic.md) §11.24) |
-| Port isolation, 802.1X, LLDP-MED off | no (refused with a log) | no | no |
+| Port isolation, 802.1X, LLDP-MED off | yes, by the driver itself (`sonic.md` §11.12, §11.26) | yes | yes |
 
 The patched image is **not** required for the driver. It is required for
 IGMP snooping anywhere, for port mirroring on a 202511 Broadcom image whose
@@ -182,7 +181,7 @@ two of them upstream's own fixes carried unchanged:
 | sonic-buildimage 0012 | Seastone `fancontrol-F2B`: MINPWM/MINSTOP 89 -> 51 (20 %), MINTEMP 26 -> 35 on all ten fans | not needed to run: the stock table keeps the fans at 35 % or more in any room, loud for a home rack. The boot script copies the direction file over `fancontrol` at every boot and pmon copies that in, so only this file persists a floor; before this patch the floor lived in the running image's overlay and every image install reset it. Measured on the DX010: fans OK at 3,900-4,300 rpm, ASIC ~56 C at a 23-25 C intake (52 at 25 %, 45 at 35 %); 15 % tried and rejected, the ASIC passed 62 C still rising. Carrying the LAN the same 20 % read 68 C (2026-11-24), so the bridge's Quiet is 25 % since 2026-11-25, on a ramp that follows the switch chip, and replaces an image's table on its first cycle (`sonic.md` §11.15) | -- (ours, 2026-11-03) |
 | sonic-buildimage 0013 | Seastone `sensors.conf`: `chip "jc42-*"` with `set temp1_max 85`, `set temp1_crit 95` (and a label) | not needed to run: the SO-DIMM's JC-42.4 thermal sensor comes up with its limit registers at 0 C, so pmon's sensord logged its normal ~35 C as `Sensor alarm: Chip jc42-i2c-1-18 ... [ALARM]` once a minute, ~1,400 syslog lines a day, stock and on every image. The registers take the write; `lm-sensors.sh` runs `sensors -s` from the platform's file at every pmon start. 85/95 C is JEDEC's normal and extended DRAM range | -- (ours, 2026-11-07; nothing upstream handles a jc42 on any platform) |
 | sonic-buildimage 0014 | the legacy-TH module package installs `linux-bcm-genl.ko` (the SDK already builds it) and loads it after `linux-knet-cb`, unloads it before `psample` | the legacy-TH SAI sets a port's sFlow rate through `/proc/bcm/genl/psample/rate`, which only that module makes; without it every sFlow session fails in the SAI (`cannot open knet link sample proc`). The DX010's unknown-unicast storm detection (anomaly 4, [`sonic.md`](sonic.md) §11.24) reads those samples; without 0014 bit 4 is not reported and the driver says so once. Loaded after syncd it knows no netif, so it belongs in the module init | the classic-XGS half of sonic-net/sonic-buildimage#26360 (merged for the sdklt `linux_bcmgenl` only; master's legacy-TH package still omits it) |
-| sonic-sairedis 0001 | syncd's start-up batch: a port that fails the read of the batch's counter set is probed on its own and polled with what it reads (`addObjectWithOwnCounters`) | not needed to run. The legacy-TH SAI answers no stats capability query, so the batch's set is its first port's (a 100G port), and has no bulk stats, so each port is read once with all of it. A cage split before swss starts then has lanes without a single counter: the 25G lanes lack `SAI_PORT_STAT_IF_IN_FEC_SYMBOL_ERRORS`. The lane switch reports nothing, and orchagent warns about each lane's PFC counters every 5 min. Until an image has it, the driver re-sends such a port's flex counter entry ([`sonic.md`](sonic.md) §11.41). Not yet in an image | sonic-net/sonic-sairedis#1774 does it with a rework, off by default since #2000; not on 202511 |
+| sonic-sairedis 0001 | syncd's start-up batch: a port that fails the read of the batch's counter set is probed on its own and polled with what it reads (`addObjectWithOwnCounters`) | not needed to run. The legacy-TH SAI answers no stats capability query, so the batch's set is its first port's (a 100G port), and has no bulk stats, so each port is read once with all of it. A cage split before swss starts then has lanes without a single counter: the 25G lanes lack `SAI_PORT_STAT_IF_IN_FEC_SYMBOL_ERRORS`. The lane switch reports nothing, and orchagent warns about each lane's PFC counters every 5 min. Until an image has it, the driver re-sends such a port's flex counter entry ([`sonic.md`](sonic.md) §11.41). In the images since 2026-12-02 | sonic-net/sonic-sairedis#1774 does it with a rework, off by default since #2000; not on 202511 |
 
 **IGMP snooping** -- the Micas Networks series (unmerged upstream drafts,
 2025-26) plus what building and testing it needed:
@@ -272,8 +271,12 @@ The arrival-day procedure for a DX010 is [`sonic.md`](sonic.md) §3; what the
 first install on the hardware exposed (two failed boots and their cause,
 the CPLD watchdog, the trace that found it) is §8.14.
 
-### 3.3 Status on the DX010, 2026-11-16
+### 3.3 Status on the DX010
 
+- **Running on 2026-12-28: `igmp-202511.20261203-0d916cddb`**, with
+  `igmp-202511.20261202-0d916cddb` in the other slot (`sonic.md` §11.45.5,
+  §11.46-11.48). What follows is the state of 2026-11-16, kept for what each
+  image brought.
 - Running since 2026-11-16 (installed 20:31 UTC, confirmed 20:36 with bridge
   `6dbeab6`): `igmp-202511.20261116-6c8eb1cf7`, the image below plus
   sonic-l2mcd 0011-0018 and sonic-swss 0005. The buildimage commit is the
@@ -372,8 +375,9 @@ the CPLD watchdog, the trace that found it) is §8.14.
 
 ## 4. What is not a patch
 
-Two UniFi features that community SONiC lacks are supplied by the driver
-itself and work on any image:
+UniFi features that community SONiC lacks and the driver supplies
+itself (also the MAC filter's count, 802.1X and the DHCP server, `sonic.md`
+§11.18, §11.26, §11.13) work on any image:
 
 - **RSTP, BPDU guard, edge ports and loop protection** run through
   **disunified-l2d**, a small daemon the driver installs on the switch

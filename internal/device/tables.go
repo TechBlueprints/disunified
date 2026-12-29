@@ -3,6 +3,7 @@ package device
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"sort"
 	"strconv"
@@ -324,6 +325,9 @@ func portTable(desc inform.Descriptor, snap *devicemodel.Snapshot, provisioned j
 				e["sfp_part"] = o.Part
 				e["sfp_serial"] = o.Serial
 				e["sfp_compliance"] = o.MediaType
+				if r := []rune(o.MediaType); len(r) > 32 { // where a real switch cuts it (docs/wire-shapes.md §8)
+					e["sfp_compliance"] = string(r[:32])
+				}
 				e["sfp_rev"] = o.Revision
 				if o.HasDOM {
 					// Strings, as real switches send them: the ECS
@@ -439,12 +443,48 @@ func lagFields(e map[string]any, p devicemodel.Port, members []devicemodel.Port)
 	}
 }
 
+// finite puts 0 for every number in a payload that JSON has no form for (a
+// sensor read as "nan"): one of them would keep the whole payload from being
+// written, and the device would be offline until the value is gone.
+func finite(v any) any {
+	switch x := v.(type) {
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0.0
+		}
+	case map[string]any:
+		for k, e := range x {
+			x[k] = finite(e)
+		}
+	case []map[string]any:
+		for _, e := range x {
+			finite(e)
+		}
+	case []any:
+		for i, e := range x {
+			x[i] = finite(e)
+		}
+	}
+	return v
+}
+
 func round1(f float64) float64 { return float64(int(f*10+0.5)) / 10 }
 func round2(f float64) float64 { return float64(int(f*100+0.5)) / 100 }
+
+// noLightDBm stands for a receive power of zero, which is minus infinity in
+// dBm (xcvrd prints "-inf"). -40 is what 0.1 uW reads as, the smallest step
+// of an SFF-8636 module's power reading.
+const noLightDBm = -40
 
 // opticReading formats an optic's DOM reading as the ECS sends it: fixed
 // decimals, never "-0.00" for a value that rounds to zero.
 func opticReading(f float64, decimals int) string {
+	if math.IsInf(f, -1) {
+		f = noLightDBm // a power of none, in the only form that is a number
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		f = 0
+	}
 	s := strconv.FormatFloat(f, 'f', decimals, 64)
 	if strings.Trim(s, "-0.") == "" {
 		s = strings.TrimPrefix(s, "-")
@@ -805,15 +845,6 @@ func outletTable(desc inform.Descriptor, snap *devicemodel.Snapshot) []map[strin
 	return table
 }
 
-func mediaLabel(desc inform.Descriptor, idx int) string {
-	for _, pp := range desc.Ports {
-		if pp.PortIdx == idx {
-			return pp.Media
-		}
-	}
-	return ""
-}
-
 // trailingInt returns the number at the end of s ("one00GigE48" -> 48), 0 if none.
 // remotePortIndex turns an LLDP port ID into the neighbour's 1-based port
 // index. UniFi devices advertise "Port N" (already 1-based) or an interface
@@ -884,22 +915,6 @@ func netmaskFor(snap *devicemodel.Snapshot, ip string) string {
 		}
 	}
 	return ""
-}
-
-// ethernetTable lists the device's own interfaces as UniFi switches do:
-// eth0 (the switch, system MAC) and srv0, the service/management interface
-// with its own MAC, when the switch has one.
-func ethernetTable(desc inform.Descriptor, snap *devicemodel.Snapshot) []map[string]any {
-	t := []map[string]any{{
-		"mac":        desc.MAC,
-		"name":       "eth0",
-		"num_port":   len(desc.Ports),
-		"other_macs": []string{},
-	}}
-	if mac := serviceMAC(snap, desc.MAC); mac != "" {
-		t = append(t, map[string]any{"mac": mac, "name": "srv0"})
-	}
-	return t
 }
 
 // serviceMAC is the management interface's MAC to report as the service

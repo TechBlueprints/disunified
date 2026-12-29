@@ -2,6 +2,7 @@ package aristaeos
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -115,8 +116,30 @@ func (c *Collector) ApplyAddress(ctx context.Context, d devicemodel.AddressDesir
 	}
 	cmds = append(cmds, "commit timer "+commitTimer)
 	c.logConfig(cmds)
-	if err := c.t.Configure(ctx, cmds); err != nil {
+	c.timedCommit()
+	commitCtx, cancel := ctx, context.CancelFunc(func() {})
+	if !c.local && d.IP != cur.IP {
+		// The switch has moved before it answers: no answer is the usual end
+		// of this command, and the budget must last for the confirmation.
+		commitCtx, cancel = context.WithTimeout(ctx, addressCommitWait)
+	}
+	err = c.t.Configure(commitCtx, cmds)
+	cancel()
+	if err != nil && refused(err) {
+		// The session stays open until it is aborted, and EOS holds five.
+		abort := []string{"enable", "configure session " + session + " abort"}
+		c.logConfig(abort)
+		if aerr := c.t.Configure(ctx, abort); aerr != nil {
+			return false, fmt.Errorf("arista-eos: address change: %w (aborting session %s: %v)", err, session, aerr)
+		}
+		c.commitSettled()
 		return false, fmt.Errorf("arista-eos: address change: %w", err)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, fmt.Errorf("arista-eos: address change in session %s: %w; the switch reverts it in %s", session, err, commitTimer)
+		}
+		c.logf("arista-eos: no answer to the address change (%v): it may have moved the switch; checking %s", err, d.IP)
 	}
 
 	// Confirm through whichever transport reaches the switch after the
@@ -152,6 +175,7 @@ func (c *Collector) ApplyAddress(ctx context.Context, d devicemodel.AddressDesir
 		}
 		return false, fmt.Errorf("arista-eos: confirm session %s: %w", session, err)
 	}
+	c.commitSettled()
 	c.mu.Lock()
 	if confirmVia != c.t {
 		_ = c.t.Close()
@@ -173,6 +197,17 @@ func (c *Collector) ApplyAddress(ctx context.Context, d devicemodel.AddressDesir
 	}
 	c.mu.Unlock()
 	return true, nil
+}
+
+// addressCommitWait bounds the wait for the answer to an address change made
+// over the address that goes away.
+const addressCommitWait = 8 * time.Second
+
+// refused reports EOS's own answer to a batch, an error, as against a
+// connection that gave none.
+func refused(err error) bool {
+	var r *rpcError
+	return errors.As(err, &r) || errors.Is(err, errRejected)
 }
 
 // managementInterface is the interface whose primary address is the one the

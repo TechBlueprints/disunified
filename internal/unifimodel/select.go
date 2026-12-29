@@ -147,15 +147,23 @@ func Suggest(l Layout) (Candidate, error) {
 // rack PDU has, so the outlets line up one for one.
 const PowerModel = "USPPDUP"
 
+// UPSModel is the model a UPS claims: the UPS 2U Pro, the one every UPS
+// driver here names (docs/drivers/apc-ups.md §6).
+const UPSModel = "USPDA2B"
+
 // SuggestFor picks the model for a whole snapshot rather than a bare port
-// layout. A device with outlets is a power device and claims PowerModel
+// layout. A device with a battery claims UPSModel, one with outlets PowerModel,
 // regardless of its ports: it has exactly one network port, which would
 // otherwise rank it against every one-port switch in the catalogue.
 func SuggestFor(snap *devicemodel.Snapshot) (Candidate, error) {
-	if snap != nil && len(snap.Outlets) > 0 {
-		p, ok := emu.Profile(PowerModel)
+	if snap != nil && (len(snap.Outlets) > 0 || snap.System.Battery != nil) {
+		model := PowerModel
+		if snap.System.Battery != nil {
+			model = UPSModel
+		}
+		p, ok := emu.Profile(model)
 		if !ok {
-			return Candidate{}, fmt.Errorf("power model %s is missing from the catalogue", PowerModel)
+			return Candidate{}, fmt.Errorf("power model %s is missing from the catalogue", model)
 		}
 		return Candidate{Model: p.Model, Display: p.ModelDisplay, Ports: len(p.Ports)}, nil
 	}

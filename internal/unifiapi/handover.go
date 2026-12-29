@@ -67,7 +67,13 @@ func (c *Client) CageToAuto(ctx context.Context, mac string, port int) (before m
 	if !changed {
 		return nil, nil
 	}
-	if err := c.UpdateDevice(ctx, dev.ID, map[string]any{"port_overrides": list}); err != nil {
+	fields := map[string]any{"port_overrides": list}
+	for _, o := range dev.OOBPortConfig {
+		if on, _ := o["enabled"].(bool); on { // refused otherwise (client.go, OOBPortConfig)
+			fields["oob_port_config"] = []map[string]any{}
+		}
+	}
+	if err := c.UpdateDevice(ctx, dev.ID, fields); err != nil {
 		return nil, fmt.Errorf("port %d to Auto: %w", port, err)
 	}
 	return before, nil

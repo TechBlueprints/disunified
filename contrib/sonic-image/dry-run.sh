@@ -153,10 +153,10 @@ else:
     if missing: bad.append("copp trap ids unknown to copporch: %s" % missing)
     else: ok("copp_cfg.j2 renders; l2mcd group %s pps queue %s; %d trap ids all in copporch" % (g["cir"], g["queue"], len(t["trap_ids"].split(","))))
     if t.get("always_enabled") == "true": bad.append("l2mcd trap is always_enabled")
-    # the ECS's pattern: IGMP only, 128/160 pps, queue 1 (series 0006)
+    # IGMP only, 128/160 pps, queue 1 (series 0006)
     if any(x.startswith("mld") for x in t["trap_ids"].split(",")): bad.append("copp traps MLD")
     elif (g["cir"], g["cbs"], g["queue"]) != ("128", "160", "1"): bad.append("l2mcd_group is not 128/160 pps on queue 1")
-    else: ok("copp follows the ECS: IGMP only, no MLD, 128/160 pps, queue 1")
+    else: ok("copp: IGMP only, no MLD, 128/160 pps, queue 1")
 # init_cfg: valid JSON, FEATURE l2mcd disabled, no MGMT_PORT default
 v = dict(include_l2mcd="y", sonic_asic_platform="broadcom", installer_services="", DEVICE_METADATA={"localhost": {}})
 init = json.loads(render("files/build_templates/init_cfg.json.j2", **v))

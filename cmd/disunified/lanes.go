@@ -235,7 +235,7 @@ func adoptFor(f *config.File) func(context.Context, string) error {
 	if f.Controller.APIURL == "" || key == "" {
 		return nil
 	}
-	return unifiapi.New(f.Controller.APIURL, key, f.Controller.Site, true).AdoptPending
+	return unifiapi.New(f.Controller.APIURL, key, f.Controller.Site, !f.Controller.TLSVerify).AdoptPending
 }
 
 // forgetFor is the retire's Forget (unifiapi.ForgetLaneSwitch), nil
@@ -245,7 +245,7 @@ func forgetFor(f *config.File) func(context.Context, string) (unifiapi.ForgetRes
 	if f.Controller.APIURL == "" || key == "" {
 		return nil
 	}
-	api := unifiapi.New(f.Controller.APIURL, key, f.Controller.Site, true)
+	api := unifiapi.New(f.Controller.APIURL, key, f.Controller.Site, !f.Controller.TLSVerify)
 	return func(ctx context.Context, mac string) (unifiapi.ForgetResult, string, error) {
 		res, err := api.ForgetLaneSwitch(ctx, mac)
 		if err != nil || res != unifiapi.Forgotten {
@@ -262,7 +262,7 @@ func cageToAutoFor(f *config.File, parentMAC string) func(context.Context, int) 
 	if f.Controller.APIURL == "" || key == "" {
 		return nil
 	}
-	api := unifiapi.New(f.Controller.APIURL, key, f.Controller.Site, true)
+	api := unifiapi.New(f.Controller.APIURL, key, f.Controller.Site, !f.Controller.TLSVerify)
 	return func(ctx context.Context, cage int) (map[string]any, error) {
 		return api.CageToAuto(ctx, parentMAC, cage)
 	}

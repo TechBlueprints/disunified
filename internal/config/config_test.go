@@ -272,3 +272,32 @@ func TestLocalTransportNeedsNoURLOrSSH(t *testing.T) {
 		t.Errorf("transport ssh without ssh: %v", err)
 	}
 }
+
+// A misspelled key is refused, wherever it is: control.port: off read as
+// "unset" would have written every port.
+func TestUnknownKeysAreRefused(t *testing.T) {
+	load := func(body string) error {
+		p := filepath.Join(t.TempDir(), "c.yaml")
+		os.WriteFile(p, []byte(body), 0o644)
+		_, err := Load(p)
+		return err
+	}
+	const head = "controller:\n  host: 192.0.2.1\n"
+	const dev = "devices:\n  - name: s\n    driver: sonic\n    ssh: admin@192.0.2.40\n"
+	for name, tc := range map[string]struct{ body, key string }{
+		"control": {head + dev + "    control:\n      port: \"off\"\n", "port"},
+		"device":  {head + dev + "    contol:\n      ports: \"off\"\n", "contol"},
+		"top":     {head + "statedir: /x\n" + dev, "statedir"},
+	} {
+		if err := load(tc.body); err == nil || !strings.Contains(err.Error(), "field "+tc.key+" not found") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	// options: is the driver's own map and takes any key here.
+	if err := load(head + dev + "    options:\n      anything: x\n"); err != nil {
+		t.Errorf("options: %v", err)
+	}
+	if err := load(""); err == nil || !strings.Contains(err.Error(), "controller.host") {
+		t.Errorf("empty file: %v", err)
+	}
+}

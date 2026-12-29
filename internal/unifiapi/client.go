@@ -40,8 +40,24 @@ func New(baseURL, apiKey, site string, insecure bool) *Client {
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: insecure} //nolint:gosec // controller self-signed cert
-	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), APIKey: apiKey, Site: site, http: &http.Client{Transport: tr, Timeout: 20 * time.Second}}
+	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), APIKey: apiKey, Site: site, http: &http.Client{Transport: tr, Timeout: 20 * time.Second, CheckRedirect: sameHost}}
 }
+
+// sameHost refuses a redirect to another host: Go would send the API key
+// along with it, and the key can change everything on the site.
+func sameHost(req *http.Request, via []*http.Request) error {
+	if req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme {
+		return fmt.Errorf("refusing to follow a redirect from %s to %s://%s with the API key", via[0].URL.Host, req.URL.Scheme, req.URL.Host)
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
+}
+
+// maxResponse bounds an answer of the controller's; a site's whole device
+// list is a few MB.
+const maxResponse = 64 << 20
 
 // Device is the subset of a stat/device record the bridge reads.
 type Device struct {
@@ -89,7 +105,13 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		return err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if err == nil && len(raw) > maxResponse {
+		err = fmt.Errorf("answer longer than %d bytes", maxResponse)
+	}
+	if err != nil {
+		return fmt.Errorf("%s %s: HTTP %d: %w", method, path, resp.StatusCode, err)
+	}
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("%s %s: HTTP %d: %.200s", method, path, resp.StatusCode, raw)
 	}

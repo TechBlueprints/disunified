@@ -25,7 +25,7 @@ enabled, never yet exercised on the unit. A fifth, `podman`, presents Clint's
 Podman host (a QEMU guest of proxmox-2) as a `UDC48X6` with its containers as
 ports, on the proxmox pattern (`docs/drivers/podman.md`); built and adopted
 2026-09-27: placed under its node's VM port; its address made static through
-the controller's IP Settings (`control.address`, NetworkManager via nmcli) --
+the controller's IP Settings (NetworkManager via nmcli) --
 the loop's read-only branch now applies address and NUT blocks too. A sixth,
 `apc-backups`, presents Clint's APC Back-UPS Pro 500 (BG500, embedded NMC)
 through the card's web pages as a `USPDA2B` -- built and adopted 2026-09-27
@@ -46,8 +46,7 @@ disunified-l2d (mstpd built on the switch, its port states mirrored into
 orchagent's StpOrch, one STP instance per VLAN; `docs/drivers/sonic.md`
 §11.5): built 2026-11-01, verified live on the DX010 by hand and then
 through the deployed driver; on by default (`options.l2d: off` opts out);
-hardware-only parts wait for the unit, and
-time zone, hostname and locate (§7.5) are fixture-tested only; breakout ran every mode live on the DX010's 202511 image on 2026-11-07, once eth0's gateway-less address row was removed (`docs/drivers/sonic.md` §11.11).
+time zone, hostname and locate ran live on the DX010 since; breakout ran every mode live on the DX010's 202511 image on 2026-11-07, once eth0's gateway-less address row was removed (`docs/drivers/sonic.md` §11.11).
 UniFi's DHCP guarding (Rogue DHCP Server Detection) and switch IP ACL rules
 are the driver's own L3 ACL tables (`DUI_DHCP_GUARD`, `DUI_IP_ACL`; built
 2026-11-01 from the ECS's and the DX010's captured pushes and verified live
@@ -89,7 +88,7 @@ verified by hand on the DX010 2026-11-03 (group entries program, optimised
 flood is refused by the SAI), the driver's write path built behind
 `options.igmp: on` (off by default until the traffic test with cabled
 hosts), and on for the DX010 since 2026-11-05: verified live through the
-driver; l2mcd queries from 0.0.0.0 and learns no mrouter port
+driver; l2mcd queried from 0.0.0.0 and learned no mrouter port on that image
 (`docs/drivers/sonic.md` §8.14).
 UniFi's Layer 3 switching -- routed networks, the controller's Inter-VLAN
 routing transit, switch static routes, DHCP server (busybox udhcpd) and
@@ -137,7 +136,7 @@ in UniFi by the provision of its adoption, over the controller's default
 "USW Flex XG" only, its config name and state directory unchanged, §16.14),
 and the DX010's
 cage 3 is the first one adopted live (`docs/drivers/breakout.md` §0, §16;
-the Arista parent is fixture-tested only, §7b). It reports a link-local
+an Arista cage's was adopted 2026-11-17). It reports a link-local
 address of its own: one that shared its parent's made the controller
 refuse every save of the parent. Since 2026-11-28 the parent's lanes of an
 attached lane switch only receive LLDP: a lane announced the parent, and
@@ -192,6 +191,12 @@ switch the same day (§8 there).
 | `internal/informloop` | collect → inform → apply pending → reconcile | apply is a diff; reconcile runs every cycle |
 | `internal/unifimodel` | choose the UniFi model from the port layout | `docs/unifi-models.md` |
 | `internal/unifiapi` | controller REST API: naming, seeding port/outlet overrides, `PowerPath` for `usp` records | touches only controller-default names and unconfigured overrides; one exception: when a lane switch is adopted (and when a declared one is attached at start), its cage's port on the parent goes to Auto if it held a forced speed below 40G (`CageToAuto`), because the controller then refuses every port save on the parent (`docs/drivers/breakout.md` §16.7, §0) |
+| `internal/config` | the config file: every key, unknown ones refused, the retired `control.*` ones named | |
+| `internal/atomicfile` | replace a file whole and synced (state, `known_hosts`) | every state file goes through it |
+| `internal/logredact` | masks pushed secrets in every log line | fed from `internal/unificfg/secrets.go` |
+| `internal/powerevent` | a UPS's outage and overload history, across restarts | |
+| `internal/fecpolicy`, `internal/modulelayout` | the one table each for the FEC and the port layout a module calls for | never a driver's own table |
+| `internal/drivers/apcnmc`, `internal/drivers/reach` | shared by the APC drivers; addresses of a device that cannot report them | not drivers: they register nothing |
 | `internal/sshrun` | the SSH transport the host drivers share (`Runner`, `SSH`, `ShellQuote`), and `Local` for a bridge on the device itself | drivers take a `Runner` so tests serve captures |
 | `internal/nutd` | the NUT server behind a UPS's "NUT Server" switch (read-only upsd protocol) | driven only by the controller's `nutserver.*` push |
 | `docs/` | protocol notes, `drivers/<name>.md`, feature map, `support-matrix.md` (verified/untested per driver; every gap says what a PR needs), fixtures | scrub fixtures with `scripts/sanitize-<driver>.py` / `sanitize-controller.py` |
@@ -269,7 +274,7 @@ switch the same day (§8 there).
   identifiers, serials and secrets replaced by the scrub scripts
   (`scripts/sanitize-arista-eos.py` for EOS JSON, `scripts/sanitize-controller.py`
   for device informs and the reply log). Both directions are covered and
-  must stay covered: switch → bridge (`docs/fixtures/eos-*`), bridge →
+  must stay covered: switch → bridge (`docs/fixtures/arista-eos-*` and the other device directories), bridge →
   controller (`internal/device/contract_test.go` against real switches'
   informs in `docs/fixtures/controller-<ver>/inform-*.json`) and controller →
   bridge (`internal/informloop/replay_test.go` against the recorded replies
@@ -307,7 +312,8 @@ Clint's addresses, names, deployment host and update command are in
 `local-information/site.md` (gitignored). Generic shape: `config.yaml`
 (gitignored) is the real config (a `devices:` list; the older `switches:`
 key is still accepted) with secrets in the environment (`.env`, gitignored,
-symlinked from outside the repo); every `control` flag is on.
+symlinked from outside the repo); `control` is left at its default, which
+is everything.
 `state/<name>/device.json` holds the adopted key: one instance per device,
 keep the file. Logs: `run.log`, `inform-log/<name>/`. Since 2026-09-27 every
 deployed bridge (PDU, UPS, the Podman host itself; the DX010's ran
@@ -324,7 +330,7 @@ server's address). A rebuild bounces all four for about a minute; they
 resume from the state volume. **Every Mac instance is stopped and must
 stay stopped** (one bridge per adopted key).
 
-## 5. Protocol facts that cost time (all verified on 10.6.106)
+## 5. Protocol facts that cost time (verified on 10.6.106 unless a version is named)
 
 **Sources.** A fact about the controller is stated with a basis an outside
 reader can check: a capture in `docs/fixtures` (scrubbed), a live test, the
@@ -505,8 +511,8 @@ tables, its informs), read-only, and nothing copied off it is committed.
   followed about a minute later (seven, read from the controller's v2
   `system-log/device-alert`), and the SONiC switch's topology changes raised
   "Incoming DHCP packets exceed 300/sec". Now 512 is set for a
-  loop-protection hold, and 1/2/4, 32, 64 and 256 only on growth of the port's
-  own storm, DHCP-rate, rogue-DHCP and MAC-locking drop counters
+  loop-protection hold, and 1/2/4, 32, 64, 128 and 256 only on growth of the port's
+  own storm, DHCP-rate, rogue-DHCP, 802.1X and MAC-locking counters
   (`Port.Health`); `custom_anomalies` is not sent; the raw fields
   (`link_down_count`, `sfp_*`) are (`docs/feature-map.md` §2).
   The STP-flap alert ("Port N is experiencing frequent STP role state
@@ -632,8 +638,8 @@ controller SSH keys on the switch user, emulated firmware upgrades
 (persisted), fault reporting (fan/PSU/overheating claims, errdisabled logged),
 first-provision naming with lane-range names on split, config file with
 multi-device support, container packaging, install
-guide, contributor process. Refused-with-a-log: isolation, 802.1X, egress
-rate limit, jumbo-off, LLDP-MED-off.
+guide, contributor process. Refused with a log by the Arista driver:
+802.1X, jumbo off, LLDP-MED off and what else its support matrix lists.
 
 **Deployed 2026-09-20 09:25 MDT (Arista + the three Proxmox nodes in one
 container)** on Clint's Podman host: podman-compose with `build: ./src`,
@@ -686,12 +692,12 @@ record and any fixed-IP reservation on it** -- the PDU lost its reserved address
 morning; it is now manual on the card (config.ini `[NetworkTCP/IP]` needs the
 `Override=<MAC>` line or it is ignored). `main.go` retries a device's Start
 with capped backoff instead of dropping it. **The controller owns each device's
-address** (`control.address`): its IP Settings are pushed as `netconf.1.*` +
+address**: its IP Settings are pushed as `netconf.1.*` +
 `route.1.gateway` + `resolv.nameserver.N.ip`, and a static one is applied --
 to the PDU's card via config.ini (`Override=<MAC>` required), to the Arista
 inside a config session with `commit timer 00:02:00` that the switch reverts
 itself unless the driver, having dialled the new address, confirms with
-`configure session dui-address commit`. DHCP is applied only when it replaces a static setting in the previous push (the default is never applied; a write that fails is asked again every cycle until it succeeds or a static setting replaces it, `State.DHCPPending`, 2026-11-16), and declined on the Arista, whose driver cannot confirm a lease it cannot predict.
+`configure session dui-address-<suffix> commit`. DHCP is applied only when it replaces a static setting in the previous push (the default is never applied; a write that fails is asked again every cycle until it succeeds or a static setting replaces it, `State.DHCPPending`, 2026-11-16), and declined on the Arista, whose driver cannot confirm a lease it cannot predict.
 Both devices' IP Settings in UniFi are static (2026-09-23).
 
 **Hostname (2026-09-24).** The controller stores a bridged device's `hostname`
@@ -862,7 +868,8 @@ command and there is no capture of the device-side name. Found and fixed: naming
 only ran at startup, so a later adoption left "USW Leaf" — `OnConnected`
 now provisions names; the mgmt_cfg log line masks the authkey.
 
-Release pipeline (2026-09-20, added but never run — there is no tag yet):
+Release pipeline (2026-09-20; `:edge` is built from `main`, but there is no tag yet, so no `:latest`,
+and on 2026-12-28 the package could not be pulled without a login):
 `.github/workflows/ci.yml` (vet, test, `scripts/check-site-info.sh`, a
 container build plus its one-shots) and `.github/workflows/release.yml`
 (tag `v*` -> multi-arch image `ghcr.io/techblueprints/disunified`
@@ -918,7 +925,7 @@ multi-cells coloured by outlets 1 and 5 alone (seen live: the bottom row went
 grey when outlets 3-8 were seeded off), override on top of the table; the
 provisioner seeds the placeholder overrides off (`device.PlaceholderOutlets`,
 `unifiapi.SeedOutletOverrides`); there is **no outlet editor for a UPS 2U**
-in 10.6.106 -- the API is the only relay-push path; NUT Server is claimed off.
+in 10.6.106 -- the API is the only relay-push path.
 **Re-adopted as the UPS 2U Pro (`USPDA2B`, `type usp`) 2026-09-26 21:40 MDT**
 because only that model pairs a UDM for Safe Shutdown, and the gateway and
 core switches are on this UPS. First `usp` inform ever sent by the bridge:
@@ -975,8 +982,7 @@ on by default). Verified live on the DX010 the same night:
 locate, a forced speed, a 4x25G breakout and its join, and the UI's Restart
 (§11.6); RSTP and loop protection by hand and then through the deployed driver
 (§11.5), with one fix after (a down port's BPDU guard, lost to a reload race).
-IGMP snooping needs a custom 202511 image (§8); a build
-VM exists for it.
+The DX010 has run this repo's own 202511 image since 2026-11 (`docs/drivers/sonic-running.md` §3.3).
 
 **What has gone upstream, and the fact that none of it has been reviewed, is
 `docs/prior-art.md` §6** (issues #2 and #6–#9; PRs #3–#5, the stacked series

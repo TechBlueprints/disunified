@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/TechBlueprints/disunified/internal/modulelayout"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -526,7 +527,7 @@ func (c *Collector) ApplyLanes(ctx context.Context, cage int, desired []devicemo
 	if c.Log != nil {
 		c.Log.Printf("eos apply (cage %d lanes): %s", cage, strings.Join(pr.cmds, " | "))
 	}
-	err = c.t.Configure(ctx, cmds)
+	err = c.configure(ctx, cmds)
 	if pr.resplit {
 		// Counted whether or not the batch got through: the next collect
 		// shows what the switch did (Lanes, the loops' fresh ports, and
@@ -550,6 +551,7 @@ func (c *Collector) ApplyLanes(ctx context.Context, cage int, desired []devicemo
 	if l := c.lanes[cage]; len(l) > 0 {
 		marked := slices.Clone(l)
 		markApplied(marked, desired, laneBase(cage), nil)
+		c.lanes = maps.Clone(c.lanes) // a plan may be reading the old one
 		c.lanes[cage] = marked
 	}
 	c.markPortChannels(pr.pcVLAN)

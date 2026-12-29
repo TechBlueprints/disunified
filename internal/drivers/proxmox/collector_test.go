@@ -278,6 +278,8 @@ func TestPortTagGrammar(t *testing.T) {
 		"unifi.p27.c.net1":            {Port: 27, Scope: "c", Bridge: "vmbr0", NIC: 1},
 		"unifi.p3.c.vmbr1":            {Port: 3, Scope: "c", Bridge: "vmbr1"},
 		"unifi.p3.h.pve-1.vmbr1.net2": {Port: 3, Scope: "h", Host: "pve-1", Bridge: "vmbr1", NIC: 2},
+		"unifi.p3.c.br0":              {Port: 3, Scope: "c", Bridge: "br0"},
+		"unifi.p3.c.vnet7.net1":       {Port: 3, Scope: "c", Bridge: "vnet7", NIC: 1},
 	}
 	for tag, want := range cases {
 		got, ok := parseClaim(tag)
@@ -288,7 +290,7 @@ func TestPortTagGrammar(t *testing.T) {
 			t.Errorf("format %+v = %q, want %q", want, got.String(), tag)
 		}
 	}
-	for _, bad := range []string{"immich", "unifi", "unifi.p25", "unifi.25.c", "unifi.p0.c", "unifi.px.c", "unifi.p25.x", "unifi.p25.h", "unifi.p25.c.net", "unifi.p25.c.net1.vmbr1", "unifi.p25.c.extra"} {
+	for _, bad := range []string{"immich", "unifi", "unifi.p25", "unifi.25.c", "unifi.p0.c", "unifi.px.c", "unifi.p25.x", "unifi.p25.h", "unifi.p25.c.net1.vmbr1", "unifi.p25.c.extra.more"} {
 		if _, ok := parseClaim(bad); ok {
 			t.Errorf("%q parsed as a claim", bad)
 		}
@@ -663,6 +665,12 @@ func TestSTPUnderMSTPD(t *testing.T) {
 	n, err := c.ApplyDevice(context.Background(), devicemodel.DeviceDesired{STPSet: true, STPEnabled: true, STPMode: "stp", STPPriority: 32768})
 	if err != nil || n != 1 || r.Commands[len(r.Commands)-1] != "mstpctl setforcevers vmbr0 stp" {
 		t.Errorf("apply stp version: n=%d err=%v cmds=%v", n, err, r.Commands)
+	}
+	// The version is part of a root command line: only mstpd's own go there.
+	before := len(r.Commands)
+	n, err = c.ApplyDevice(context.Background(), devicemodel.DeviceDesired{STPSet: true, STPEnabled: true, STPMode: "rstp; id", STPPriority: 32768})
+	if err != nil || n != 0 || len(r.Commands) != before {
+		t.Errorf("an unknown stp version: n=%d err=%v cmds=%v", n, err, r.Commands[before:])
 	}
 	// BPDU guard on the guest port.
 	n, err = c.ApplyPorts(context.Background(), []devicemodel.PortDesired{{Index: 1, Enabled: true, VLANSet: true, NativeVLAN: 1, TaggedAll: true, BPDUGuard: true}})

@@ -1188,7 +1188,7 @@ does not expose.
 | UniFi push / action | SONiC has | Decision |
 |---|---|---|
 | `system.timezone` / `locale.timezone` (in every push, 6 captures) | `config clock timezone <name>` (`DEVICE_METADATA timezone`; the guest runs `UTC`) | implement: `DeviceDesired.Timezone`, written when it differs; the Arista left it "todo (safe)" and can follow |
-| `resolv.host.1.name` (the UniFi name without spaces, in every push) | `config hostname <name>` ("without impacting the traffic") | implement behind a new `control.hostname` flag (opt-in like the other writes; **on by default for sonic since 2026-10-28**, §9); the queued repo-wide feature's other half, a static DNS record for a static-address device, stays queued |
+| `resolv.host.1.name` (the UniFi name without spaces, in every push) | `config hostname <name>` ("without impacting the traffic") | implemented; it always follows the controller (no key since 2026-10-31); the queued repo-wide feature's other half, a static DNS record for a static-address device, stays queued |
 | `set-locate` / `unset-locate` | the DX010 platform API: `Chassis.set_status_led('green'\|'off')` on `/sys/devices/platform/leds_dx010/leds/dx010:green:stat`; no port LED control, no blink primitive; the VS platform API raises | implement an optional `devicemodel.Locator` (`SetLocate(ctx, on)`): the driver blinks the system LED by toggling green/off once a second while locating and restores green after; a platform whose API fails logs once and reports `locating` only. **Hardware-untested** until the DX010 |
 | breakout (speed on lane 1 of a cage) | `config interface breakout [-y] [-f] [-l] <port> <mode>` with the modes from the SKU's `platform.json`: `1x100G[40G]`, `2x50G`, `4x25G[10G]` on the DX010; child ports `Ethernet<n+1..>` keep the parent's `index` | implement the mapping now (100000/40000 → `1x100G[40G]`, 50000 → `2x50G`, 25000/10000 → `4x25G[10G]`, lane speed then set on each child), fixture-tested with the DX010's `platform.json` interfaces block from the source tree (public, not site data); refused with a log where `platform.json` is absent (the VS). **Hardware-untested** |
 
@@ -1234,7 +1234,7 @@ What each emits (from the tests), and where the build differs from 7.1:
 | Feature | Commands | Notes |
 |---|---|---|
 | Time zone (always, with `control.ports`) | `sudo config clock timezone MST7MDT` ; `sudo config save -y` | The push carries a **POSIX rule** (`system.timezone=MST7MDT,M3.2.0,M11.1.0`), not a zone name, and `config clock timezone` takes only `timedatectl list-timezones` names. The driver reads the switch's zone list with each zone's rule (`bash -s -- disunified-zones`: `tail -n 1` of every TZif file, once per run; `zones.txt` in the fixture dir is that capture) and picks the zone named like the rule, else by its abbreviation, else the first match; the current zone is kept when its rule matches (America/Denver stays). Unmatched: refused with a log. `System.Timezone` reads `DEVICE_METADATA timezone`. |
-| Hostname (`control.hostname`: **on by default for sonic** since 2026-10-28, because UniFi's own SONiC switches always take the UniFi name as their hostname (§9); `hostname: false` turns it off; off by default for every other driver; `-control-hostname` / `DUI_CONTROL_HOSTNAME`, unset = the driver's default, `0`/`1` explicit) | `sudo config hostname <resolv.host.1.name>` ; `sudo config save -y` | RFC 1123 labels and at most 63 characters in all (SONiC's YANG `stypes:hostname`); otherwise refused with a log. The log prefix and `System.Hostname` follow on the next collect. **Syslog follows one cycle later** (2026-11-11): rsyslog.conf's templates carry the hostname as rendered text and nothing re-renders them on a rename, so once the Linux hostname matches CONFIG_DB and a template (collect.py's `rsyslog_tmpl`) does not, the plan adds `sudo systemctl restart rsyslog-config` (it renders again and restarts rsyslog when the file changed); a plain `systemctl restart rsyslog` reloads the stale file. |
+| Hostname (always the controller's, as on UniFi's own SONiC switches (§9); the old `control.hostname` key and flag load and are ignored since 2026-10-31) | `sudo config hostname <resolv.host.1.name>` ; `sudo config save -y` | RFC 1123 labels and at most 63 characters in all (SONiC's YANG `stypes:hostname`); otherwise refused with a log. The log prefix and `System.Hostname` follow on the next collect. **Syslog follows one cycle later** (2026-11-11): rsyslog.conf's templates carry the hostname as rendered text and nothing re-renders them on a rename, so once the Linux hostname matches CONFIG_DB and a template (collect.py's `rsyslog_tmpl`) does not, the plan adds `sudo systemctl restart rsyslog-config` (it renders again and restarts rsyslog when the file changed); a plain `systemctl restart rsyslog` reloads the stale file. |
 | Locate (`devicemodel.Locator`) | on: `sudo python3 -c 'import sys; from sonic_platform.platform import Platform; sys.exit(0 if Platform().get_chassis().set_status_led("off") else 1)'`, then `…("green")`, `…("off")` … once a second; off: the blink stops, `…("green")` once | The API returns False on a failed write, so the command exits on its result (7.1's bare call would exit 0). The VS raises `FileNotFoundError` (no `/etc/sonic/vs_chassis_metadata.json`, probed read-only): logged once per run, report-only after. The loop hands `set-locate`/`unset-locate` to a driver with `Locator`; others keep "reported as locating". The blink stops on `Close` and restarts on a second locate-on. |
 | Breakout, cage 2 (`Ethernet4`) | split to 25G: `sudo config interface breakout -f -y Ethernet4 '4x25G[10G]' </dev/null`, then per child `Ethernet4..7` `config interface startup` (and the name), `config vlan member add -u 4094 <child>` (and the tagged VLANs), `config save -y`; lanes to 10G: `sudo config interface speed Ethernet4 10000` … `Ethernet7`, save; join: `sudo config interface breakout -f -y Ethernet4 '1x100G[40G]' </dev/null`, `config interface startup Ethernet4`, the name, `config vlan member add -u 4094 Ethernet4`, save; 50G: `… '2x50G'` with children `Ethernet4`, `Ethernet6` | **No `-l`** (7.1 asked for `-f -l -y`): `-l` loads `/etc/sonic/port_breakout_config_db.json`, which nothing in the SONiC source generates and which is absent on the VS; `config_mgmt.py` fails the breakout without it. The children are written the cage's intent by the same plan instead (state, name, MTU, VLANs, storm control, FEC), which is what the Arista does for lanes. `-f` removes the old ports' VLAN memberships (without it the breakout refuses); `</dev/null` keeps a possible "tables without YANG" prompt from reading the rest of the `bash -s` batch. Children per `portconfig.py get_config`: in 4x25G they are `Ethernet<n>..<n+3>`, in 2x50G `Ethernet<n>` and `<n+2>`, all on the parent's index, no `admin_status` (down). The mode is chosen from platform.json for the speed (its default speed preferred), not a fixed table. Refused for a cage in an aggregate or a mirror session. A split cage keeps the parent's alias as its name (`Eth2`) and claims every mode's speeds. |
 
@@ -1433,7 +1433,7 @@ rebase record -- `build.sh` (unattended, for the build host), `dry-run.sh`,
 `sonic-upgrade.sh`, the fuzz harness and a README; the work clones under
 `src/` stay outside).
 
-**The series** (22 patches), each applying with `git am` on the **current
+**The series** (48 patches on 2026-12-28), each applying with `git am` on the **current
 202511 head** of its repository -- which is also the commit sonic-buildimage
 202511 pins for that submodule:
 
@@ -2022,7 +2022,7 @@ group memberships (§11.25.3, from l2mcd's log of a split on the DX010). 0011 gi
 re-created EthernetN its start-up index again; 0012 frees a closed socket's event.
 The harness's `port-list-breakout` case reproduces it: its checks fail without 0011, a
 LeakSanitizer report remains with 0011 alone, and it is clean with both. (On the trees
-before 0011 it stops earlier, at 0013's use-after-free below.) Not in an image yet.
+before 0011 it stops earlier, at 0013's use-after-free below.) In the image since 2026-11-16.
 
 **0013: `mcgrp_stop_phy_port()` read and cleared a membership it had just freed
 (2026-11-15).** The function (`src/igmp.c` 616-698 at upstream `651a13b`, shared by
@@ -3462,7 +3462,7 @@ Table by table against what this driver writes on the DX010:
 | Allow All | every site VLAN **tagged** on every port (490 tagged `VLAN_MEMBER`s for 11 VLANs); native 1 untagged | the same shape | same |
 | VLAN 1 (native LAN) | **`VLAN\|Vlan1` exists**, 52 untagged members, kernel PVID 1, `MGMT_VLAN\|Vlan1`; written straight into CONFIG_DB by `ubnt-lnxcfgd`, bypassing the CLI | `Vlan<native_vlan>` (default 4094) stands in for 1 | **keep the substitute.** Community 202505 cannot take VLAN 1: `config vlan add 1` fails "is default VLAN", the YANG model's `vlanid` range is `2..4094`, `vlanmgrd` strips VID 1 from the bridge and every port at start, and `orchagent` empties the SAI **default VLAN, which is 1 on the Broadcom SAI**, at init -- creating a second VLAN object with that id is not something the community orchagent is written to do. Ubiquiti's orchagent and Marvell SAI are their own. Revisit only with an orchagent change (the same image work as §8). |
 | Aggregate | each aggregate a `PORTCHANNEL` entry running LACP at the **fast rate** with a **minimum of one link** (`fast_rate`, `min_links`); members in `PORTCHANNEL_MEMBER` | `config portchannel add PortChannelN` with the defaults (fast_rate false; min_links 1 on 202505, whose `--min-links` is `IntRange(1,1024)` defaulting to 1) | **adopted 2026-10-28, untested live**: `config portchannel add PortChannelN --fast-rate true --min-links 1` (202505's `add_portchannel` takes both); a managed PortChannel holding anything else gets `sonic-db-cli CONFIG_DB hset 'PORTCHANNEL\|PortChannelN' fast_rate true min_links 1` once, which teamd applies at its next start only (teammgrd reads both at team creation, §6.2). UniFi's LACP runs fast timers (1 s) end to end; a slow-rate DX010 on the core LAG would be the odd partner (LACP tolerates mixed rates, but failover detection on our side would be 90 s instead of 3 s). |
-| Hostname | `DEVICE_METADATA\|localhost hostname = <UniFi name>` (`aggregation`) | `config hostname <resolv.host.1.name>` with `control.hostname` on | **adopted 2026-10-28**: `control.hostname` unset is on for sonic (`hostname: false` turns it off), off for every other driver; config-tested. The command itself was verified live on the VS (§6.6). |
+| Hostname | `DEVICE_METADATA\|localhost hostname = <UniFi name>` (`aggregation`) | `config hostname <resolv.host.1.name>` | **adopted 2026-10-28**, with no key since 2026-10-31. The command itself was verified live on the VS (§6.6). |
 | NTP | `NTP_SERVER\|<ip>` for the IP only; the site's pool **hostname is dropped** (SONiC takes addresses) | both: the hostname resolved once and pinned (`sonic-managed.json`) | keep ours (a pinned pool member beats no second server). |
 | Jumbo | `PORT mtu 1500` with the site's jumbo off | the pushed `switch.mtu` (9216) when on, 1500 when off | same semantics. |
 | Speed / FEC on optics | an **`AUTO_DETECT` table per port** (speed, adv_speeds, fec, interface_type from the module) kept by Ubiquiti's `autodetectd`; the UniFi UI's "auto" means "what the optic says" | speed/FEC only as pushed; "auto" leaves the switch's setting | **hardware-day item**: on the DX010, when UniFi says auto and the cage holds a module, choose FEC from `TRANSCEIVER_INFO` (RS for 100G DAC/SR4/CWDM4, none for 40G) the way `autodetectd` does. Not provable on the VS. |
@@ -5366,7 +5366,7 @@ image rewrote the saved `config_db.json` as `version_202511_01`.
 | 3 | Forced speed and FEC on cage 3: 40G (the UI picks FC-FEC itself), FEC off, 100G, RS-FEC, FEC off, auto | `config interface speed Ethernet8 40000` then `config interface fec Ethernet8 fc` **refused** (`fec fc is not in ['none', 'rs']`, portconfig's text on stdout, exit 1: the cage's SAI runs none and rs only); the controller re-pushed the same cfgversion every ~70 s until FEC was unticked. 100G, RS, none and auto each 3 s | pass except FC-FEC: **fixed** -- a FEC the cage's `supported_fecs` lacks is skipped with a note and the rest of the port applies (`TestPushedFECTheCageCannotRun`); the bridge's error now carries the command's stdout tail (`sshrun`, `TestRunErrorCarriesStdout`) |
 | 4 | Breakout of cage 2 to 4x25G (REST, no `fec_mode`: the Port drawer refuses every FEC at 25G on a QSFP28 port, `api.err.InvalidFecMode`, and insists on one) | `config interface breakout -f -y Ethernet4 '4x25G[10G]'` **refused by sonic-yang** (202511 validates CONFIG_DB before a breakout): `COPP_TRAP\|stp` → no `COPP_GROUP\|queue4_group1` (l2d wrote the trap only; the group lives in `copp_cfg.json`) and `MGMT_INTERFACE\|eth0\|169.254.1.1/16` → no `MGMT_PORT\|eth0` (the §10.6 hand fix made no port row). Eight retries, nothing changed; reverted through REST. The lane speeds, 2x50G and the join could not run | fail: **fixed** -- l2d puts the COPP group in CONFIG_DB with the trap (`TestL2dWritesTheTrapGroupWithTheTrap`); the driver adds the `MGMT_PORT\|eth0` row before a breakout when the address row has none (`TestBreakoutAddsTheManagementPortRow`). The hand fix for the row was refused by the session's permission check (a root write) |
 | 5a | Storm control on cage 3: 1 % broadcast + multicast (Level), then Rate mode, then off | `config interface storm-control add Ethernet8 broadcast 1000000`, `unknown-multicast 1000000` (kbps: 1 % of 100G); Rate mode made the driver **remove** storm control silently (SONiC storms are kbps only) | pass; Rate mode **fixed** to a note per port (`TestDesiredPortsStormRateIsNotedOnce`) |
-| 5b | Mirror of cage 5 onto cage 4 (the picker defaults to port 1, the uplink -- changed before Apply) | `config vlan member del 4094 Ethernet12` then `config mirror_session span add dui4 Ethernet12 Ethernet16 both` **refused** (`Port mirror direction 'both' is not supported by the ASIC`: 202511's `is_port_mirror_capability_supported` reads the SAI's two `'false'` flags; a SPAN row written by hand programs the ASIC and reads back Active); nine retries; back to Switching restored the VLAN | fail: **fixed** -- where the flags refuse, the `MIRROR_SESSION` row is written through `sonic-db-cli` and its STATE_DB status read back (`TestMirrorWrittenDirectWhereTheCLIRefuses`, on the 202511 capture and its own `config --help`) |
+| 5b | Mirror of cage 5 onto cage 4 (the picker defaults to port 1, the uplink -- changed before Apply) | `config vlan member del 4094 Ethernet12` then `config mirror_session span add dui4 Ethernet12 Ethernet16 both` **refused** (`Port mirror direction 'both' is not supported by the ASIC`: 202511's `is_port_mirror_capability_supported` reads the SAI's two `'false'` flags; a SPAN row written by hand programs the ASIC and reads back Active); nine retries; back to Switching restored the VLAN | fail: **fixed** -- where the flags refuse, the `MIRROR_SESSION` row is written through `sonic-db-cli` and its STATE_DB status read back (superseded: such an image now gets a refusal with a note, §11.8; on the 202511 capture and its own `config --help`) |
 | 6 | Aggregation of cages 6+7, then its removal | `config portchannel add PortChannel1 --fast-rate true --min-links 1`, the MTU hset, members out of their VLAN and in, the channel into the native VLAN, save (9 s); removal the reverse (10 s); teamd ran the channel (both members down: empty cages); l2d reconciled both times | pass (the UI renamed the second member to the profile default "QSFP28 7" on aggregation and kept it after; restored by hand) |
 | 7 | Per-port STP on cage 3: Edge (UniFi turns BPDU guard on with it), Infrastructure with BPDU guard, STP off, STP on with loop protection, back to auto | each an l2d config apply (0.2 s): mstpd admin/auto/oper edge and BPDU guard as asked, BPDU guard set on a down port (the 2026-11-01 fix holds), STP off = edge + BPDU filter, loop protection in `l2.json` with the port listed; `DUI_STP_PORT_TABLE` mirrored each | pass |
 | 8a | STP priority 61440, then 32768 | `spanning tree rstp priority 61440`: mstpd bridge id `F.000.<mac>`, root and root port (Ethernet0) unchanged; back to `8.000` | pass |
@@ -10843,7 +10843,12 @@ traps whatever the tables say (§11.7.8). Two ways to close it:
 - **The management guards matter now.** `cutsManagement` and its MAC twin
   (§11.7.6, §11.7.8) were a second line on this SAI. With the mirror, a
   Block covering the controller's replies to the switch would cut the
-  on-switch bridge off, and the hold is what prevents it.
+  on-switch bridge off, and the hold is what prevents it. Until 2026-12-28
+  it asked about TCP 22 to the switch in both deployments, so on the switch
+  itself "allow SSH, block the rest" passed. On the switch it now asks about
+  the traffic the bridge needs: TCP from the controller's inform port to any
+  high port of the switch's address (an Allow counts only if it covers all of
+  them). It is a question asked before the write; no probe follows it.
 - **Tests** (`acl_cpu_test.go`, from the ECS's two captured pushes on the
   DX010's ACL capture): the mirror's exact rules, counted rules left out,
   idempotence through the marker, a lost marker (reboot) rewritten, a
@@ -12281,8 +12286,8 @@ build with a Redis. Upstream's per-port discovery
 (sonic-net/sonic-sairedis#1774) addresses the same gap with a 1250-line
 rework of the add paths. Since #2000 it sits behind a syncd argument that
 is off by default, its author noting it "worked well for some platforms,
-not so much for some others". Neither is on 202511. **Not built into an
-image yet.**
+not so much for some others". Neither is on 202511. **In the images
+built since 2026-12-02**, which the DX010 runs.
 
 **Until then, the driver re-sends** (`counters_repair.go`). The collect
 already reads every port's hash. An Ethernet port in CONFIG_DB without
@@ -14114,6 +14119,40 @@ later, and the neighbour that logs root changes logged its one then.
 Not run: an swss restart or an mstpd death on the hardware with hosts
 linked (the hold then finds ports with link; the lab runs of §11.48.3
 cover it).
+
+### 11.49 Changes from the 2026-12-28 review
+
+Fixture-tested; not yet run on the DX010. Those in `disunified-l2d` take
+effect when the bridge that carries them is installed, which restarts l2d.
+
+- **A refused step no longer stops the ones after it.** The device-wide apply
+  runs every step and joins the errors, so a refused NTP server cannot keep
+  the DHCP guard, the client Block and the ACL rules from being written. Only
+  a switch that no longer answers ends the row.
+- **A batch whose `config save` alone failed saves again** on the next
+  reconcile; the next reboot would otherwise bring the old configuration back.
+- **A refused breakout puts back** what the batch took out for it (the MAC
+  filters, the shapers): a shell exit trap, because `set -e` ends the batch.
+- **An address move cut short on the switch itself** (old address gone, new
+  one not recorded) is noticed at the start and finished; a failed one leaves
+  no second address or default route behind.
+- **Files are written beside their name, synced and moved into place.** A
+  damaged `sonic-managed.json` is set aside as `.damaged` with a WARNING and
+  counts as empty; what the bridge owned is learned again from the pushes.
+- **BGP**: only vtysh's own refusal of a line is remembered. A lost session or
+  a starting `bgp` container is tried again on the next cycle.
+- **The ACL hold** asks about the traffic the transport uses (§11.32).
+- **l2d keeps its last good settings** when `l2.json` is missing or unreadable.
+  Without any for 180 s it lets held VLANs go. Every command it runs ends
+  after 60 s, and a port's MAC-filter log is capped at 10 lines a minute.
+- **802.1X**: a port that stops taking authentication (Always Unauthorized, or
+  no RADIUS server left) loses its admitted hosts, and a new authenticator
+  asks the hosts its predecessor had to authenticate again. A failed read of a
+  host's VLAN is not taken for "no VLAN assigned".
+- **The spanning-tree dead-man timer** of an earlier enable is cancelled once
+  a later one is confirmed; left running it would undo a working spanning tree.
+- **A hostname that does not resolve deletes nothing**: with one of UniFi's
+  NTP or syslog names unresolved, the servers already set stay.
 
 ## 12. The bridge on the switch itself (2026-11-02)
 

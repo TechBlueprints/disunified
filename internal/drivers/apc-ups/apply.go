@@ -43,6 +43,17 @@ func commandWords(cmd, target uint32) []uint16 {
 	return []uint16{uint16(v >> 16), uint16(v)}
 }
 
+// shedHold reports a group that stays off while the unit is on battery: the
+// unit switches a group off by itself then (its load-shed policy), and
+// switching it back on would spend the battery the policy saves. The
+// controller's "on" is applied once mains is back.
+func (c *Collector) shedHold(have devicemodel.Outlet, on bool) bool {
+	c.mu.Lock()
+	last := c.last
+	c.mu.Unlock()
+	return on && !have.On && last != nil && last.System.Battery != nil && last.System.Battery.OnBattery
+}
+
 // outletsByIndex is the last snapshot's outlets, keyed by index.
 func (c *Collector) outletsByIndex() (map[int]devicemodel.Outlet, error) {
 	c.mu.Lock()
@@ -85,6 +96,10 @@ func (c *Collector) ApplyOutlets(ctx context.Context, desired []devicemodel.Outl
 			c.warnOnce("main-group", fmt.Sprintf("apc-ups: controller asked to switch outlet %d (the unswitched main group) %s; refused -- it carries the whole output", d.Index, onOff(d.On)))
 			continue
 		}
+		if c.shedHold(have, d.On) {
+			c.warnOnce(fmt.Sprintf("on-battery %d", d.Index), fmt.Sprintf("apc-ups: outlet %d is off and the unit is on battery: not switched on until mains is back (its load-shed policy, or someone, switched it off)", d.Index))
+			continue
+		}
 		cmd := uint32(cmdOutputOff)
 		if d.On {
 			cmd = cmdOutputOn
@@ -111,7 +126,7 @@ func (c *Collector) PlanOutlets(desired []devicemodel.OutletDesired) []int {
 	}
 	var changed []int
 	for _, d := range desired {
-		if have, ok := cur[d.Index]; ok && have.Switchable && d.On != have.On {
+		if have, ok := cur[d.Index]; ok && have.Switchable && d.On != have.On && !c.shedHold(have, d.On) {
 			changed = append(changed, d.Index)
 		}
 	}

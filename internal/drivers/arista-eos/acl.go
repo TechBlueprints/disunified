@@ -743,10 +743,18 @@ func portClause(port, lo, hi int) (string, error) {
 // commit whatever the hardware took, 4.26.14M, §9.4) is aborted too, and
 // reported as unprogrammable: the same rules would fail the same way.
 func (c *Collector) commitACL(ctx context.Context, body []string) (held string, err error) {
+	if c.local && c.probe != nil && c.probeAddr != "" {
+		// The controller away right now (it restarts) would look like a change
+		// that cuts the switch off, and hold these rules until they change.
+		if err := c.probe(ctx, c.probeAddr, ""); err != nil {
+			return "", fmt.Errorf("arista-eos: ACL change not written yet: the switch does not reach %s now (%v), so nothing could confirm it", c.probeAddr, err)
+		}
+	}
 	session := sessionName(aclSession)
 	cmds := append([]string{"enable", "configure session " + session}, body...)
 	cmds = append(cmds, "commit timer "+commitTimer)
 	c.logConfig(cmds)
+	c.timedCommit()
 	warns, err := configureWarn(ctx, c.t, cmds)
 	if err == nil {
 		if bad := aclCommitError(warns); bad != "" {
@@ -756,6 +764,7 @@ func (c *Collector) commitACL(ctx context.Context, body []string) (held string, 
 			if aerr := c.t.Configure(ctx, abort); aerr != nil {
 				return why, fmt.Errorf("arista-eos: %s; aborting session %s: %v; the switch reverts it in %s", why, session, aerr, commitTimer)
 			}
+			c.commitSettled()
 			return why, fmt.Errorf("arista-eos: %s; session %s aborted", why, session)
 		}
 	}
@@ -765,6 +774,7 @@ func (c *Collector) commitACL(ctx context.Context, body []string) (held string, 
 		if aerr := c.t.Configure(ctx, abort); aerr != nil {
 			return "", fmt.Errorf("arista-eos: ACL change: %w (aborting session %s: %v)", err, session, aerr)
 		}
+		c.commitSettled()
 		return "", fmt.Errorf("arista-eos: ACL change: %w", err)
 	}
 	select {
@@ -799,6 +809,7 @@ func (c *Collector) commitACL(ctx context.Context, body []string) (held string, 
 	if err := check.Configure(ctx, confirm); err != nil {
 		return "", fmt.Errorf("arista-eos: confirm session %s: %w; the switch reverts it in %s", session, err, commitTimer)
 	}
+	c.commitSettled()
 	return "", nil
 }
 

@@ -65,7 +65,10 @@ func sonicCaptureSnapshot(t *testing.T, capture string) (*sonic.Collector, *devi
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr.Help, fr.Zones = vs.Help, vs.Zones
+	if len(fr.Help) == 0 { // a newer image's captures have their own
+		fr.Help = vs.Help
+	}
+	fr.Zones = vs.Zones
 	c := sonic.NewCollector(fr)
 	snap, err := c.Start(context.Background())
 	if err != nil {

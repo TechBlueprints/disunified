@@ -1,6 +1,8 @@
 package apcbackups
 
 import (
+	"errors"
+	"fmt"
 	"html"
 	"regexp"
 	"strconv"
@@ -65,6 +67,7 @@ func parseRatedVoltage(page string) int {
 
 type home struct {
 	ChargePct    float64
+	HasCharge    bool // the page carried the charge
 	RuntimeMin   int
 	InputV       float64
 	HasInput     bool
@@ -91,7 +94,8 @@ var (
 func parseHome(page string) home {
 	var h home
 	if m := chargeRe.FindStringSubmatch(page); m != nil {
-		h.ChargePct, _ = strconv.ParseFloat(m[1], 64)
+		v, err := strconv.ParseFloat(m[1], 64)
+		h.ChargePct, h.HasCharge = v, err == nil
 	}
 	if m := runtimeRe.FindStringSubmatch(page); m != nil {
 		h.RuntimeMin, _ = strconv.Atoi(m[1])
@@ -153,6 +157,27 @@ func parseOutlets(page string) []outletRow {
 		out = append(out, r)
 	}
 	return out
+}
+
+// checkOutlets refuses a page of which a row was not understood: an outlet's
+// index is its row's place, so every row after the missing one would take
+// another group's index, and with it that group's setting. known is how many
+// rows an earlier collect found, 0 at the first.
+func checkOutlets(rows []outletRow, known int) error {
+	if len(rows) == 0 {
+		return errors.New("no outlets")
+	}
+	if known > 0 && len(rows) != known {
+		return fmt.Errorf("%d outlets were read, %d before", len(rows), known)
+	}
+	next := map[string]int{"MOG": 1, "SOG": 1}
+	for _, r := range rows {
+		if r.N != next[r.Kind] || (r.Kind == "MOG" && next["SOG"] > 1) {
+			return fmt.Errorf("outlet row %s%d is out of order (a row before it was not understood)", r.Kind, r.N)
+		}
+		next[r.Kind]++
+	}
+	return nil
 }
 
 // yesNo reads a Yes/No cell, whether it is plain text (a MOG) or a select

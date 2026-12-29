@@ -83,7 +83,7 @@ check both. Every UniFi UPS model code in the table below came from here.
 ## Choosing: match the port count, else take the Leaf
 
 1. **Find a model whose port count matches the device** (`-model auto` does
-   this; `-collect-once` prints the ranking). The count is what the
+   this; `-collect-once` prints the one it picks). The count is what the
    controller draws; the media of the front ports is cosmetic because the
    device's own media report replaces it, and the speed pickers come from the
    device's `speed_caps`.
@@ -97,7 +97,7 @@ check both. Every UniFi UPS model code in the table below came from here.
    (accepts, "reboots", reports the new version, persists it in
    `State.Firmware`) but it is noise you can avoid.
    **This is what makes reporting the device's own firmware version safe**
-   (`4.26.14M`, `9.1.6`; see `docs/feature-map.md` §1): on the Leaf the
+   (`4.26.14`, `9.1.6`; see `docs/feature-map.md` §1): on the Leaf the
    controller has nothing to compare it with and records
    `upgradable: false`, so the vendor's version just shows in the Version
    column. The same nodes as `USWF07D` ("ECS Core") did prompt to upgrade

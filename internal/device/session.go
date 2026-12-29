@@ -38,6 +38,7 @@ type Session struct {
 	snap      *devicemodel.Snapshot
 	bootTime  time.Time // fallback uptime clock when no snapshot
 	locating  bool
+	unsaved   bool // the last write of the state failed: write it with the next reply
 
 	versionPinned  bool                // the operator named a version: never follow the switch's
 	prevHistory    map[int]portHistory // per port, at the last inform (byte rates, drop-counter growth)
@@ -97,8 +98,19 @@ func NewSession(desc inform.Descriptor, informURL string, st State, store *Store
 	if st.CfgVersion == "" {
 		st.CfgVersion = "0"
 	}
-	if st.InformURL == "" {
+	// The controller can move the device to another URL (set-adopt), and that
+	// one lasts; but when the operator's own setting has changed since, the
+	// operator has moved the controller. A state file from before 2026-12-28
+	// does not hold what was configured: the URL in it stands.
+	if st.InformURL == "" || (st.ConfiguredURL != "" && st.ConfiguredURL != informURL) {
 		st.InformURL = informURL
+	}
+	if st.ConfiguredURL != informURL {
+		st.ConfiguredURL = informURL
+		if store != nil && st.Adopted {
+			// Best effort: the next change of the state writes it too.
+			_ = store.Save(st)
+		}
 	}
 	if st.Firmware != "" {
 		// A previous emulated upgrade is still reported — unless the switch
@@ -279,12 +291,23 @@ func (s *Session) SetSnapshot(snap *devicemodel.Snapshot) {
 }
 
 // PinVersion freezes the reported firmware version: the operator named one
-// (-version / version:), so neither the switch nor an emulated upgrade
+// (-version / firmware:), so neither the switch nor an emulated upgrade
 // changes it.
-func (s *Session) PinVersion() {
+func (s *Session) PinVersion(v string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.versionPinned = true
+	s.desc.Version = v // over an upgrade persisted before the pin (NewSession)
+}
+
+// takeUpgrade records an emulated upgrade to v (mu held): reported from now
+// on and across restarts, unless the operator pinned the version.
+func (s *Session) takeUpgrade(v string) {
+	if v == "" || s.versionPinned {
+		return
+	}
+	s.desc.Version = v
+	s.st.Firmware, s.st.FirmwareBase = v, s.deviceVersion()
 }
 
 // deviceVersion is the switch's own version at the last collect, the base
@@ -503,7 +526,7 @@ func (s *Session) buildPayload(now time.Time) []byte {
 			m[k] = v
 		}
 	}
-	b, err := json.Marshal(m)
+	b, err := json.Marshal(finite(m))
 	if err != nil {
 		return nil // unreachable: only JSON-safe values above
 	}
@@ -583,6 +606,8 @@ const (
 	// EffectBlockedClients: the controller's blocked clients changed (Text
 	// = the MACs, comma-separated, "" for none).
 	EffectBlockedClients
+	// EffectPersist: the state file could not be written (Text = why).
+	EffectPersist
 )
 
 // Apply advances the session by one controller reply and returns what
@@ -625,23 +650,24 @@ func (s *Session) Apply(now time.Time, body []byte) []inform.Effect {
 		// Emulated: accept the target version, "reboot", and report it from
 		// now on. The controller then sees an up-to-date device and stops
 		// offering the upgrade. Persisted via State.Firmware.
-		if r.Version != "" {
-			s.desc.Version = r.Version
-			s.st.Firmware, s.st.FirmwareBase = r.Version, s.deviceVersion()
-		}
+		s.takeUpgrade(r.Version)
 		s.bootTime = now
 		effects = []inform.Effect{{Kind: inform.EffectUpgraded, Text: r.Version}}
 	default:
 		effects = []inform.Effect{{Kind: inform.EffectUnknownType, Text: r.Type}}
 	}
-	changed := !s.st.equal(before)
+	changed, unsaved := !s.st.equal(before), s.unsaved
 	st := s.st.clone()
 	s.mu.Unlock()
 
-	if changed && s.store != nil {
-		if err := s.store.Save(st); err != nil {
-			effects = append(effects, inform.Effect{Kind: inform.EffectDecodeError, Text: "persist state: " + err.Error()})
+	if (changed || unsaved) && s.store != nil {
+		err := s.store.Save(st)
+		if err != nil {
+			effects = append(effects, inform.Effect{Kind: EffectPersist, Text: err.Error()})
 		}
+		s.mu.Lock()
+		s.unsaved = err != nil
+		s.mu.Unlock()
 	}
 	return effects
 }
@@ -650,6 +676,10 @@ func (s *Session) applyCmd(now time.Time, r informResponse) []inform.Effect {
 	switch r.Cmd {
 	case "set-adopt", "adopt":
 		if r.Key != "" {
+			if _, err := inform.ParseKey(r.Key); err != nil {
+				// Stored, it would end every inform from here on.
+				return []inform.Effect{{Kind: inform.EffectUnknownCmd, Text: r.Cmd + " with a key that is none (kept the old one)"}}
+			}
 			s.st.Key = r.Key
 		}
 		if r.URI != "" {
@@ -670,6 +700,10 @@ func (s *Session) applyCmd(now time.Time, r informResponse) []inform.Effect {
 		// first push again.
 		s.st.SystemCfg, s.st.PendingSystemCfg, s.st.PendingCfgVersion = "", "", ""
 		s.st.AppliedLayout = nil
+		s.st.DHCPPending = false
+		if s.st.ConfiguredURL != "" {
+			s.st.InformURL = s.st.ConfiguredURL
+		}
 		return []inform.Effect{{Kind: inform.EffectFactoryReset}}
 	case "reboot":
 		s.bootTime = now
@@ -710,10 +744,7 @@ func (s *Session) applyCmd(now time.Time, r informResponse) []inform.Effect {
 		}
 		return []inform.Effect{{Kind: EffectOutletCycle, Text: strings.Join(idx, ",")}}
 	case "upgrade", "upgrade2":
-		if r.Version != "" {
-			s.desc.Version = r.Version
-			s.st.Firmware, s.st.FirmwareBase = r.Version, s.deviceVersion()
-		}
+		s.takeUpgrade(r.Version)
 		s.bootTime = now
 		return []inform.Effect{{Kind: inform.EffectUpgraded, Text: r.Version}}
 	case "block-sta", "unblock-sta":
@@ -776,7 +807,7 @@ func (s *Session) applySetparam(r informResponse) []inform.Effect {
 	case cfgvers != "":
 		s.st.CfgVersion = cfgvers
 	}
-	if authkey != "" && authkey != inform.DefaultKey && s.st.Key == inform.DefaultKey {
+	if _, err := inform.ParseKey(authkey); err == nil && authkey != inform.DefaultKey && s.st.Key == inform.DefaultKey {
 		s.st.Key = authkey
 		s.st.Adopted = true
 		effects = append(effects, inform.Effect{Kind: inform.EffectAdoptingViaMgmtCfg})

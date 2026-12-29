@@ -147,17 +147,15 @@ func (c *Collector) aclSet(d devicemodel.DeviceDesired, st *swState) {
 			c.mu.Lock()
 			from, to := c.sshFrom, c.sshTo
 			c.mu.Unlock()
-			// On the switch itself there is no SSH session: the far end
-			// that must keep reaching the switch is the probe's host (the
-			// controller), whose replies arrive on the uplink's ingress.
-			if from == "" {
-				from = c.probeHost()
+			flow := sshFlow(from)
+			if c.Probe != nil || (from == "" && c.ProbeAddr != "") {
+				flow = controllerFlow(c.ProbeAddr)
 			}
 			dial := []string{to}
 			if to == "" {
 				dial = dialAddrs(c.CurrentAddress())
 			}
-			why = cutsManagement(d.IPACLs, from, dial)
+			why = cutsManagement(d.IPACLs, flow, dial)
 		}
 		if why != "" {
 			note("IP ACL rules: %s; the switch's rules are left as they are", why)
@@ -540,31 +538,70 @@ func cutsManagementMAC(acls []devicemodel.MACACL, native int, p l2Path) string {
 // mgmtPort is the port the bridge reaches the switch on (SSH).
 const mgmtPort = 22
 
-// cutsManagement says which rule would drop the bridge's own SSH to the
-// switch, "" if none would. The rules bind ingress to every port, the
-// uplink included, so a Block that matches the bridge's TCP to the address
-// it dials would cut the switch off from the bridge -- and from the push
-// that would remove the rule again (the DX010 has one link and no console,
-// docs/drivers/sonic.md §11.3). from is the bridge's address as the switch
-// sees it ("" = unknown: every source counts). Such a set is held, like an
-// untranslatable one; an earlier Allow that covers the traffic makes a
-// later Block harmless.
-func cutsManagement(acls []devicemodel.IPACL, from string, dial []string) string {
-	bridge := net.ParseIP(from).To4()
-	covers := func(e devicemodel.IPACLEnd, port int, ip net.IP) bool {
-		if e.CIDR != "" {
-			_, n, err := net.ParseCIDR(e.CIDR)
-			if err != nil || !n.Contains(ip) {
-				return false
-			}
+// ports is a TCP port range.
+type ports struct{ lo, hi int }
+
+// anyLocalPort is where either end's own connections start from: Linux's
+// range, and the one macOS adds to it.
+var anyLocalPort = ports{32768, 65535}
+
+// mgmtFlow is the traffic the bridge cannot do without, as it enters the
+// switch: TCP from a host and port ("" = unknown: any) to the switch's own
+// address, what naming it for the log.
+type mgmtFlow struct {
+	from     string
+	src, dst ports
+	what     string
+}
+
+// sshFlow is the bridge's SSH to the switch, from its own address as the
+// switch sees it.
+func sshFlow(from string) mgmtFlow {
+	return mgmtFlow{from, anyLocalPort, ports{mgmtPort, mgmtPort}, fmt.Sprintf("the bridge's SSH to this switch (TCP %d)", mgmtPort)}
+}
+
+// controllerFlow is the controller's answers to a bridge that runs on the
+// switch: from the controller's host:port to whatever port the bridge opened.
+// Nothing there uses SSH.
+func controllerFlow(addr string) mgmtFlow {
+	host, port, _ := net.SplitHostPort(addr)
+	src := ports{1, 65535}
+	if p, err := strconv.Atoi(port); err == nil {
+		src = ports{p, p}
+	}
+	return mgmtFlow{host, src, anyLocalPort, "the controller's answers to the bridge on this switch"}
+}
+
+// cutsManagement says which rule would drop the traffic f at the switch,
+// "" if none would. The rules bind ingress to every port, the uplink
+// included, so such a Block would cut the switch off from the bridge -- and
+// from the push that would remove the rule again (the DX010 has one link and
+// no console, docs/drivers/sonic.md §11.3). Such a set is held, like an
+// untranslatable one. An earlier Allow makes a later Block harmless only if it
+// covers all of f; a Block counts if it meets any of it, but for one that
+// names a single port of a whole range.
+func cutsManagement(acls []devicemodel.IPACL, f mgmtFlow, dial []string) string {
+	peer := net.ParseIP(f.from).To4()
+	holds := func(cidr string, ip net.IP) bool {
+		if cidr == "" {
+			return true
 		}
+		_, n, err := net.ParseCIDR(cidr)
+		return err == nil && n.Contains(ip)
+	}
+	span := func(e devicemodel.IPACLEnd) ports {
 		switch {
 		case e.Port != 0:
-			return e.Port == port
+			return ports{e.Port, e.Port}
 		case e.PortMin != 0 || e.PortMax != 0:
-			return e.PortMin <= port && port <= e.PortMax
+			return ports{e.PortMin, e.PortMax}
 		}
-		return true
+		return ports{0, 65535}
+	}
+	all := func(e devicemodel.IPACLEnd, p ports) bool { s := span(e); return s.lo <= p.lo && p.hi <= s.hi }
+	some := func(e devicemodel.IPACLEnd, p ports) bool {
+		s := span(e)
+		return s.lo <= p.hi && p.lo <= s.hi && (s.lo != s.hi || p.lo == p.hi)
 	}
 	for _, addr := range dial {
 		ip := net.ParseIP(addr).To4()
@@ -575,21 +612,18 @@ func cutsManagement(acls []devicemodel.IPACL, from string, dial []string) string
 			if a.Protocol != "" && a.Protocol != "tcp" {
 				continue
 			}
-			// The bridge's source port is ephemeral: a rule naming one
-			// source port is taken not to match it.
-			if a.Src.Port != 0 || !covers(a.Dst, mgmtPort, ip) {
-				continue
-			}
-			if bridge != nil && !covers(devicemodel.IPACLEnd{CIDR: a.Src.CIDR}, 0, bridge) {
+			if !holds(a.Dst.CIDR, ip) || (peer != nil && !holds(a.Src.CIDR, peer)) {
 				continue
 			}
 			if a.Permit {
-				if bridge != nil || a.Src.CIDR == "" {
-					break // the first match decides: this Allow lets the bridge in
+				if (peer != nil || a.Src.CIDR == "") && all(a.Src, f.src) && all(a.Dst, f.dst) {
+					break // the first match decides: this Allow lets it in
 				}
-				continue // it may not cover the bridge, whose address is unknown
+				continue
 			}
-			return fmt.Sprintf("rule %d (%q) would block the bridge's SSH to this switch (%s, TCP %d) on every port, the uplink included", i+1, a.Name, ip, mgmtPort)
+			if some(a.Src, f.src) && some(a.Dst, f.dst) {
+				return fmt.Sprintf("rule %d (%q) would block %s at %s on every port, the uplink included", i+1, a.Name, f.what, ip)
+			}
 		}
 	}
 	return ""

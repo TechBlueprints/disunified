@@ -9,7 +9,8 @@
 
 controller:
   host: 192.0.2.1                     # where informs go (IP, or a name resolved to IPv4)
-  api_url: https://unifi.example.net # optional: REST API, used only to name the device and its ports
+  api_url: https://unifi.example.net # optional: REST API: names, seeding port settings, lane switches' adoption, the offered firmware
+  # tls_verify: true                 # check api_url's certificate (default: no, a console's own is self-signed)
   api_key_env: DUI_UNIFI_API_KEY     # env var holding a UniFi API key (Settings → Control Plane → Integrations)
   site: default
 
@@ -81,7 +82,7 @@ devices:                             # "switches:" is still accepted (the pre-re
       ports: all                     # port state and VLANs -> qm/pct set; on adoption the controller is seeded from the guests' VLANs
       # allow_initial_changes: true  # let the first push after adoption change ports (default: held until it matches)
       # no_seed: true                # do not write the switch's port state into the controller on adoption
-      # apply_timeout: 90s           # budget for one write to the device (default: the driver's own, 90s for sonic, else the 20s collect budget)
+      # apply_timeout: 90s           # budget for one write to the device (default: the driver's own, 90s for sonic and 60s for arista-eos, else the 20s collect budget)
       #                              # (IGMP snooping -> the bridge's multicast_snooping, NTP -> a chrony sources file)
 
   - name: pdu-1                      # an APC switched rack PDU, presented as a USP-PDU-Pro
@@ -112,10 +113,10 @@ devices:                             # "switches:" is still accepted (the pre-re
       # shed_on_battery_after: 30s   # write the unit's load-shed policy: switched groups turn off this long into an outage ("never" clears it)
     control:
       outlets: "2"                   # the switched outlet group (row 2); row 1 is the unswitched main group
-      nut: true                      # the UI's NUT Server switch runs a NUT server in the bridge (publish 3493, or macvlan)
+                                     # The UI's NUT Server switch runs a NUT server in the bridge (publish 3493, or macvlan); no key
 
   - name: podman                     # a Podman host: the host is the switch, its containers are the ports
-    driver: podman                   # one SSH exec of a script per poll; read-only
+    driver: podman                   # one SSH exec of a script per poll; writes the host's address, the client Block and its slot file
     ssh: root@podman.example.net     # from a container on that host: the host's address on the Podman bridge (a macvlan leg cannot reach it)
     model: UDC48X6                   # USW Leaf: NICs from 54 down, container endpoints from 1 up
     options:

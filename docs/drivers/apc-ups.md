@@ -42,7 +42,7 @@ read straddling an undefined address is refused:
 | 0–26 | status bitfield (online, on battery, bypass, off, fault, test, ECO, overload), transfer cause, outlet-group states, shutdown-imminent, calibration |
 | 128–171 | runtime, charge, battery V and °C, load %, apparent %, output A/V/Hz, input status (boost/trim), input V, efficiency |
 | 516–635 | firmware, model, serial, nameplate W and VA, which outlet groups exist, their names |
-| 1026–1047 | transfer thresholds, shutdown/start/reboot delays |
+| 1026–1073 | transfer thresholds, shutdown/start/reboot delays, the outlet groups' load-shed settings |
 
 Values are fixed-point (`value × 2^bits`); real watts are load % of the
 nameplate rating. Every measurement carries a "was it measured" flag so an
@@ -62,8 +62,9 @@ The controller runs its battery pipeline for any device that sends
   reports nothing it will read).
 - `bms_run_anomaly` — battery-low from the unit's shutdown-imminent signal;
   the overload bits from the overload the power-event tracker holds (§15).
-- `smart_power_caps: 0` — no beeper, EPO, AC-recovery or NUT-server control
-  is claimed, because none is honoured.
+- `smart_power_caps` bit 1, the NUT server (§12), which every UPS claims:
+  without it the UI cannot save the device's settings. No beeper, EPO or
+  AC-recovery control is claimed, because none is honoured.
 
 - `outlet_table`, `outlet_enabled`, `hw_caps` bit 128 -- the unit's outlet
   groups as outlets (§6b), in the rack-PDU row encoding a real controller
@@ -76,7 +77,7 @@ honoured). No `battery_table` rows: every public capture has that array
 empty.
 
 **Control** is limited to switching and power-cycling the switched outlet
-group, and only when the operator turns it on (§11).
+group (§11). It is on unless `control.outlets: "off"` says otherwise.
 
 ## 5. Configuration
 
@@ -98,11 +99,10 @@ devices:
       # load_clear_w: 1140        # ... which clears only below this (default: 5 % under load_alarm_w)
       # load_alarm_after: 5m      # ... once the load has held over it this long (default 0); the unit's own overload flag is never delayed
       # load_clear_after: 10m     # ... and clears once it has held under load_clear_w this long (default 0: two polls) (§15)
-    # control:
-    #   outlets: "2"              # switch Outlet Group 1 (row 2) from the controller; absent = read-only
-    #   nut: true                 # run a NUT server in the bridge when the controller's NUT Server switch is on (§12); publish its port
       # unit_id: 1
       # timeout: 3s
+    # control:
+    #   outlets: "off"            # default: the switched group (row 2) follows the controller
 ```
 
 No username or password: the port has none. `mac` is worth setting to the
@@ -341,9 +341,8 @@ address the device reports.
 - **NUT Server** (Settings → UPS Settings): "Shares UPS status with other
   devices. Use the ID / Hostname and port when configuring third-party
   devices for safe shutdown." On a real UniFi UPS it starts a NUT `upsd` on
-  the UPS; gated on `smart_power_caps` bit 1, claimed 0 here, so ticking it
-  would push `nut_server.*` keys nothing parses and show a hostname/port
-  nothing serves. Left off. (A NUT server *in the bridge* would be a real
+  the UPS; gated on `smart_power_caps` bit 1, which was claimed 0 on that
+  day and is claimed by every UPS since 2026-09-27 (§12). (A NUT server *in the bridge* would be a real
   feature: it holds every NUT variable, and the upsd protocol is plain text.)
 - **No outlet editor for a UPS 2U** in this version (§6b): Overview,
   Insights, Settings only. Outlet control reaches the bridge via the API.
@@ -416,6 +415,11 @@ What it does when on:
   `HOLDING the first outlet push of this run` and applies nothing until the
   UI is set to match the device -- a push that changes nothing goes through
   and ends the hold. `control.allow_initial_changes: true` overrides.
+  An outlet command that could not be confirmed (a time-out after it was
+  sent) is not sent again by itself: the unit may have done it. While the
+  unit runs on battery the bridge switches no group on: the group may have
+  been shed, and switching it on would spend the battery that keeps the rest
+  up. The controller's "on" is applied once mains is back.
 - Sockets are not individually switchable on this hardware: Group 1's relay
   switches its whole bank. Which sockets that is, is printed on the rear
   panel; nothing in the map says. On the SMTL1500RM3UC the rear panel has

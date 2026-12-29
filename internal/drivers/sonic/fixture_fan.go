@@ -123,7 +123,7 @@ func (f *FixtureRunner) setRaw(name string, sec map[string]json.RawMessage) {
 
 var (
 	dieHsetRe    = regexp.MustCompile(`(?m)^sudo sonic-db-cli CONFIG_DB hset 'ASIC_SENSORS\|(\w+)' (\w+) (\w+) >/dev/null$`)
-	dieInstallRe = regexp.MustCompile(`(?m)^t=\$\(mktemp\) && echo (\S+) \| base64 -d > "\$t" && sudo install -D -m \d+ "\$t" (\S+) && rm -f "\$t"$`)
+	dieInstallRe = regexp.MustCompile(`(?m)^t=\$\(mktemp\) && echo (\S+) \| base64 -d > "\$t" && sudo install -D -m \d+ "\$t" (\S+)\.new && sudo sync \S+ && sudo mv -f \S+ \S+ && rm -f "\$t" \|\| \{ rm -f "\$t"; exit 1; \}$`)
 )
 
 // applyDie models the die input's steps in a fan script (fan_die.go) on the
@@ -135,7 +135,7 @@ var (
 // restarted without that writes no file, as asic-temp.py does not.
 func (f *FixtureRunner) applyDie(script string) error {
 	var sec map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(sections(f.Fixture)["fancontrol"]), &sec); err != nil || len(sec) == 0 {
+	if err := json.Unmarshal([]byte(f.sections()["fancontrol"]), &sec); err != nil || len(sec) == 0 {
 		return nil
 	}
 	var h dieHelper
@@ -179,7 +179,7 @@ func (f *FixtureRunner) applyDie(script string) error {
 		h.File = nil
 		if monitors > 0 && p.Running["admin_status"] == "enable" {
 			var asic map[string]map[string]string
-			_ = json.Unmarshal([]byte(sections(f.Fixture)["asic_temp"]), &asic)
+			_ = json.Unmarshal([]byte(f.sections()["asic_temp"]), &asic)
 			best := 0
 			for _, fields := range asic {
 				for k, v := range fields {

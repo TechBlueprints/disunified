@@ -527,6 +527,8 @@ try:
         try:
             with open("/var/lib/disunified/hostapd-build/status") as _f:
                 _l2["hostapd_build"] = _f.read().strip()
+            if _l2["hostapd_build"] == "running":  # a build cut short (a reboot): no unit runs it
+                _l2["hostapd_build"] = ""
         except Exception:
             pass
     _l2["service"] = _unit("is-active", "disunified-l2d")
@@ -536,6 +538,8 @@ try:
         try:
             with open("/var/lib/disunified/mstpd-build/status") as _f:
                 _l2["build"] = _f.read().strip()
+            if _l2["build"] == "running":  # a build cut short (a reboot): no unit runs it
+                _l2["build"] = ""
         except Exception:
             pass
     _l2["docker"] = os.access("/usr/bin/docker", os.X_OK)

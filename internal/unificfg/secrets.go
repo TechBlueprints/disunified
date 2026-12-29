@@ -250,6 +250,15 @@ func RedactJSON(raw []byte) ([]byte, []string) {
 func redactAny(v any, key string, secrets *[]string, changed *bool) any {
 	switch x := v.(type) {
 	case map[string]any:
+		// The adopt command carries the device's new key as plain "key", too
+		// common a name to treat as a secret everywhere.
+		if cmd, _ := x["cmd"].(string); cmd == "set-adopt" || cmd == "adopt" {
+			if key, ok := x["key"].(string); ok {
+				red, found := redactValue(key)
+				*secrets = append(*secrets, found...)
+				x["key"], *changed = red, *changed || red != key
+			}
+		}
 		for k, e := range x {
 			x[k] = redactAny(e, k, secrets, changed)
 		}

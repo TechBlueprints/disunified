@@ -28,7 +28,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jlaffaye/ftp"
+	"github.com/TechBlueprints/disunified/internal/drivers/apcnmc"
 )
 
 // Runner is the card as the driver sees it: pages by name within one
@@ -113,6 +113,10 @@ func (w *Web) login(ctx context.Context) (string, error) {
 }
 
 func (w *Web) logout(ctx context.Context, token string) {
+	// With time of its own: a session left open because the poll's time ran
+	// out counts against the card's session limit.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.Base+"/NMC/"+token+"/logout.htm", nil)
 	if err != nil {
 		return
@@ -236,34 +240,14 @@ const maxSOG = 2
 
 // PutConfig implements Runner over FTP, as the PDU driver does.
 func (w *Web) PutConfig(ctx context.Context, body []byte) error {
-	c, err := ftp.Dial(w.Host+":21", ftp.DialWithContext(ctx), ftp.DialWithTimeout(w.Timeout))
-	if err != nil {
-		return fmt.Errorf("ftp dial %s: %w", w.Host, err)
-	}
-	defer func() { _ = c.Quit() }()
-	if err := c.Login(w.User, w.Password); err != nil {
-		return fmt.Errorf("ftp login: %w", err)
-	}
-	if err := c.Stor("config.ini", strings.NewReader(string(body))); err != nil {
-		return fmt.Errorf("ftp store config.ini: %w", err)
-	}
-	return nil
+	return w.ftp().Put(ctx, body)
 }
 
 // GetConfig implements Runner over FTP.
 func (w *Web) GetConfig(ctx context.Context) ([]byte, error) {
-	c, err := ftp.Dial(w.Host+":21", ftp.DialWithContext(ctx), ftp.DialWithTimeout(w.Timeout))
-	if err != nil {
-		return nil, fmt.Errorf("ftp dial %s: %w", w.Host, err)
-	}
-	defer func() { _ = c.Quit() }()
-	if err := c.Login(w.User, w.Password); err != nil {
-		return nil, fmt.Errorf("ftp login: %w", err)
-	}
-	r, err := c.Retr("config.ini")
-	if err != nil {
-		return nil, fmt.Errorf("ftp retrieve config.ini: %w", err)
-	}
-	defer r.Close()
-	return io.ReadAll(r)
+	return w.ftp().Get(ctx)
+}
+
+func (w *Web) ftp() apcnmc.FTP {
+	return apcnmc.FTP{Host: w.Host, User: w.User, Password: w.Password, Timeout: w.Timeout}
 }

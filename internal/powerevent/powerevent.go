@@ -313,6 +313,13 @@ func (t *Tracker) Failed(now time.Time, err error) {
 		return
 	}
 	t.commLost = true
+	// What was on its way to an alarm is not known to have lasted: the run
+	// starts again with the first reading after the gap.
+	for _, c := range t.conds {
+		if !c.active {
+			c.pendingFrom = time.Time{}
+		}
+	}
 	msg := "unknown"
 	if err != nil {
 		msg = err.Error()

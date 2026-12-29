@@ -40,11 +40,17 @@ var (
 		{"port_table[].sfp_current", "longer"}: "a 100G module's laser bias is near 40 mA (\"39.508\"); every module on the site's real switches draws under 10 mA. The format is the ECS's (three decimals)",
 		{"port_table[].sfp_part", "longer"}:    "SFF-8636's vendor part number is a 16-character field and this module fills it; the longest on the site's real switches is 15",
 	}
+	excusePart = map[shapeExcusal]string{
+		{"port_table[].sfp_part", "longer"}: "SFF-8636's vendor part number is a 16-character field and this module fills it; the longest on the site's real switches is 15",
+	}
 	excuseSonicPSU = map[shapeExcusal]string{
 		{"psu_table[].part_no", "longer"}:    "the DX010's supplies name their part, as the ECS's own inform does; the site's real switches report theirs blank (docs/wire-shapes.md §2)",
 		{"psu_table[].part_no", "charset"}:   "the DX010's supplies name their part, as the ECS's own inform does; the site's real switches report theirs blank",
 		{"psu_table[].serial_no", "longer"}:  "the DX010's supplies report a serial, as the ECS's own inform does; the site's real switches report theirs blank",
 		{"psu_table[].serial_no", "charset"}: "the DX010's supplies report a serial, as the ECS's own inform does; the site's real switches report theirs blank",
+	}
+	excuseSonicLLDP = map[shapeExcusal]string{
+		{"lldp_table[].local_port_name", "longer"}: "SONiC's own name of a port past 24 (Ethernet116, 11 characters); the ECS sends its own SONiC names here too (Ethernet12)",
 	}
 	excuseTestNetmask = map[shapeExcusal]string{
 		{"netmask", "longer"}: "test input: the test's 255.255.255.0 (the driver's netmask option) is longer than the site's mask; any dotted mask is one a real device sends",
@@ -68,6 +74,9 @@ var shapeExcusals = map[string]map[shapeExcusal]string{
 	"sonic":    {},
 	"sonic-hw": mergeShapeExcusals(excuseOptics, excuseSonicPSU),
 	"sonic-l2": mergeShapeExcusals(excuseOptics, excuseSonicPSU),
+	// Further captures of the same switch: what they excuse differs only in the ports in use.
+	"sonic-farend": mergeShapeExcusals(excusePart, excuseSonicPSU, excuseSonicLLDP),
+	"sonic-legs":   mergeShapeExcusals(excusePart, excuseSonicPSU, excuseSonicLLDP),
 	"breakout": {
 		{"ip", "longer"}:                 "a lane switch's own link-local address (169.254.x.y, breakout.Address) can be a character longer than the site's longest address; any dotted quad is one a real device sends",
 		{"connect_request_ip", "longer"}: "the same address as ip",

@@ -75,7 +75,7 @@ Three signals, from most to least direct:
    the SONiC collector would read it from `lldpctl -f json` in its poll
    exec. EOS parses the TLV (`show lldp local-info` reports its own
    `linkAggregationStatus`), but the neighbour-detail capture
-   (`eos-4.26.14M/show-lldp-neighbors-detail.json`) carries no aggregation
+   (`arista-eos-4.26.14M/show-lldp-neighbors-detail.json`) carries no aggregation
    field, so on the Arista it would need `show lldp neighbors ... detail`
    text or is not available. Good as corroboration and for the
    aggregation id; not every host sends it (Windows, bare lldpad defaults).

@@ -20,6 +20,7 @@ import (
 	osuser "os/user"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TechBlueprints/disunified/internal/devicemodel"
@@ -105,7 +106,40 @@ func (Driver) Open(ctx context.Context, cfg devicemodel.DriverConfig) (devicemod
 		return nil, fmt.Errorf("proxmox: numbering must be \"cluster\" or \"node\", got %q", cfg.Options["numbering"])
 	}
 	c.cycleDelay = 3 * time.Second
+	c.stateDir = strings.TrimSpace(cfg.Options["state_dir"])
+	if err := c.loadBonds(); err != nil {
+		return nil, fmt.Errorf("proxmox: the record of this bridge's bonds: %w", err)
+	}
+	if c.release, err = claimNode(cfg.SSH, c.Bridge); err != nil {
+		return nil, err
+	}
 	return c, nil
+}
+
+// nodes is the bridge each node of this process is run for, by ssh target
+// ("" = this node).
+var (
+	nodesMu sync.Mutex
+	nodes   = map[string]string{}
+)
+
+// claimNode refuses a second bridge of one node. lldpd's configuration and
+// the driver's nft tables are the node's, one of each: two entries would
+// rewrite each other's for as long as both run.
+func claimNode(target, bridge string) (release func(), err error) {
+	nodesMu.Lock()
+	defer nodesMu.Unlock()
+	if have, ok := nodes[target]; ok && have != bridge {
+		return nil, fmt.Errorf("proxmox: this node is already bridged for %s; a second entry for %s would overwrite its lldpd configuration and nft tables (docs/drivers/proxmox.md §1)", have, bridge)
+	}
+	nodes[target] = bridge
+	return func() {
+		nodesMu.Lock()
+		defer nodesMu.Unlock()
+		if nodes[target] == bridge {
+			delete(nodes, target)
+		}
+	}, nil
 }
 
 // openTransport builds the collector on the runner options.transport names.

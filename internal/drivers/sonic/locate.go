@@ -2,6 +2,7 @@ package sonic
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -53,8 +54,8 @@ func (c *Collector) SetLocate(ctx context.Context, on bool) error {
 		first = "off"
 	}
 	if err := c.setLED(ctx, first); err != nil {
-		if ctx.Err() != nil {
-			return err
+		if ctx.Err() != nil || lostSwitch(err) || errors.Is(err, context.DeadlineExceeded) {
+			return err // the switch did not answer: that says nothing about its LED
 		}
 		c.mu.Lock()
 		c.noLED = true

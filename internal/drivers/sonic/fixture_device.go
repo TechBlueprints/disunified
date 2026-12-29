@@ -281,7 +281,7 @@ func splitHops(s string) []string {
 }
 
 // section returns a section's body; setSection replaces it.
-func (f *FixtureRunner) section(name string) string { return sections(f.Fixture)[name] }
+func (f *FixtureRunner) section(name string) string { return f.sections()[name] }
 
 func (f *FixtureRunner) setSection(name, body string) {
 	head := "@@@ " + name + "\n"
@@ -517,7 +517,7 @@ func (f *FixtureRunner) applyKeys(script string) error {
 // adds every community snmp.yml names (the capture's snmp_yml section) to
 // CONFIG_DB SNMP_COMMUNITY, and removes none (§10.1).
 func (f *FixtureRunner) SNMPStart() {
-	yml, _ := snmpYmlNames(sections(f.Fixture)["snmp_yml"])
+	yml, _ := snmpYmlNames(f.sections()["snmp_yml"])
 	if len(yml) == 0 {
 		return
 	}

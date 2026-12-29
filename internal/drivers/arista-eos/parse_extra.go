@@ -327,12 +327,6 @@ func parsePHYDetail(text string) phyDetail {
 	return d
 }
 
-// parseFECCounters is kept for callers that only want the codewords.
-func parseFECCounters(text string) (corrected, uncorrected uint64, ok bool) {
-	d := parsePHYDetail(text)
-	return d.FECCorrected, d.FECUncorr, d.HasFEC
-}
-
 // showSpanningTreeRoot is `show spanning-tree root detail`: the root bridge
 // per instance (this switch's own bridge ID when it is the root).
 type showSpanningTreeRoot struct {

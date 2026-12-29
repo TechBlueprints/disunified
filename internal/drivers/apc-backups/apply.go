@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	"github.com/TechBlueprints/disunified/internal/devicemodel"
@@ -25,18 +26,28 @@ func (c *Collector) ApplyOutlets(ctx context.Context, desired []devicemodel.Outl
 		return 0, fmt.Errorf("apc-backups: %w", err)
 	}
 	// The card switches immediately; the next poll reads the state back.
+	// In a copy: the loop and the NUT server read the snapshot handed out.
 	c.mu.Lock()
 	if c.last != nil {
-		for i := range c.last.Outlets {
+		snap := *c.last
+		snap.Outlets = slices.Clone(snap.Outlets)
+		for i, o := range snap.Outlets {
 			for _, d := range desired {
-				if d.Index == c.last.Outlets[i].Index && c.last.Outlets[i].Switchable {
-					c.last.Outlets[i].On = d.On
+				if d.Index == o.Index && o.Switchable && !shedHold(c.last, o, d.On) {
+					snap.Outlets[i].On = d.On
 				}
 			}
 		}
+		c.last = &snap
 	}
 	c.mu.Unlock()
 	return changed, nil
+}
+
+// shedHold reports a group that stays off while the unit is on battery, as in
+// apc-ups: switching it on would spend the battery that keeps the rest up.
+func shedHold(last *devicemodel.Snapshot, have devicemodel.Outlet, on bool) bool {
+	return on && !have.On && last.System.Battery != nil && last.System.Battery.OnBattery
 }
 
 // PlanOutlets reports which outlets ApplyOutlets would switch.
@@ -50,7 +61,7 @@ func (c *Collector) PlanOutlets(desired []devicemodel.OutletDesired) []int {
 	var out []int
 	for _, d := range desired {
 		for i, o := range last.Outlets {
-			if o.Index == d.Index && i < len(rows) && rows[i].Kind == "SOG" && o.On != d.On {
+			if o.Index == d.Index && i < len(rows) && rows[i].Kind == "SOG" && o.On != d.On && !shedHold(last, o, d.On) {
 				out = append(out, d.Index)
 			}
 		}
@@ -85,6 +96,10 @@ func (c *Collector) plan(desired []devicemodel.OutletDesired) (map[int]string, i
 				break
 			}
 			if o.On == d.On {
+				break
+			}
+			if shedHold(last, o, d.On) {
+				c.warnOnce(fmt.Sprintf("on-battery-%d", d.Index), "outlet %d is off and the unit is on battery: not switched on until mains is back", d.Index)
 				break
 			}
 			code := codeOff

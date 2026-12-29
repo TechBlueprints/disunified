@@ -18,8 +18,10 @@ cluster-wide numbering the guest ports are shared by the whole cluster:
 node`, which has not run live. The driver writes
 `/etc/lldpd.d/disunified.conf` (unless `manage_lldpd: "false"`) and
 `/etc/chrony/sources.d/disunified.sources` (the controller's NTP servers),
-and comments out `chrony.conf`'s own `pool`/`server` lines; nothing else on
-the node. Only PVE 9.1 has run it: PVE 8, a standalone node, a second bridge,
+and comments out `chrony.conf`'s own `pool`/`server` lines. Besides those
+files it writes the guests' tags, `tag`, `trunks` and `link_down`, the
+bridge's snooping and STP settings, its own nft tables (§4c, §4d), and the
+mode of a bond whose ports UniFi aggregates (§3b); nothing else on the node. Only PVE 9.1 has run it: PVE 8, a standalone node, a second bridge,
 an LACP bond, `numbering: node` and UI-driven LACP (§3b) are each listed
 with what a PR needs in [`docs/support-matrix.md`](../support-matrix.md) --
 **PRs welcome**.
@@ -61,10 +63,10 @@ never runs spanning tree across the two links for it.
 |---|---|---|
 | one NIC in the bridge | port 54 | verified |
 | active-backup bond | one port per slave (`bond0-1` at 54 active/forwarding, `bond0-2` at 53 standby/blocking), no LAG; lldpd announces on the active slave only; the bond stays a bond | **verified** (Clint's cluster) |
-| LACP (802.3ad) or balance-* bond | one port per member (`bond0-1`, `bond0-2`), every member in the same LAG (UniFi's aggregate), each with its own counters, optic and LLDP; the first member carries the MAC table; lldpd announces on every member with its own port number; a UniFi aggregate/de-aggregate converts the bond (§3b) | **modelled, not verified live** — no host here has one (the two NICs go to different switches). Unit-tested against the captured bonding text with the mode line changed. If you run LACP, check the first run: two aggregated ports at 54 and 53, each with its upstream neighbour |
+| LACP (802.3ad) or balance-* bond | one port per member (`bond0-1`, `bond0-2`), every member in the same LAG (UniFi's aggregate), each with its own counters, optic and LLDP; the first member carries the MAC table; lldpd announces on every member with its own port number; a UniFi aggregate converts the bond, and only a bond the bridge converted is converted back (§3b) | **modelled, not verified live** — no host here has one (the two NICs go to different switches). Unit-tested against the captured bonding text with the mode line changed. If you run LACP, check the first run: two aggregated ports at 54 and 53, each with its upstream neighbour |
 | several NICs in the bridge, no bond | one port each | modelled |
 | a VLAN device on the uplink (`bond0.10` as the bridge port) | the device underneath, looked through | **modelled, not verified live** |
-| several bridges (`vmbr1`…) | one `devices:` entry per bridge (`options.bridge`) | verified for `vmbr0` |
+| several bridges (`vmbr1`…) | one bridge of a node per config: two entries for one node number the same guests' tags twice and share its files and nft tables | verified for `vmbr0` |
 | Open vSwitch bridges | not supported (no `bridge`/`ip` view of the ports) | — |
 
 **The node is the switch.** The device identifies itself with the bridge's
@@ -244,9 +246,14 @@ and applies its network config):
 - an aggregate over **every slave of a bond** converts the bond to
   `802.3ad` (`layer2+3` hashing); removing it puts the bond back to
   `active-backup` with its first slave as primary — the bond is never
-  removed;
+  removed. **Only a bond this bridge made or converted is put back** (since
+  2026-12-28; they are listed in `proxmox-bonds.json` in the device's state
+  directory). "No aggregate" is also what the first push of a fresh adoption
+  says, and until then that push turned an owner's own LACP bond into
+  active-backup, live;
 - an aggregate over **plain NICs** joins them into a new bond in the
-  bridge's port list;
+  bridge's port list. A bond whose making was cut short is finished by the
+  next try, not refused as existing;
 - refused, with a log line: members whose LLDP neighbours are different
   chassis (a LAG cannot span switches; applying it would take the node off
   the network), a bond only partly covered, a guest port in the aggregate,
@@ -583,7 +590,7 @@ bridge per node, each config naming only its own node, the nodes sharing
 nothing but pmxcfs. Step 1 below is then not needed; steps 2 and 3 are.
 Install and config: [`docs/install.md`](../install.md) §7b; the design, the
 cluster's behaviour with three independent bridges and moving an adopted
-node: [`proxmox-on-node.md`](proxmox-on-node.md). Not yet verified live.
+node: [`proxmox-on-node.md`](proxmox-on-node.md). Live since 2026-11-17 (§8 there).
 
 Per node, once (over SSH):
 

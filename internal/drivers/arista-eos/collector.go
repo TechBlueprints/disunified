@@ -101,8 +101,16 @@ type Collector struct {
 	lldpTxOff    map[string]bool                 // the interfaces with `no lldp transmit` (lldp_tx.go)
 	blockNoted   map[string]bool                 // the client Block's notes already logged
 
-	sshKeyUser    string   // user that receives the controller's SSH keys
-	installedKeys []string // what InstallSSHKeys last wrote (per process)
+	sshKeyUser    string // user that receives the controller's SSH keys
+	keyIsLogin    bool   // that user is the one this bridge logs in as over SSH
+	installedKey  string // the user's key on the switch
+	controllerKey string // its value, once this run has seen it in the controller's list
+
+	// unconfirmed is until when a timed commit may still be taken back by
+	// the switch (pending.go).
+	unconfirmed time.Time
+	// mirrors is each mirror destination's session number (mirrorCommands).
+	mirrors map[int]int
 
 	// acl is the running config's view of the driver's own ACLs and their
 	// bindings (acl.go). aclHeld names a change not sent again until the
@@ -305,6 +313,7 @@ func (c *Collector) Collect(ctx context.Context) (*devicemodel.Snapshot, error) 
 	// interfaces: the fold (a port per front-panel slot, lanes folded) or
 	// the lanes of the split cages, each a port of its own (lanes.go). sys
 	// is filled by the fold only.
+	var mirrors map[int]int // the first build's, the fold
 	build := func(key ifKey, sessions func(int) bool, sys *devicemodel.System) ([]devicemodel.Port, []devicemodel.MACEntry, error) {
 		ports, err := portsFromInterfaces(ifs, media, ver.BootupTimestamp, key)
 		if err != nil {
@@ -324,7 +333,9 @@ func (c *Collector) Collect(ctx context.Context) (*devicemodel.Snapshot, error) 
 				}
 			}
 		}
-		applyRunningConfig(ports, sys, rc, key, sessions)
+		if m := applyRunningConfig(ports, sys, rc, key, sessions); mirrors == nil {
+			mirrors = m
+		}
 		applyErrdisabled(ports, ed, key)
 		if _, text := c.t.(TextRunner); !text {
 			applyOpticAlarms(ports, th, key) // with text, applyPHYDetail reads the module's own flags
@@ -344,6 +355,7 @@ func (c *Collector) Collect(ctx context.Context) (*devicemodel.Snapshot, error) 
 	}
 	c.mu.Lock()
 	c.fecRows = fecRowsFrom(fec, rc)
+	c.mirrors = mirrors
 	// The EEPROM codes are read with the startup commands; a module
 	// swapped since is noticed here and read at the next collect.
 	if sig := opticSignature(ports); c.eepromFresh {
@@ -412,9 +424,9 @@ func (c *Collector) Collect(ctx context.Context) (*devicemodel.Snapshot, error) 
 	}
 	unflatLanes(lanes, flat)
 	c.finishLanes(snap)
-	if c.sshKeyUser != "" && c.installedKeys == nil {
+	if c.sshKeyUser != "" {
 		c.mu.Lock()
-		c.installedKeys = sshKeysFromRunningConfig(rc, c.sshKeyUser)
+		c.installedKey = sshKeyFromRunningConfig(rc, c.sshKeyUser)
 		c.mu.Unlock()
 	}
 	snap.System.Overheating = temp.SystemStatus != "" && temp.SystemStatus != "temperatureOk"

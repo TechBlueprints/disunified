@@ -65,7 +65,7 @@ func TestOutletKeysAreAlsoKeptRaw(t *testing.T) {
 func TestSwitchConfigHasNoOutlets(t *testing.T) {
 	b, err := os.ReadFile("../../docs/fixtures/controller-10.6.106/system_cfg-port2-name-speed-vlans.txt")
 	if err != nil {
-		t.Skipf("switch fixture unavailable: %v", err)
+		t.Fatal(err)
 	}
 	if c := Parse(string(b)); len(c.Outlets) != 0 {
 		t.Errorf("a switch config grew %d outlets", len(c.Outlets))

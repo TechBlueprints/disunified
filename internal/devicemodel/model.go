@@ -240,8 +240,7 @@ type DeviceDesired struct {
 	Timezone string
 
 	// Hostname is the controller's resolv.host.1.name (the device's UniFi
-	// name without spaces), set only when the operator opted in
-	// (control.hostname); "" = leave the device's hostname alone.
+	// name without spaces); "" = leave the device's hostname alone.
 	Hostname string
 
 	// L3Set: the push said whether the switch routes (UniFi's Layer 3
@@ -456,8 +455,7 @@ type OutletCycler interface {
 	CycleOutlet(ctx context.Context, idx int) error
 }
 
-// Rebooter really restarts the switch: the controller's "reboot" command
-// when the operator has opted in (-control-reboot).
+// Rebooter really restarts the switch: the controller's "reboot" command.
 type Rebooter interface {
 	Reboot(ctx context.Context) error
 }
@@ -1278,8 +1276,7 @@ type Capabilities struct {
 }
 
 // Capable is implemented by a Device that wants to declare its own
-// Capabilities; a Device without it gets the presentation layer's default
-// (the Arista EOS set).
+// Capabilities; for a Device without it nothing is claimed.
 type Capable interface {
 	Capabilities() Capabilities
 }

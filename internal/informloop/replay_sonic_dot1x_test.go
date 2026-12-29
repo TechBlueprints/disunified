@@ -184,7 +184,9 @@ func TestReplaySonicDX010Dot1X(t *testing.T) {
 		}
 		return -1
 	}
-	confAt := at(func(l string) bool { return strings.HasSuffix(l, `"$t" /etc/sonic/disunified/l2.json && rm -f "$t"`) })
+	confAt := at(func(l string) bool {
+		return strings.HasSuffix(l, `/etc/sonic/disunified/l2.json && rm -f "$t" || { rm -f "$t"; exit 1; }`)
+	})
 	reloadAt := at(func(l string) bool { return l == "sudo systemctl reload disunified-l2d" })
 	waitAt := at(func(l string) bool {
 		return strings.HasPrefix(l, "for i in $(seq 50); do [ \"$(cat /run/disunified-l2d/conf ")

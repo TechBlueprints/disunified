@@ -1,6 +1,7 @@
 package sonic
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	_ "embed"
@@ -10,7 +11,6 @@ import (
 	"fmt"
 	"maps"
 	"net"
-	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -367,6 +367,7 @@ func (in l2Inst) hostapd() string {
 // and ApplyPorts (the ports); written only once both have been seen.
 type l2Want struct {
 	stpSet   bool
+	stpCalls int // ApplyDevice calls so far, each followed by ApplyPorts when ports are written
 	stp      bool
 	version  string
 	priority int
@@ -493,6 +494,7 @@ func (c *Collector) l2SetSTP(d devicemodel.DeviceDesired) {
 		return
 	}
 	c.l2.stpSet = true
+	c.l2.stpCalls++
 	c.l2.stp = d.STPEnabled
 	c.l2.version = strings.ToLower(d.STPMode)
 	c.l2.priority = d.STPPriority
@@ -659,6 +661,9 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	if !w.stpSet || !w.portsSet {
+		if w.stpSet && w.stpCalls > 1 {
+			c.warnOnce("l2 no ports", "sonic: no port settings from the controller yet (control.ports off, or the port writes fail): spanning tree, loop protection, storm detection and 802.1X are left as they are, because their settings are per port")
+		}
 		return 0, nil
 	}
 	want := w.conf()
@@ -768,12 +773,13 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 	steps = append(steps, c.leaveSteps(in, leaveChanged)...)
 	// The RADIUS secrets: written whenever this bridge has not written
 	// these since it started (nothing on the switch that the bridge can
-	// read derives from them, so there is nothing to compare against).
+	// read derives from them, so there is nothing to compare against), and
+	// when the switch no longer has the file.
 	secretSHA := ""
 	if want.Dot1X != nil {
 		secretSHA = sha(w.dot1xSecrets())
 	}
-	secretChanged := secretSHA != "" && secretSHA != w.secretWritten
+	secretChanged := secretSHA != "" && (secretSHA != w.secretWritten || (in.Dot1XSecret != nil && !*in.Dot1XSecret))
 	if secretChanged {
 		steps = append(steps, installFile(dot1xSecretPath, "0600", w.dot1xSecrets()))
 	}
@@ -781,7 +787,7 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 	// 2026-11-15: the file outlived 802.1X going off, §11.26.6) -- after
 	// l2d has the config without 802.1X (below).
 	secretGone := secretSHA == "" && (w.secretWritten != "" || (in.Dot1XSecret != nil && *in.Dot1XSecret))
-	confChanged := in.Conf == nil || !reflect.DeepEqual(*in.Conf, want)
+	confChanged := in.Conf == nil || !sameConf(*in.Conf, want)
 	confBody := ""
 	if confChanged {
 		b, _ := json.MarshalIndent(want, "", "  ")
@@ -792,6 +798,9 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 	// unless a fresh connection cancels it (§11.3).
 	running := in.Service == "active"
 	arm := want.STP.Enabled && !(running && in.Conf != nil && in.Conf.STP.Enabled)
+	// A timer an earlier enable left running (its confirmation gave up before
+	// the switch was ready) would still undo a spanning tree that works by now.
+	confirm := arm || (want.STP.Enabled && in.Deadman == "active")
 	if arm {
 		steps = append(steps,
 			"sudo systemctl stop disunified-l2d-deadman.timer >/dev/null 2>&1 || true",
@@ -820,6 +829,9 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 	}
 	steps = append(steps, holdPost...)
 	if len(steps) == 0 {
+		if confirm {
+			return started, c.confirmSTP(ctx)
+		}
 		return started, nil
 	}
 	hold := ""
@@ -871,12 +883,33 @@ func (c *Collector) applyL2(ctx context.Context) (int, error) {
 		c.state = next
 	}
 	c.mu.Unlock()
-	if arm {
-		if err := c.confirmL2(ctx); err != nil {
-			return 1, fmt.Errorf("sonic apply l2: %w (the switch undoes spanning tree by itself after %s)", err, l2DeadmanAfter)
-		}
+	if confirm {
+		return 1, c.confirmSTP(ctx)
 	}
 	return 1, nil
+}
+
+// sameConf compares two configs as l2.json holds them: an empty map and none
+// are the same there.
+func sameConf(a, b l2Conf) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
+}
+
+// confirmSTP is confirmL2, and what is known of the timer after it.
+func (c *Collector) confirmSTP(ctx context.Context) error {
+	if err := c.confirmL2(ctx); err != nil {
+		return fmt.Errorf("sonic apply l2: %w (the switch undoes spanning tree by itself after %s)", err, l2DeadmanAfter)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state != nil {
+		next := c.state.clone()
+		next.l2.Deadman = "inactive"
+		c.state = next
+	}
+	return nil
 }
 
 // leaveSteps are the batch's steps for the stop hooks (docs/drivers/sonic.md
@@ -1033,11 +1066,13 @@ func confTakenWait(digest string) string {
 	return fmt.Sprintf(`for i in $(seq 50); do [ "$(cat %s 2>/dev/null)" = %s ] && break; sleep 0.1; done`, l2dConfTaken, digest)
 }
 
-// installFile writes body to path through a temporary file (base64 on the
-// command line keeps quoting out of it; nothing here is secret).
+// installFile writes body to path (base64 keeps quoting out of the line). The
+// file takes its name only once it is whole and on the disk: a full disk or a
+// power cut leaves the old one, never half a new one. The list ends in an exit
+// of its own, because set -e ignores a failure inside a && list.
 func installFile(path, mode, body string) string {
 	b64 := base64.StdEncoding.EncodeToString([]byte(body))
-	return fmt.Sprintf("t=$(mktemp) && echo %s | base64 -d > \"$t\" && sudo install -D -m %s \"$t\" %s && rm -f \"$t\"", b64, mode, path)
+	return fmt.Sprintf("t=$(mktemp) && echo %s | base64 -d > \"$t\" && sudo install -D -m %s \"$t\" %[3]s.new && sudo sync %[3]s.new && sudo mv -f %[3]s.new %[3]s && rm -f \"$t\" || { rm -f \"$t\"; exit 1; }", b64, mode, path)
 }
 
 // mstpdVersion is the upstream release build-mstpd.sh fetches.
@@ -1146,7 +1181,7 @@ func l2System(sys *devicemodel.System, db map[string]table, now time.Time) bool 
 	return true
 }
 
-// bridgeID parses mstpd's bridge id, "8.000.0C:48:C6:80:32:7E": the
+// bridgeID parses mstpd's bridge id, "8.002:00:00:00:00:01:7E": the
 // priority nibble (x4096), the system id extension, the MAC.
 func bridgeID(s string) (int, string, bool) {
 	parts := strings.SplitN(s, ".", 3)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"sort"
 	"strconv"
@@ -69,17 +70,20 @@ var (
 
 // sessions picks the monitor sessions that belong to this set of ports:
 // the device's own (named by a port index) for the fold, a lane switch's
-// (laneSession) for the lanes.
-func applyRunningConfig(ports []devicemodel.Port, sys *devicemodel.System, rc showRunningConfig, key ifKey, sessions func(int) bool) {
+// (laneSession) for the lanes. It returns the session of each destination
+// port, by index.
+func applyRunningConfig(ports []devicemodel.Port, sys *devicemodel.System, rc showRunningConfig, key ifKey, sessions func(int) bool) (mirrors map[int]int) {
 	byIndex := map[int]*devicemodel.Port{}
 	for i := range ports {
 		byIndex[ports[i].Index] = &ports[i]
 	}
 	mirrorSessions := map[int]mirrorSession{}
+	mirrors = map[int]int{}
 	defer func() {
-		for _, ms := range mirrorSessions {
+		for n, ms := range mirrorSessions {
 			if p := byIndex[ms.dst]; p != nil && ms.src > 0 {
 				p.MirrorFrom = ms.src
+				mirrors[ms.dst] = n
 			}
 		}
 	}()
@@ -134,7 +138,7 @@ func applyRunningConfig(ports []devicemodel.Port, sys *devicemodel.System, rc sh
 		if strings.HasPrefix(section, "logging host ") {
 			f := strings.Fields(strings.TrimPrefix(section, "logging host "))
 			if len(f) >= 2 && f[1] != "514" {
-				sys.SyslogHosts = append(sys.SyslogHosts, f[0]+":"+f[1])
+				sys.SyslogHosts = append(sys.SyslogHosts, net.JoinHostPort(f[0], f[1]))
 			} else if len(f) >= 1 {
 				sys.SyslogHosts = append(sys.SyslogHosts, f[0])
 			}
@@ -163,6 +167,7 @@ func applyRunningConfig(ports []devicemodel.Port, sys *devicemodel.System, rc sh
 			sys.STPMode = "none"
 		}
 	}
+	return mirrors
 }
 
 func applyStormControl(ports []devicemodel.Port, sc showStormControl, key ifKey) {
@@ -379,11 +384,15 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 	// The client Block: static MAC drop entries in every VLAN (block.go).
 	blockCmds, blockWant := c.blockCommandsFor(d, snap)
 	cmds = append(cmds, blockCmds...)
+	n := 0
+	serr := error(nil)
 	if len(cmds) > 0 {
-		if err := c.applySwitchSettings(ctx, snap, d, cmds); err != nil {
-			return 0, err
+		// A setting EOS refuses must not keep the guard and the rules below
+		// from being written.
+		if serr = c.applySwitchSettings(ctx, snap, d, cmds); serr == nil {
+			n = len(cmds)
 		}
-		if len(blockCmds) > 0 {
+		if serr == nil && len(blockCmds) > 0 {
 			c.mu.Lock()
 			c.macDrops = blockWant
 			c.mu.Unlock()
@@ -393,8 +402,8 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 	// that the switch reverts unless the bridge still reaches it.
 	want, werr := aclWantFrom(d, snap.VLANs, c.dhcpGuard)
 	werr = errors.Join(werr, c.holdIfCutsManagement(d, &want))
-	n, aerr := c.applyACL(ctx, snap, want)
-	return len(cmds) + n, errors.Join(werr, aerr)
+	m, aerr := c.applyACL(ctx, snap, want)
+	return n + m, errors.Join(serr, werr, aerr)
 }
 
 // applySwitchSettings writes ApplyDevice's switch-wide batch and records it
@@ -402,7 +411,7 @@ func (c *Collector) ApplyDevice(ctx context.Context, d devicemodel.DeviceDesired
 func (c *Collector) applySwitchSettings(ctx context.Context, snap *devicemodel.Snapshot, d devicemodel.DeviceDesired, cmds []string) error {
 	batch := append([]string{"enable", "configure"}, cmds...)
 	batch = append(batch, "end", "write memory")
-	if err := c.t.Configure(ctx, batch); err != nil {
+	if err := c.configure(ctx, batch); err != nil {
 		return fmt.Errorf("eos apply switch settings: %w", err)
 	}
 	c.mu.Lock()
@@ -450,8 +459,7 @@ func (c *Collector) applySwitchSettings(ctx context.Context, snap *devicemodel.S
 func listDiff(prefix string, have, want []string) []string {
 	norm := func(v string) string {
 		if prefix == "logging host " {
-			h, port, ok := strings.Cut(v, ":")
-			if ok {
+			if h, port, err := net.SplitHostPort(v); err == nil {
 				return h + " " + port
 			}
 		}
@@ -511,7 +519,7 @@ func (c *Collector) CyclePort(ctx context.Context, idx int) error {
 		down = append(down, "interface "+l, "shutdown")
 		up = append(up, "interface "+l, "no shutdown")
 	}
-	if err := c.t.Configure(ctx, append(down, "end")); err != nil {
+	if err := c.configure(ctx, append(down, "end")); err != nil {
 		return fmt.Errorf("eos port-cycle down: %w", err)
 	}
 	select {
@@ -519,7 +527,7 @@ func (c *Collector) CyclePort(ctx context.Context, idx int) error {
 		return ctx.Err()
 	case <-time.After(3 * time.Second):
 	}
-	if err := c.t.Configure(ctx, append(up, "end")); err != nil {
+	if err := c.configure(ctx, append(up, "end")); err != nil {
 		return fmt.Errorf("eos port-cycle up: %w", err)
 	}
 	return nil
@@ -528,13 +536,18 @@ func (c *Collector) CyclePort(ctx context.Context, idx int) error {
 // Reboot implements devicemodel.Rebooter: save and reload. EOS asks for
 // confirmation on `reload`; `reload now` skips it.
 func (c *Collector) Reboot(ctx context.Context) error {
-	return c.t.Configure(ctx, []string{"enable", "write memory", "reload now"})
+	return c.configure(ctx, []string{"enable", "write memory", "reload now"})
 }
 
 // InstallSSHKeys implements devicemodel.SSHKeyInstaller for the bridge's own
-// user (the one the transport authenticates as, or SSHKeyUser when set): EOS
-// keeps one primary and one secondary key per user, so the first two
-// enabled controller keys are installed and the rest reported as skipped.
+// user (the one the transport authenticates as, or SSHKeyUser when set).
+//
+// EOS 4.26.14M keeps one key per user. `ssh-key secondary <key>` is accepted,
+// but "secondary" is taken for a part of the key's text: it replaces the key
+// before it and leaves a line in authorized_keys that sshd cannot use (seen on
+// the switch, 2026-12-28). So one of the controller's keys is installed: the
+// one that is there already, or the first. A key the controller no longer
+// lists goes, by being replaced or, with no key left, removed.
 func (c *Collector) InstallSSHKeys(ctx context.Context, keys []devicemodel.SSHKey) (int, error) {
 	unlock, err := c.lockApply(ctx)
 	if err != nil {
@@ -546,58 +559,59 @@ func (c *Collector) InstallSSHKeys(ctx context.Context, keys []devicemodel.SSHKe
 		return 0, fmt.Errorf("eos ssh keys: no target user configured")
 	}
 	c.mu.Lock()
-	snap := c.last
+	snap, have, ours := c.last, c.installedKey, c.controllerKey
 	c.mu.Unlock()
 	if snap == nil {
 		return 0, fmt.Errorf("eos ssh keys: no snapshot yet")
 	}
-	want := make([]string, 0, 2)
+	record := func(key string) {
+		c.mu.Lock()
+		c.installedKey, c.controllerKey = key, keyValue(key)
+		c.mu.Unlock()
+	}
+	want := ""
 	for _, k := range keys {
 		line := strings.TrimSpace(k.Type + " " + k.Value + " " + strings.ReplaceAll(k.Comment, " ", "_"))
-		want = append(want, line)
-		if len(want) == 2 {
-			break
+		if want == "" || keyValue(line) == keyValue(have) {
+			want = line
 		}
 	}
-	have := c.installedKeys
-	if len(want) == 0 || keyValuesEqual(have, want) {
-		return 0, nil
+	if len(keys) > 1 {
+		c.noteOnce(fmt.Sprintf("eos ssh keys: EOS keeps one key per user: %d of the controller's %d keys are not on the switch", len(keys)-1, len(keys)))
 	}
 	cmds := []string{"enable", "configure"}
-	if len(want) >= 1 {
-		cmds = append(cmds, "username "+user+" ssh-key "+want[0])
+	n := 0
+	switch {
+	case want != "" && keyValue(want) == keyValue(have):
+		record(have)
+		return 0, nil
+	case want != "":
+		cmds, n = append(cmds, "username "+user+" ssh-key "+want), 1
+	case ours == "" || ours != keyValue(have):
+		return 0, nil // no key, or one that was never the controller's
+	case c.keyIsLogin:
+		c.noteOnce("eos ssh keys: the controller lists no key any more; the one on the switch stays, because it is what this bridge may log in with")
+		return 0, nil
+	default:
+		c.logf("eos ssh keys: the controller lists no key any more: removing %s's", user)
+		cmds = append(cmds, "no username "+user+" ssh-key")
 	}
-	if len(want) >= 2 {
-		cmds = append(cmds, "username "+user+" ssh-key secondary "+want[1])
-	}
-	cmds = append(cmds, "end", "write memory")
-	if err := c.t.Configure(ctx, cmds); err != nil {
+	if err := c.configure(ctx, append(cmds, "end", "write memory")); err != nil {
 		return 0, fmt.Errorf("eos ssh keys: %w", err)
 	}
-	c.mu.Lock()
-	c.installedKeys = want
-	c.mu.Unlock()
-	return len(want), nil
+	record(want)
+	return n, nil
 }
 
-// keyValuesEqual compares key lines by "<type> <value>" only: EOS may
-// store or echo the comment differently, and a key present on the switch
-// must not be rewritten every start.
-func keyValuesEqual(have, want []string) bool {
-	set := map[string]bool{}
-	for _, h := range have {
-		f := strings.Fields(h)
-		if len(f) >= 2 {
-			set[f[0]+" "+f[1]] = true
-		}
+// keyValue is a key line's "<type> <value>": EOS may store or echo the comment
+// differently, and a key present on the switch must not be rewritten every
+// start.
+func keyValue(line string) string {
+	f := strings.Fields(line)
+	if len(f) < 2 {
+		return ""
 	}
-	for _, w := range want {
-		f := strings.Fields(w)
-		if len(f) < 2 || !set[f[0]+" "+f[1]] {
-			return false
-		}
-	}
-	return true
+	return f[0] + " " + f[1]
 }
 
 func equalStrings(a, b []string) bool {
@@ -612,29 +626,16 @@ func equalStrings(a, b []string) bool {
 	return true
 }
 
-// sshKeysFromRunningConfig reads the user's primary/secondary ssh-key lines
-// as "<type> <value> <comment>" so InstallSSHKeys can diff against them.
-func sshKeysFromRunningConfig(rc showRunningConfig, user string) []string {
-	var primary, secondary string
+// sshKeyFromRunningConfig is the user's key line as "<type> <value>
+// <comment>", "" for none. A "secondary" line is none: sshd cannot use it
+// (InstallSSHKeys), and writing a key replaces it.
+func sshKeyFromRunningConfig(rc showRunningConfig, user string) string {
 	for section := range rc.Cmds {
-		if !strings.HasPrefix(section, "username "+user+" ssh-key ") {
-			continue
-		}
-		rest := strings.TrimPrefix(section, "username "+user+" ssh-key ")
-		if strings.HasPrefix(rest, "secondary ") {
-			secondary = strings.TrimPrefix(rest, "secondary ")
-		} else {
-			primary = rest
+		if key, ok := strings.CutPrefix(section, "username "+user+" ssh-key "); ok && !strings.HasPrefix(key, "secondary ") {
+			return key
 		}
 	}
-	out := []string{}
-	if primary != "" {
-		out = append(out, primary)
-	}
-	if secondary != "" {
-		out = append(out, secondary)
-	}
-	return out
+	return ""
 }
 
 // showErrdisabled is `show interfaces status errdisabled`.
@@ -690,7 +691,11 @@ func lagCommands(p devicemodel.Port, lag, base int) []string {
 // mirrorCommands are switch-level: session number = base + destination
 // port index (the lane in a lane scope). A cage with a lane switch (child)
 // is neither source nor destination of the device's own sessions.
-func mirrorCommands(ports []devicemodel.Port, desired []devicemodel.PortDesired, base int, child map[int]bool, note func(string, ...any)) []string {
+//
+// have is each destination's session in the running config: one made by hand
+// has a number of its own, and removing base + index would then be refused, or
+// take another session down.
+func mirrorCommands(ports []devicemodel.Port, desired []devicemodel.PortDesired, base int, have map[int]int, child map[int]bool, note func(string, ...any)) []string {
 	byIndex := map[int]devicemodel.Port{}
 	for _, p := range ports {
 		byIndex[p.Index] = p
@@ -708,6 +713,10 @@ func mirrorCommands(ports []devicemodel.Port, desired []devicemodel.PortDesired,
 			continue
 		}
 		n := strconv.Itoa(base + d.Index)
+		old := n
+		if s, ok := have[d.Index]; ok {
+			old = strconv.Itoa(s)
+		}
 		switch {
 		case d.MirrorSource > 0 && p.MirrorFrom != d.MirrorSource:
 			src, ok := byIndex[d.MirrorSource]
@@ -715,14 +724,14 @@ func mirrorCommands(ports []devicemodel.Port, desired []devicemodel.PortDesired,
 				continue
 			}
 			if p.MirrorFrom > 0 {
-				cmds = append(cmds, "no monitor session "+n) // EOS refuses to remove a session that does not exist
+				cmds = append(cmds, "no monitor session "+old) // EOS refuses to remove a session that does not exist
 			}
 			for _, lane := range laneNames(src) {
 				cmds = append(cmds, "monitor session "+n+" source "+lane+" both")
 			}
 			cmds = append(cmds, "monitor session "+n+" destination "+laneNames(p)[0])
 		case d.MirrorSource == 0 && p.MirrorFrom > 0:
-			cmds = append(cmds, "no monitor session "+n)
+			cmds = append(cmds, "no monitor session "+old)
 		}
 	}
 	return cmds

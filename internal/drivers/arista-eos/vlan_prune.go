@@ -158,7 +158,7 @@ func (c *Collector) pruneVLANs(ctx context.Context) (int, error) {
 	snap := c.last
 	c.mu.Unlock()
 	cmds := append(append([]string{"enable", "configure"}, body...), "end", "write memory")
-	if err := c.t.Configure(ctx, cmds); err != nil {
+	if err := c.configure(ctx, cmds); err != nil {
 		return 0, fmt.Errorf("eos delete vlans %v: %w", del, err)
 	}
 	c.mu.Lock()

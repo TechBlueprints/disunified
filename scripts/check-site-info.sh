@@ -17,19 +17,38 @@
 # (gitignored); the script reads it when present, in a worktree the main
 # checkout's.
 set -u
-cd "$(git rev-parse --show-toplevel)" || exit 2
-tmp=$(mktemp) || exit 2
-trap 'rm -f "$tmp"' EXIT
+top=$(git rev-parse --show-toplevel) && [ -n "$top" ] && cd "$top" || { echo "not in a git repository: nothing was checked" >&2; exit 2; }
+# The bytes, whatever the locale: every pattern here is ASCII, and macOS grep
+# takes minutes over the whole tree in a UTF-8 one.
+LC_ALL=C; export LC_ALL
+tmp=$(mktemp) && raw=$(mktemp) || exit 2
+trap 'rm -f "$tmp" "$raw"' EXIT
 if [ "${1:-}" = "--staged" ]; then
-  git diff --cached -U0 | grep -E '^\+' | grep -v -E '^\+\+\+' > "$tmp"
+  if git diff --cached --quiet; then echo "nothing is staged: nothing was checked" >&2; exit 2; fi
+  git diff --cached --no-color --no-ext-diff --no-textconv -U0 > "$raw" || exit 2
+  # Everything before a file's first @@ is its header; after it a + begins an
+  # added line, whatever that line holds (one that begins with ++ too).
+  sed -n -e '/^diff --git /,/^@@/d' -e 's/^+//p' "$raw" > "$tmp"
+  git diff --cached --name-only --diff-filter=ACR >> "$tmp" || exit 2
 else
-  git grep -n -I -E '.' -- . ':!go.sum' > "$tmp"
+  # Lines alone (-h): a "file:12:" in front would hide what begins a line.
+  git grep -h -I -E '.' -- . ':!go.sum' > "$tmp" && [ -s "$tmp" ] || { echo "git grep found no tracked line: nothing was checked" >&2; exit 2; }
+  git ls-files >> "$tmp" || exit 2
 fi
+sort -u -o "$tmp" "$tmp"   # captures repeat themselves: each distinct line once
 fail=0
 check() { # $1 label; $2 matches (possibly empty)
   if [ -n "$2" ]; then
     echo "!! $1"; printf '%s\n' "$2" | head -n 10 | sed 's/^/   /'; fail=1
   fi
+}
+harmless_macs() { # MACs on stdin, any spelling: those outside the vocabulary
+  sed -E 's/^[^0-9a-fA-F]//; s/[^0-9a-fA-F]$//' | awk '{
+      k = tolower($0); gsub(/[^0-9a-f]/, "", k)
+      if (k ~ /^020000|^aabbccddeeff$|^00000000000|^0180c2|^01005e|^3333|^02535455|^001122334455$/) next
+      if (k ~ /^(ff)*(ff|fe|fc|f8|f0|e0|c0|80|00)(00)*$/) next   # a mask, or all ones
+      print
+    }' | sort -u
 }
 check "key material" \
   "$(grep -E 'BEGIN [A-Z ]*PRIVATE KEY|ssh-(rsa|ed25519|dss) AAAA|ecdsa-sha2-nistp[0-9]+ AAAA' "$tmp" | cut -c1-120)"
@@ -40,8 +59,15 @@ check "authkey-shaped values that are not a documented dummy" \
 # in contrib/sonic-image/series (not an address of ours).
 check "private (RFC 1918) addresses; use 192.0.2.0/24, 198.51.100.0/24 or 203.0.113.0/24" \
   "$(grep -o -E '(^|[^0-9.])(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3})([^0-9.]|$)' "$tmp" | tr -d -c '0-9.\n' | grep -v -E '^10\.6\.[0-9]+$|^10\.1\.1\.[12]$' | sort -u)"
+# Six pairs with : . - or a blank between them, or Cisco's three groups, after
+# anything but another pair; the two halves of the vocabulary are compared
+# without the separators.
 check "MAC addresses outside the scrub vocabulary (02:00:00:xx:xx:xx, aa:bb:cc:dd:ee:ff)" \
-  "$(grep -o -i -E '(^|[^0-9a-f:.])(([0-9a-f]{2}[:.]){5}[0-9a-f]{2}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})([^0-9a-f:.]|$)' "$tmp" | sed -E 's/^[^0-9a-fA-F]//; s/[^0-9a-fA-F]$//' | grep -v -i -E '^02:00:00:|^0200\.0000\.|^00:00:00:00:00:0|^aa:bb:cc:dd:ee:ff$|^aabb\.ccdd\.eeff$|^ff:ff:ff:ff:ff:ff$|^(ff:)*(ff|fe|fc|f8|f0|e0|c0|80|00)(:00)*$|^01:80:c2|^01:00:5e|^33:33:|^02:53:54:55' | sort -u)"
+  "$(grep -o -i -E '(^|[^0-9a-f:])(([0-9a-f]{2}[:]){5}[0-9a-f]{2}|([0-9a-f]{2}[.]){5}[0-9a-f]{2}|([0-9a-f]{2}-){5}[0-9a-f]{2}|([0-9a-f]{2} ){5}[0-9a-f]{2}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})([^0-9a-f:]|$)' "$tmp" | harmless_macs)"
+# Without separators twelve hex digits are usually a hash or an id: only
+# behind a key that says what they are.
+check "MAC addresses without separators outside the scrub vocabulary (020000xxxxxx)" \
+  "$(grep -o -i -E '(mac|serial|hwaddr|chassis_?id)[a-z_]*["'"'"'\]*[ :=]+["'"'"'\]*[0-9a-f]{12}([^0-9a-z]|$)' "$tmp" | sed -E 's/.*[^0-9a-fA-F]([0-9a-fA-F]{12})[^0-9a-fA-F]?$/\1/' | harmless_macs)"
 # udev names a NIC after its MAC (`enx<12 hex>`, an altname in `ip -j link`):
 # the same MAC without separators, which the check above cannot see.
 check "MAC-derived interface names (enx<mac>) outside the scrub vocabulary" \
@@ -67,17 +93,15 @@ check "e-mail addresses (use name@example.net)" \
 # system_cfg text or inside ndjson strings) name the key's owner or machine:
 # scripts/sanitize-controller.py makes them key-N; nothing else is allowed.
 check "SSH key comments that are not key-N (scripts/sanitize-controller.py --comments-only <file>)" \
-  "$(awk -v staged="${1:-}" '{
+  "$(if [ "${1:-}" = "--staged" ]; then grep -n -E 'sshd\.auth\.key\.[0-9]+\.comment=' "$tmp" | sed 's/^/staged:/'
+     else git grep -n -I -E 'sshd\.auth\.key\.[0-9]+\.comment='; fi | awk '{
       s = $0
       while (match(s, /sshd\.auth\.key\.[0-9]+\.comment=[^\\"]*/)) {
         v = substr(s, RSTART, RLENGTH); sub(/^sshd\.auth\.key\.[0-9]+\.comment=/, "", v)
-        if (v != "" && v != "<comment>" && v !~ /^key-[0-9]+$/) {
-          if (staged == "--staged") { where = "staged: " substr($0, 1, 60) } else { split($0, p, ":"); where = p[1] ":" p[2] }
-          print where ": comment=" v
-        }
+        if (v != "" && v != "<comment>" && v !~ /^key-[0-9]+$/) { split($0, p, ":"); print p[1] ":" p[2] ": comment=" v }
         s = substr(s, RSTART + RLENGTH)
       }
-    }' "$tmp" | sort -u)"
+    }' | sort -u)"
 # A worktree has no local-information of its own (it is gitignored), so a
 # run there reads the main checkout's, found through the shared git
 # directory; without this the denylist was skipped silently in a worktree.
@@ -86,12 +110,13 @@ if [ ! -s "$deny" ]; then
   main=$(cd "$(git rev-parse --git-common-dir)/.." 2>/dev/null && pwd)
   [ -n "$main" ] && [ -s "$main/local-information/denylist.txt" ] && deny="$main/local-information/denylist.txt"
 fi
-# LC_ALL=C: macOS grep takes minutes over the whole tree with a list of
-# fixed strings in a UTF-8 locale; the words are ASCII, so the C locale
-# matches the same lines in a second.
 if [ -s "$deny" ]; then
+  # Over the tree git's own grep: macOS grep takes minutes with a word list.
   check "site words from local-information/denylist.txt" \
-    "$(LC_ALL=C grep -i -F -f "$deny" "$tmp" | cut -c1-120)"
+    "$(if [ "${1:-}" = "--staged" ]; then grep -i -F -f "$deny" "$tmp"
+       else git grep -n -I -i -F -f "$deny" -- . ':!go.sum'; git ls-files | grep -i -F -f "$deny"; fi | cut -c1-120)"
+else
+  echo "note: no local-information/denylist.txt here: this site's own words were not looked for"
 fi
 [ "$fail" -eq 0 ] && echo "ok: no secrets or site identifiers found"
 exit $fail

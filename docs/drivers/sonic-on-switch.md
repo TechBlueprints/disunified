@@ -170,7 +170,9 @@ sites:
    traffic after STP's first enable, not which address it came from.
 3. **`aclWant` (`acl.go`).** `cutsManagement(d.IPACLs, from, dial)` is fed
    `from = host of ProbeAddr` when `sshFrom` is empty and `ProbeAddr` set;
-   `dial` is `dialAddrs(CurrentAddress())` as now. The controller's replies
+   `dial` is `dialAddrs(CurrentAddress())` as now, and since 2026-12-28 the
+   flow it asks about is the controller's answers (TCP from the probe's port
+   to any high port of the switch), not SSH. The controller's replies
    arrive on the uplink's ingress, so a rule set that would drop them from
    the controller's address to the switch's own is held with the same note.
 

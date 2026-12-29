@@ -85,7 +85,7 @@ func TestL2dDot1XHoldVLAN(t *testing.T) {
 		}
 		return ""
 	}
-	if len(order) != 23 { // the last, "move during the gate", is TestL2dGateDot1XPlacedPort's
+	if len(order) != 24 { // the last, "move during the gate", is TestL2dGateDot1XPlacedPort's
 		t.Fatalf("steps %v", order)
 	}
 
@@ -180,6 +180,10 @@ func TestL2dDot1XHoldVLAN(t *testing.T) {
 	}
 	if s := "credentials no vlan"; !has(s, "ASIC Ethernet8 pvid=4094 members=4094u bp=1") || !strings.Contains(stateOf(s, "row"), `"vlan": "0"`) {
 		t.Errorf("%s: no vlan_id, the port's own VLANs:\n%s", s, show(s))
+	}
+	if s := "credentials, no answer about the vlan"; strings.Count(show(s), `"DEAUTHENTICATE 02:00:00:00:0b:10"`) != 2 ||
+		count(s, "PST VLAN_MEMBER_TABLE") != 0 || stateOf(s, "fdb") != "[]" {
+		t.Errorf("%s: refused and deauthenticated:\n%s", s, show(s))
 	}
 	if s := "credentials, hostapd without vlan parsing"; !strings.Contains(show(s), "cannot read a RADIUS-assigned VLAN") ||
 		!strings.Contains(stateOf(s, "ctrl"), `"DEAUTHENTICATE 02:00:00:00:0b:10"`) || count(s, "PST VLAN_MEMBER_TABLE") != 0 ||

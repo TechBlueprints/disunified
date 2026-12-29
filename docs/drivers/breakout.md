@@ -1,10 +1,12 @@
 # `breakout` -- a split cage as its own UniFi switch
 
-Status: **built 2026-11-14 with `sonic` as the parent; fixture- and
-replay-tested only, never adopted.** The first live adoption is the next
-step (§15). The Arista is the second parent since 2026-11-15 (§7b as
-built): fixture- and replay-tested on captures of its empty test cage
-split, its lane batches run on that cage by hand, never adopted.
+Status: **built 2026-11-14 with `sonic` as the parent, adopted live on the
+DX010 on 2026-11-16** (§16.10). The Arista is the second parent since
+2026-11-15 (§7b as built), adopted live on 2026-11-17 (§0).
+
+**Port numbers:** since 2026-11-25 the cable is port **1** and the lanes are
+ports **2-5**. The sections written before that day say ports 1..4 for the
+lanes and 5 for the cable; read them so.
 The design discussion and the capture that decided it are
 [`docs/breakout-lag.md`](../breakout-lag.md) (§6, the lane switch; §6.6-6.7,
 the controller placing a stub lane switch from our own bridged switch's
@@ -46,7 +48,8 @@ for declared ones. **Since 2026-11-17 the bridge asks for that adoption
 itself** (§16.12): a pending automatic lane switch whose parent is adopted
 is adopted through the controller's API by its exact MAC, so a split cage
 ends as an adopted lane switch with nobody clicking Adopt. A Forget is
-remembered and keeps it pending; `lane_switches: manual` is the old rule.
+followed by another adoption while the cage stays split (§16.12);
+`lane_switches: manual` is the old rule.
 **Adopted live on the DX010's cage 3 on 2026-11-16**:
 §16.10 is the run, what it found (the controller refuses every save of the
 parent over a stale forced lane speed and over a shared address; a Forget
@@ -890,8 +893,8 @@ runner's model of it), and the device's plan removes it once
 
 - `cmd/disunified/main.go`: open a driver when `driver` is set even with
   no `url`/`ssh` (the breakout driver, and `stub` with a file, both have
-  nothing to dial); `devicemodel.Attach(o.name, sw)` after
-  `openAndStart`, `Detach` on exit; `o.ip` from `Addresses[0]` already
+  nothing to dial); `devicemodel.RegisterOpened` after
+  `openAndStart`, `UnregisterOpened` on exit; `o.ip` from `Addresses[0]` already
   covers the child; `-list-drivers` shows it. Nothing here is
   deployment-specific: the container and the on-switch package run the
   same `runConfig` over their own `config.yaml`, and a child is an entry
@@ -1038,7 +1041,7 @@ Record: the logs, both records at each step, the pushes into fixtures
 (scrubbed), §6.6-style answers into this document's "live" section, the
 feature map and support matrix rows.
 
-## 11b. Live verification on the 7160 (when it is plugged in again)
+## 11b. Live verification on the 7160
 
 The same steps as §11 on the Arista's down QSFP test cage
 (`local-information/site.md`) with a breakout DAC to a bonded host, the
@@ -1091,7 +1094,7 @@ entry, its adoption (Clint's) and a far end. The entry, in the container's
 1. **The stored speed follows a forced override** (§6.6.3 of the note:
    50000 sent, 25000 stored on lanes the aggregate push had forced to 25G).
    Not fixed in code: the cause is the controller's own record, and the
-   seed (`unifiapi.SeedPortConfig`) writes VLANs and the admin state only.
+   seed (`unifiapi.Client.Provision`) writes VLANs and the admin state only.
    Seeding a lane's speed would *create* the forced override the quirk
    comes from, and the override's speed keys have never been captured (no
    `port_overrides` record with a speed in `docs/fixtures`). The lane
@@ -1338,7 +1341,7 @@ automatic one for its cage.
 
 | Event | The bridge | The parent's cage | The controller |
 |---|---|---|---|
-| a cage is split (by the module rule, a push, or by hand) | starts a lane switch for it within one watch interval; one interval later, if the parent is adopted, asks the controller to adopt it by its exact MAC (§16.12; not with `lane_switches: manual`, without a controller API, or after a Forget) | fold, unchanged, until the adoption | a pending `USFXG`, adopted within about a minute |
+| a cage is split (by the module rule, a push, or by hand) | starts a lane switch for it within one watch interval; one interval later, if the parent is adopted, asks the controller to adopt it by its exact MAC (§16.12; not with `lane_switches: manual`, or without a controller API) | fold, unchanged, until the adoption | a pending `USFXG`, adopted within about a minute |
 | the controller adopts it (the bridge's request, or the operator's Adopt) | attaches it (`AttachLaneSwitch`) when the adoption handshake completes; removes a Forget's mark | owned: QSFP28 form, the child's MAC and LLDP entry, only mode and admin state applied | placed under the cage; seeded from the lanes; the first push held as for any device |
 | the operator forgets it | detaches it (`DetachLaneSwitch`) when the session falls back to pending, then asks for its adoption again at the watcher's pace (`manual`: does not) | fold again until the re-adoption; the cage's own settings go back on the lanes at the next plan | pending again (same MAC), adopted again within a minute or two; to be rid of it, unplug the breakout (or join the cage): the bridge then retires it (§16.13) |
 | the cage is joined | since 2026-11-18 (§16.13): after four joined reads of the parent over two minutes, stops the child, detaches it, forgets its record by its exact MAC (`api.err.DeviceBusy` retried) and removes its state directory; `manual`, no API, or a declared one: stopped (and an automatic one detached) only. Before: nothing, its collect failed "not split" for good | whole, the parent's | the record gone (automatic); disconnected, placement kept (the others) |
@@ -2206,7 +2209,7 @@ moves the cage between split modes (`sonic` `laneLayout`, `arista-eos`
   switch decides, else a forced 25G left on the cage would undo its 2x50G
   every cycle.
 
-`sonic.lanes.go`'s refusal ("a lane does not split or join its cage") is
+`internal/drivers/sonic/lanes.go`'s refusal ("a lane does not split or join its cage") is
 narrowed to joins.
 
 *The re-split is a breakout* (`breakoutTo`, the parent's own breakout path

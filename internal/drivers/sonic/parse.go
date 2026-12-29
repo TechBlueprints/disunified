@@ -3,6 +3,7 @@ package sonic
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,7 +108,20 @@ func atof(s string) (float64, bool) {
 		return 0, false
 	}
 	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-	return f, err == nil
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false // 0, not what was read: some callers take only the number
+	}
+	return f, true
+}
+
+// dBm is atof for an optic's power, where minus infinity is a reading: no
+// light at all.
+func dBm(s string) float64 {
+	if strings.EqualFold(strings.TrimSpace(s), "-inf") {
+		return math.Inf(-1)
+	}
+	f, _ := atof(s)
+	return f
 }
 
 func isTrue(s string) bool {

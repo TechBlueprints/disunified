@@ -81,8 +81,7 @@ held one across restarts would run into that limit.
 - **Syslog host** (no key): the controller's remote logging host
   into the card's syslog servers, the apc-pdu write
   ([`apc-pdu.md`](apc-pdu.md) §10, shared code in `internal/drivers/apcnmc`).
-  The committed `config.ini` fixture keeps only the four sections the driver
-  first read, so AOS 6.0.1's syslog section has no capture yet: the driver
+  The driver
   reads it from the card at Start, logs it, and writes only keys it found
   there. A card whose section is missing or spelled differently is left
   alone with one log line. **Verified live 2026-10-30**: AOS 6.0.1 spells

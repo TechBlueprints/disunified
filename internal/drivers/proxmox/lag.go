@@ -2,10 +2,17 @@ package proxmox
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/TechBlueprints/disunified/internal/atomicfile"
 	"github.com/TechBlueprints/disunified/internal/devicemodel"
 )
 
@@ -14,7 +21,8 @@ import (
 // Arista driver honours). The node's bond is the LAG: an aggregate over
 // every slave of a bond converts it to 802.3ad (LACP) through the Proxmox
 // API — pvesh, so Proxmox writes and applies its own network config —
-// and removing the aggregate puts the bond back to active-backup. Plain
+// and removing the aggregate puts a bond it converted back to active-backup
+// (never one that was LACP before it came: ownBonds). Plain
 // NICs with no bond are joined into a new bond.
 //
 // UNTESTED LIVE: Clint's switches have no spare LACP-capable ports (his
@@ -105,6 +113,9 @@ func (c *Collector) applyLAG(ctx context.Context, desired []devicemodel.PortDesi
 			c.bondModes[bond] = "IEEE 802.3ad Dynamic link aggregation"
 			c.mu.Unlock()
 			changed++
+			if err := c.recordBond(bond, true); err != nil {
+				return changed, err
+			}
 		default:
 			// Plain NICs: make a bond of them and put it in the bridge in
 			// their place.
@@ -121,8 +132,18 @@ func (c *Collector) applyLAG(ctx context.Context, desired []devicemodel.PortDesi
 				continue
 			}
 			newBond := fmt.Sprintf("bond%d", id-1)
+			// The bond a first try made and could not finish is there already.
+			create := fmt.Sprintf("pvesh create /nodes/%s/network --iface %s", node, newBond)
+			if c.ownsBond(newBond) {
+				create = fmt.Sprintf("pvesh set /nodes/%s/network/%s", node, newBond)
+			}
+			if err := c.runAll(ctx, []string{create + fmt.Sprintf(" --type bond --slaves '%s' --bond_mode 802.3ad --bond_xmit_hash_policy layer2+3 --autostart 1", strings.Join(nics, " "))}); err != nil {
+				return changed, err
+			}
+			if err := c.recordBond(newBond, true); err != nil {
+				return changed, err
+			}
 			cmds := []string{
-				fmt.Sprintf("pvesh create /nodes/%s/network --iface %s --type bond --slaves '%s' --bond_mode 802.3ad --bond_xmit_hash_policy layer2+3 --autostart 1", node, newBond, strings.Join(nics, " ")),
 				fmt.Sprintf("pvesh set /nodes/%s/network/%s --bridge_ports '%s'", node, c.Bridge, strings.Join(replaceMembers(bridgeMembers(uplinks), nics, newBond), " ")),
 				fmt.Sprintf("pvesh set /nodes/%s/network", node),
 			}
@@ -133,7 +154,10 @@ func (c *Collector) applyLAG(ctx context.Context, desired []devicemodel.PortDesi
 		}
 	}
 	// Aggregates removed: an LACP bond whose slaves are no longer
-	// aggregated goes back to active-backup (the bond stays).
+	// aggregated goes back to active-backup (the bond stays) -- if it was
+	// this bridge that made it one. "No aggregate" in a push is also what the
+	// first push of a fresh adoption says, and the owner's own LACP bond is
+	// not the bridge's to take apart.
 	seen := map[string]bool{}
 	idxs := make([]int, 0, len(uplinks))
 	for idx := range uplinks {
@@ -156,6 +180,10 @@ func (c *Collector) applyLAG(ctx context.Context, desired []devicemodel.PortDesi
 		if stillWanted {
 			continue
 		}
+		if !c.ownsBond(bond) {
+			c.warnOnce("lag-own-"+bond, "%s runs LACP and the controller names no aggregate for it: left as it is, because this bridge did not set it up", bond)
+			continue
+		}
 		cmds := []string{
 			fmt.Sprintf("pvesh set /nodes/%s/network/%s --bond_mode active-backup --bond-primary %s", node, bond, u.Ifaces[0]),
 			fmt.Sprintf("pvesh set /nodes/%s/network", node),
@@ -167,8 +195,68 @@ func (c *Collector) applyLAG(ctx context.Context, desired []devicemodel.PortDesi
 		c.bondModes[bond] = "fault-tolerance (active-backup)"
 		c.mu.Unlock()
 		changed++
+		if err := c.recordBond(bond, false); err != nil {
+			return changed, err
+		}
 	}
 	return changed, nil
+}
+
+// bondsFile lists, in the device's state directory, the bonds this bridge made
+// or turned to LACP: the only ones it ever turns back.
+const bondsFile = "proxmox-bonds.json"
+
+func (c *Collector) loadBonds() error {
+	c.ownBonds = map[string]bool{}
+	if c.stateDir == "" {
+		return nil
+	}
+	path := filepath.Join(c.stateDir, bondsFile)
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var names []string
+	if err := json.Unmarshal(b, &names); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	for _, n := range names {
+		c.ownBonds[n] = true
+	}
+	return nil
+}
+
+func (c *Collector) ownsBond(bond string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ownBonds[bond]
+}
+
+func (c *Collector) recordBond(bond string, own bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ownBonds == nil {
+		c.ownBonds = map[string]bool{}
+	}
+	if own {
+		c.ownBonds[bond] = true
+	} else {
+		delete(c.ownBonds, bond)
+	}
+	if c.stateDir == "" {
+		return nil
+	}
+	b, err := json.Marshal(slices.Sorted(maps.Keys(c.ownBonds)))
+	if err == nil {
+		err = atomicfile.Write(filepath.Join(c.stateDir, bondsFile), append(b, '\n'), 0o600)
+	}
+	if err != nil {
+		return fmt.Errorf("proxmox: %s is this bridge's, but the record of it was not written (after a restart it is taken for the owner's): %w", bond, err)
+	}
+	return nil
 }
 
 func isLACP(mode string) bool { return strings.Contains(mode, "802.3ad") }

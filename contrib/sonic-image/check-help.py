@@ -13,10 +13,12 @@ import sys
 helpgo, cap = sys.argv[1], sys.argv[2]
 with_stp = "--stp" in sys.argv[3:]
 src = open(helpgo).read()
-checks = re.findall(r'\{group: "([^"]*)", subs: \[\]string\{([^}]*)\}(, stp: true)?\}', src)
+checks = re.findall(r'\{group: "([^"]*)", subs: \[\]string\{([^}]*)\}(?:, (\w+): true)?\}', src)
+if len(checks) != len(re.findall(r'^\s*\{group:', src, re.M)):
+    sys.exit("%s: not every group in it was understood: read its commandChecks and fix this script" % helpgo)
 missing = 0
-for group, subs, stp in checks:
-    if stp and not with_stp:
+for group, subs, only in checks:
+    if only == "stp" and not with_stp:
         continue
     want = re.findall(r'"([^"]+)"', subs)
     f = os.path.join(cap, "config_" + group.replace(" ", "_") + ".txt")

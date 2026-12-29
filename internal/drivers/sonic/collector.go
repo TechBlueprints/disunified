@@ -131,7 +131,12 @@ type Collector struct {
 	// objects it added (bgp.go); bgp the BGP router the last push asked
 	// for, nil before the first push.
 	managedBGP bgpManaged
-	bgp        *devicemodel.DeviceDesired
+	// bgpPartRan: bgpd was last seen with an object of a file it refused
+	// part of (applyBGP).
+	bgpPartRan bool
+	// unsaved: a batch ran whole but for its config save (saveAgain).
+	unsaved bool
+	bgp     *devicemodel.DeviceDesired
 	// ospf is the OSPF router the last push asked for (ospf.go), nil
 	// before the first push.
 	ospf *devicemodel.DeviceDesired

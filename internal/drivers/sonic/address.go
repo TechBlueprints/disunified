@@ -70,6 +70,26 @@ func (c *Collector) ApplyAddress(ctx context.Context, d devicemodel.AddressDesir
 			break
 		}
 	}
+	if cur.Iface == "" && probe != nil {
+		// On the switch itself a move that was cut short after the old address
+		// went shows here: nothing is dialled, so no lost connection ever sends
+		// the bridge to the new one.
+		c.mu.Lock()
+		pending := c.pendingDial
+		c.mu.Unlock()
+		for _, a := range snap.System.Addresses {
+			if pending == "" || a.IP != pending {
+				continue
+			}
+			c.Log.Printf("sonic address: %s is gone and %s is on %s: finishing the move that was cut short", dial, pending, a.Iface)
+			if err := c.runBatch(ctx, []string{"sudo config save -y"}); err != nil {
+				return false, fmt.Errorf("sonic: finishing the move to %s: %w", pending, err)
+			}
+			c.adoptDial(pending, c.runner())
+			cur, dial = a, pending
+			break
+		}
+	}
 	if cur.Iface == "" {
 		return false, fmt.Errorf("sonic: no interface carries the bridge's own target %s; not changing an address blind", dial)
 	}
@@ -139,7 +159,9 @@ func (c *Collector) ApplyAddress(ctx context.Context, d devicemodel.AddressDesir
 
 	c.Log.Printf("sonic address: %s", strings.Join(first, " ; "))
 	if err := c.runBatch(ctx, first); err != nil {
-		return false, fmt.Errorf("sonic: adding %s on %s: %w", newAddr, cur.Iface, err)
+		// Part of it may have run: a second address and a second default route
+		// left behind would refuse every later attempt.
+		return false, c.undoAddress(ctx, cur.Iface, newAddr, d.Gateway, gwChange, fmt.Errorf("adding %s on %s: %w", newAddr, cur.Iface, err))
 	}
 	// The proof: on the switch itself (transport local), a connection to
 	// the probe address from the new one -- the finish batch then runs
@@ -230,15 +252,22 @@ func moveFinish(iface, oldAddr, newAddr string) []string {
 // undoAddress removes the new address (and the route it brought) through
 // the old runner, and returns why.
 func (c *Collector) undoAddress(ctx context.Context, iface, newAddr, gw string, gwChange bool, why error) error {
-	undo := []string{fmt.Sprintf("sudo config interface ip remove %s %s", iface, newAddr)}
+	remove := fmt.Sprintf("sudo config interface ip remove %s %s", iface, newAddr)
+	c.Log.Printf("sonic address: %v; undoing: %s", why, remove)
+	err := c.runBatch(ctx, []string{remove})
 	if gwChange {
-		undo = append(undo, "sudo config route del prefix 0.0.0.0/0 nexthop "+gw)
+		// A batch of its own: the route may never have been added, and the
+		// address may not be there to remove.
+		del := "sudo config route del prefix 0.0.0.0/0 nexthop " + gw
+		c.Log.Printf("sonic address: undoing: %s", del)
+		if rerr := c.runBatch(ctx, []string{del}); rerr != nil {
+			why = fmt.Errorf("%w (the default route through %s was not removed, or never added: %v)", why, gw, rerr)
+		}
 	}
-	c.Log.Printf("sonic address: %v; undoing: %s", why, strings.Join(undo, " ; "))
-	if err := c.runBatch(ctx, undo); err != nil {
-		return fmt.Errorf("sonic: %v; and removing %s again failed (%v) -- the switch carries both addresses", why, newAddr, err)
+	if err != nil {
+		return fmt.Errorf("sonic: %w; and removing %s again failed (%v) -- the switch may carry both addresses", why, newAddr, err)
 	}
-	return fmt.Errorf("sonic: %v; the new address was removed again and the switch keeps its old one", why)
+	return fmt.Errorf("sonic: %w; the new address was removed again and the switch keeps its old one", why)
 }
 
 // noteAddress records an applied address in the snapshot and state, so the

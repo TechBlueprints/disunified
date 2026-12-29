@@ -216,8 +216,25 @@ func (t *SSH) dial(ctx context.Context) (*ssh.Client, error) {
 		}
 		try := *cfg
 		try.Auth = []ssh.AuthMethod{ssh.PublicKeys(id.signer)}
+		// ClientConfig.Timeout covers only ssh.Dial's own TCP connect: a peer
+		// that accepts and then says nothing is bounded here, by Timeout and
+		// by the caller's context.
+		if t.Timeout > 0 {
+			_ = conn.SetDeadline(time.Now().Add(t.Timeout))
+		}
+		unhook := context.AfterFunc(ctx, func() { conn.Close() })
 		c, chans, reqs, err := ssh.NewClientConn(conn, t.Addr, &try)
+		if !unhook() && err == nil {
+			err = ctx.Err() // the context ended as the handshake did: conn is closed
+		}
+		if err == nil {
+			err = conn.SetDeadline(time.Time{})
+		}
 		if err != nil {
+			if ctx.Err() != nil {
+				conn.Close()
+				return nil, fmt.Errorf("ssh handshake %s@%s: %w", t.User, t.Addr, ctx.Err())
+			}
 			conn.Close()
 			fails = append(fails, fmt.Sprintf("%s: %v", id.name, err))
 			var ke *knownhosts.KeyError
@@ -236,7 +253,9 @@ func (t *SSH) dial(ctx context.Context) (*ssh.Client, error) {
 	return nil, fmt.Errorf("ssh handshake %s@%s: %s", t.User, t.Addr, strings.Join(fails, "; "))
 }
 
-// Run executes command with stdin on the node and returns stdout.
+// Run executes command with stdin on the node and returns stdout. When ctx
+// ends first the connection is dropped with the command: whether it still
+// works is unknown, and the next Run dials afresh.
 func (t *SSH) Run(ctx context.Context, command string, stdin string) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -244,13 +263,31 @@ func (t *SSH) Run(ctx context.Context, command string, stdin string) (string, er
 	if err != nil {
 		return "", err
 	}
-	sess, err := client.NewSession()
-	if err != nil {
-		t.client.Close()
-		t.client = nil
-		return "", fmt.Errorf("ssh session: %w", err)
+	// Opening the session waits for the peer too, so it runs under the same
+	// select as the command.
+	type opened struct {
+		sess *ssh.Session
+		err  error
 	}
-	defer sess.Close()
+	open := make(chan opened, 1)
+	go func() {
+		s, err := client.NewSession()
+		open <- opened{s, err}
+	}()
+	var sess *ssh.Session
+	select {
+	case <-ctx.Done():
+		t.client = nil
+		go client.Close()
+		return "", fmt.Errorf("ssh session: %w", ctx.Err()) // never sent (SessionDropped)
+	case o := <-open:
+		if o.err != nil {
+			t.client = nil
+			client.Close()
+			return "", fmt.Errorf("ssh session: %w", o.err)
+		}
+		sess = o.sess
+	}
 	var stdout, stderr bytes.Buffer
 	sess.Stdin = strings.NewReader(stdin)
 	sess.Stdout, sess.Stderr = &stdout, &stderr
@@ -258,14 +295,29 @@ func (t *SSH) Run(ctx context.Context, command string, stdin string) (string, er
 	go func() { done <- sess.Run(command) }()
 	select {
 	case <-ctx.Done():
-		_ = sess.Signal(ssh.SIGKILL)
+		t.client = nil
+		go dropClient(client, sess)
 		return "", ctx.Err()
 	case err = <-done:
+		sess.Close()
 	}
 	if err != nil {
 		return stdout.String(), fmt.Errorf("%s: %w: %s", firstWords(command, 6), err, failureOutput(stderr.String(), stdout.String()))
 	}
 	return stdout.String(), nil
+}
+
+// dropClient asks the peer to kill the session's command, then closes the
+// connection. The request cannot be sent on a dead connection, so the close
+// does not wait for it past a second.
+func dropClient(c *ssh.Client, sess *ssh.Session) {
+	sent := make(chan struct{})
+	go func() { _ = sess.Signal(ssh.SIGKILL); close(sent) }()
+	select {
+	case <-sent:
+	case <-time.After(time.Second):
+	}
+	c.Close()
 }
 
 // failureOutput is what a failed command said: its stderr (head-truncated)

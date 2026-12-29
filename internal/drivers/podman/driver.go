@@ -32,7 +32,7 @@ func init() { devicemodel.RegisterDriver(Driver{}) }
 func (Driver) Name() string { return "podman" }
 
 func (Driver) Describe() string {
-	return "Podman host over SSH (root@host, key auth); container network endpoints are ports, NICs the uplinks; read-only"
+	return "Podman host over SSH (root@host, key auth); container network endpoints are ports, NICs the uplinks; writes the host's address and the client Block"
 }
 
 // Open builds the SSH runner and the collector; Start then runs the

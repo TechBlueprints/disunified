@@ -10,8 +10,8 @@ with its containers under it.
 
 Verified on Podman 5.8.2 / AlmaLinux 10.2, rootful, netavark, on a host that
 is a QEMU guest of a Proxmox node (2026-09-27). No port control; the writes
-are the host's address (§7) and UniFi's client Block (§9, built 2026-11-17,
-not yet loaded on a host).
+are the host's address (§7) and UniFi's client Block (§9, built and
+loaded live 2026-11-17).
 
 ## 0. Requirements, and what has not been tried
 

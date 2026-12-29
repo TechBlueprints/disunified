@@ -3,7 +3,7 @@
 What "Parent Device", "Connected To" and the topology map are built from, and
 therefore what a bridged device must send — and must *be* — to get a parent.
 Learned the hard way twice: the Arista (2026-09-20) and the APC UPS
-(2026-09-26). Everything below was verified on Network 10.6.106.
+(2026-09-26). Everything below was verified on Network 10.6.106 and has held through 11.0.104.
 
 ## 1. Two separate mechanisms
 

@@ -2,6 +2,7 @@ package sonic
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -244,8 +245,9 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 	for k, v := range c.auto.join {
 		autoJoin[k] = v
 	}
+	sim := st.clone() // under the lock: other steps note what they wrote in it
 	c.mu.Unlock()
-	pl := &plan{hold: hold, anchor: anchor, laneModes: laneModes, heldRec: heldRec, optHold: c.Dot1XHoldVLAN, dot1xVLANs: map[string]heldVLANs{}, sim: st.clone(), ports: map[int]devicemodel.Port{}, native: c.NativeVLAN, site: site, routed: routed, mtuScopes: scopes, changed: map[int]bool{}, own: map[int]bool{}, controllerOnly: controllerOnly, owned: map[int]bool{}, layout: map[int]bool{}, autoSplit: autoSplit, autoJoin: autoJoin}
+	pl := &plan{hold: hold, anchor: anchor, laneModes: laneModes, heldRec: heldRec, optHold: c.Dot1XHoldVLAN, dot1xVLANs: map[string]heldVLANs{}, sim: sim, ports: map[int]devicemodel.Port{}, native: c.NativeVLAN, site: site, routed: routed, mtuScopes: scopes, changed: map[int]bool{}, own: map[int]bool{}, controllerOnly: controllerOnly, owned: map[int]bool{}, layout: map[int]bool{}, autoSplit: autoSplit, autoJoin: autoJoin}
 	if pushed != nil {
 		// As EnsureVLANs would leave it: the list (the native stand-in
 		// out) and every VLAN in it on the switch -- in the plan's copy.
@@ -1492,6 +1494,17 @@ func (c *Collector) ApplyPorts(ctx context.Context, desired []devicemodel.PortDe
 	if err != nil {
 		return n, err
 	}
+	// Each step below runs whether or not the one before it was refused
+	// (ApplyDevice says why).
+	var errs []error
+	later := func(f func(context.Context) (int, error)) {
+		if len(errs) > 0 && (ctx.Err() != nil || lostSwitch(errs[len(errs)-1])) {
+			return
+		}
+		if _, err := f(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	// The ports' STP and loop-protection settings go to disunified-l2d
 	// after the ports themselves (an aggregate the batch made is its
 	// bridge port now).
@@ -1503,25 +1516,20 @@ func (c *Collector) ApplyPorts(ctx context.Context, desired []devicemodel.PortDe
 		if !st.psample && stormUnicastAsked(desired) {
 			c.warnOnce("storm unicast", "unknown-unicast storm control is applied, but this image cannot detect an unknown-unicast storm: it has no linux-bcm-genl (the image kit's sonic-buildimage 0014), so the SAI cannot sample a port; anomaly 4 is not reported (docs/drivers/sonic.md §11.24)")
 		}
-		if _, err := c.applyL2(ctx); err != nil {
-			return n, err
-		}
+		later(c.applyL2)
 	}
 	// The ACL tables bind to every port and PortChannel: a breakout or an
 	// aggregate this batch made changes that list (acl.go).
-	if _, err := c.applyACL(ctx); err != nil {
-		return n, err
-	}
+	later(c.applyACL)
 	// The reserved groups' static members follow VLAN membership, which the
 	// batch may have changed (igmp.go).
-	if _, err := c.applyIGMP(ctx); err != nil {
-		return n, err
-	}
+	later(c.applyIGMP)
 	// A routed port's address waits until the port is in no VLAN, which
 	// this batch may just have made it (l3.go): the device-wide apply ran
 	// before it.
-	if _, err := c.applyL3(ctx); err != nil {
-		return n, err
+	later(c.applyL3)
+	if len(errs) > 0 {
+		return n, errors.Join(errs...)
 	}
 	// Last, a VLAN no push names any more, now that the ports, the IGMP
 	// rows and a routed network's address have left it (vlan_prune.go).
@@ -1802,7 +1810,20 @@ func (c *Collector) SwitchesJumbo() bool { return true }
 const batchCommand = "bash -s"
 
 func (c *Collector) runBatch(ctx context.Context, cmds []string) error {
+	saves := len(cmds) > 0 && cmds[len(cmds)-1] == saveCommand
+	if saves {
+		cmds = append(slices.Clone(cmds[:len(cmds)-1]), "echo "+batchSaving, saveCommand)
+	}
 	out, err := c.run(ctx, batchCommand, "set -e\n"+strings.Join(cmds, "\n")+"\necho "+batchDone+"\n")
+	if saves {
+		c.mu.Lock()
+		if err == nil {
+			c.unsaved = false
+		} else if strings.Contains(out, batchSaving) {
+			c.unsaved = true
+		}
+		c.mu.Unlock()
+	}
 	if err != nil {
 		return err
 	}
@@ -1818,3 +1839,26 @@ func (c *Collector) runBatch(ctx context.Context, cmds []string) error {
 // in the RIF wait took an L3 batch's address removals and its save). A
 // batch whose output lacks the marker did not run to the end.
 const batchDone = "disunified-batch-done"
+
+// batchSaving is echoed before a batch's save: with it in a failed batch's
+// output, everything ran but the save. The next plan then finds the switch as
+// it should be and writes nothing, so saveAgain repeats the save, or the next
+// reboot would bring the old configuration back.
+const (
+	batchSaving = "disunified-batch-saving"
+	saveCommand = "sudo config save -y"
+)
+
+func (c *Collector) saveAgain(ctx context.Context) (int, error) {
+	c.mu.Lock()
+	unsaved := c.unsaved
+	c.mu.Unlock()
+	if !unsaved {
+		return 0, nil
+	}
+	c.Log.Printf("sonic: the last change runs but was not saved; saving again")
+	if err := c.runBatch(ctx, []string{saveCommand}); err != nil {
+		return 0, fmt.Errorf("sonic: saving the running configuration: %w", err)
+	}
+	return 0, nil
+}

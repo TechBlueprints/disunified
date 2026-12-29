@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/TechBlueprints/disunified/internal/device"
 	"github.com/TechBlueprints/disunified/internal/devicemodel"
@@ -34,6 +35,9 @@ import (
 	"github.com/TechBlueprints/disunified/internal/unificfg"
 	"github.com/jamesbraid/unifi-emu/inform"
 )
+
+// maxReply is the longest inform reply read.
+const maxReply = 16 << 20
 
 // State is the device-side view of the adoption lifecycle.
 type State int
@@ -242,6 +246,7 @@ type Loop struct {
 	// follows it only when it changes.
 	driverAddr    string
 	warnedVersion string
+	oddWords      map[string]string // what -> the value oneWord last refused
 	// stormRateNoted holds the port:bcast/mcast/ucast combinations whose
 	// Rate-mode storm control has been logged as not applicable, so the
 	// note is written once per setting, not once per cycle.
@@ -501,7 +506,12 @@ func (l *Loop) informOnce(ctx context.Context) {
 		return
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
+	// A push is some tens of KB; the reply is plain HTTP and nothing vouches
+	// for it before it is decrypted, so its size is bounded first.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+	if err == nil && len(raw) > maxReply {
+		err = fmt.Errorf("longer than %d bytes", maxReply)
+	}
 	if err != nil {
 		l.cfg.Logger.Printf("[%s] read reply: %v", l.desc.MAC, err)
 		return
@@ -533,10 +543,21 @@ func (l *Loop) informOnce(ctx context.Context) {
 	}
 
 	if payload == nil {
-		dec, err := inform.Decode(raw, key)
+		// The key vouches for a reply only if the reply was sealed with it:
+		// the decoder takes a packet that says it is not encrypted as it
+		// stands, and anyone on the way could send that.
+		err := checkSealed(raw, wasAdopted, wasGCM)
+		keep := raw // what of a reply that is no use goes into the record
+		if err != nil && len(raw) > informHeader {
+			keep = raw[:informHeader] // the rest is readable, a key in it too
+		}
+		var dec *inform.Packet
+		if err == nil {
+			dec, err = inform.Decode(raw, key)
+		}
 		if err != nil {
 			rec.Error = "decode: " + err.Error()
-			rec.RawBodyHex = fmt.Sprintf("%x", raw)
+			rec.RawBodyHex = fmt.Sprintf("%x", keep)
 			l.cfg.Logger.Printf("[%s] decode reply: %v", l.desc.MAC, err)
 			l.record(rec)
 			return
@@ -575,6 +596,7 @@ func (l *Loop) informOnce(ctx context.Context) {
 			// adoption; the next adoption's first push is held as a first
 			// push again.
 			l.everApplied, l.heldVersion = false, ""
+			l.everOutletApplied, l.heldOutletVersion = false, ""
 			// The config the fresh ports were measured against went with
 			// the adoption; that hold covers every port.
 			if len(l.freshPorts) > 0 {
@@ -615,6 +637,8 @@ func (l *Loop) informOnce(ctx context.Context) {
 			lines = append(lines, l.noteUnhandled(now, "_type", e.Text, payload))
 		case inform.EffectDecodeError:
 			lines = append(lines, fmt.Sprintf("undecodable reply payload: %s", e.Text))
+		case device.EffectPersist:
+			lines = append(lines, fmt.Sprintf("WARNING: the state file could not be written (tried again with the next reply; a restart before that uses the old one): %s", e.Text))
 		case device.EffectSystemCfg:
 			lines = append(lines, fmt.Sprintf("system_cfg received, cfgversion %s, pending apply", e.Text))
 		case device.EffectLocate:
@@ -809,7 +833,7 @@ func (l *Loop) reconcile(ctx context.Context) {
 			l.cfg.Logger.Printf("[%s] reconcile system_cfg %s: %v", l.desc.MAC, ver, err)
 			return
 		}
-		l.everOutletApplied = true
+		l.everOutletApplied = l.everOutletApplied || len(outlets) > 0
 		if changed > 0 || !l.reconciledOnce {
 			l.cfg.Logger.Printf("[%s] reconciled system_cfg %s: %d of %d outlets changed", l.desc.MAC, ver, changed, len(outlets))
 		}
@@ -1081,8 +1105,8 @@ func (l *Loop) desiredDevice(text string) devicemodel.DeviceDesired {
 	cfg := unificfg.Parse(text)
 	d := devicemodel.DeviceDesired{
 		STPSet: cfg.STP.Set, STPEnabled: cfg.STP.Enabled, STPMode: cfg.STP.Version, STPPriority: cfg.STP.Priority,
-		ManageNTP: l.cfg.ControlNTP, NTPServers: cfg.NTPServers,
-		ManageSyslog: l.cfg.ControlSyslog, SyslogHosts: cfg.SyslogHosts,
+		ManageNTP: l.cfg.ControlNTP, NTPServers: l.oneWord("NTP server", cfg.NTPServers),
+		ManageSyslog: l.cfg.ControlSyslog, SyslogHosts: l.oneWord("syslog host", cfg.SyslogHosts),
 		DHCPSnooping: cfg.DHCPSnoop,
 		DHCPGuards:   desiredGuards(cfg),
 		Timezone:     cfg.Timezone,
@@ -1117,7 +1141,11 @@ func (l *Loop) desiredDevice(text string) devicemodel.DeviceDesired {
 		// push without the block is SNMP off: no community on the device.
 		d.SNMPSet = true
 		if cfg.SNMP != nil && cfg.SNMP.Enabled && strings.HasPrefix(cfg.SNMP.Version, "1") {
-			d.SNMPCommunity = cfg.SNMP.Community
+			if c := l.oneWord("SNMP community", []string{cfg.SNMP.Community}); len(c) == 1 {
+				d.SNMPCommunity = c[0]
+			} else {
+				d.SNMPSet = false // the device's own stays: this is not "SNMP off"
+			}
 		}
 	}
 	if l.cfg.ControlIGMP && len(cfg.IGMPSnooping) > 0 {
@@ -1291,6 +1319,28 @@ func (l *Loop) setDHCPPending(pending bool) {
 	}
 }
 
+// oneWord leaves out the values that are not one plain word: they end up in a
+// device's own command lines and config files, where a blank, a quote or a
+// line break would end the value and begin something else. The value itself is
+// not logged: a community is a credential.
+func (l *Loop) oneWord(what string, values []string) []string {
+	var out []string
+	for _, v := range values {
+		if v != "" && !strings.HasPrefix(v, "!") && !strings.ContainsFunc(v, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || r == '"' || r == '\''
+		}) {
+			out = append(out, v)
+		} else if v != "" && l.oddWords[what] != v {
+			if l.oddWords == nil {
+				l.oddWords = map[string]string{}
+			}
+			l.oddWords[what] = v
+			l.cfg.Logger.Printf("[%s] the pushed %s has a blank, a quote or a control character in it: not applied", l.desc.MAC, what)
+		}
+	}
+	return out
+}
+
 // applySyslog hands the controller's remote syslog host to a driver that can
 // set it on a device without port control. Remote logging switched off in
 // UniFi arrives as no host at all. Errors are reported, not fatal.
@@ -1298,7 +1348,7 @@ func (l *Loop) applySyslog(ctx context.Context, text string) {
 	if l.cfg.SyslogController == nil {
 		return
 	}
-	hosts := unificfg.Parse(text).SyslogHosts
+	hosts := l.oneWord("syslog host", unificfg.Parse(text).SyslogHosts)
 	changed, err := l.cfg.SyslogController.ApplySyslog(ctx, hosts)
 	if err != nil {
 		l.cfg.Logger.Printf("[%s] apply syslog host: %v", l.desc.MAC, err)
@@ -1382,22 +1432,60 @@ func addressIntent(prev, text string) (d devicemodel.AddressDesired, reason stri
 	if a.IP == "" || a.Netmask == "" {
 		return d, "static without an address and mask; ignored", false
 	}
-	return devicemodel.AddressDesired{IP: a.IP, PrefixLen: prefixLenOf(a.Netmask), Gateway: a.Gateway, DNS: a.DNS}, "", true
-}
-
-// prefixLenOf turns a dotted mask into a prefix length.
-func prefixLenOf(mask string) int {
-	n := 0
-	for _, part := range strings.Split(mask, ".") {
-		v, err := strconv.Atoi(part)
-		if err != nil {
-			return 0
-		}
-		for ; v > 0; v >>= 1 {
-			n += v & 1
+	bits, ok := prefixLenOf(a.Netmask)
+	if !ok {
+		return d, fmt.Sprintf("static with a netmask that is none (%q); ignored", a.Netmask), false
+	}
+	// These end up on command lines: only addresses go on.
+	if net.ParseIP(a.IP) == nil || (a.Gateway != "" && net.ParseIP(a.Gateway) == nil) {
+		return d, fmt.Sprintf("static with an address or gateway that is none (%q, %q); ignored", a.IP, a.Gateway), false
+	}
+	var dns []string
+	for _, s := range a.DNS {
+		if net.ParseIP(s) != nil {
+			dns = append(dns, s)
 		}
 	}
-	return n
+	return devicemodel.AddressDesired{IP: a.IP, PrefixLen: bits, Gateway: a.Gateway, DNS: dns}, "", true
+}
+
+// prefixLenOf turns a dotted mask into a prefix length; false for text that
+// is no netmask, or one that is not contiguous.
+func prefixLenOf(mask string) (int, bool) {
+	ip := net.ParseIP(mask).To4()
+	if ip == nil {
+		return 0, false
+	}
+	ones, bits := net.IPMask(ip).Size()
+	return ones, bits == 32 && ones > 0
+}
+
+// Flag bits of an inform packet's header (bytes 14-15, big-endian;
+// unifi-emu's PROTOCOL.md), and the header's length.
+const (
+	informHeader    = 40
+	informEncrypted = 1 << 0
+	informGCM       = 1 << 3
+)
+
+// checkSealed refuses a reply that does not claim the protection the
+// session is owed: an adopted device's replies are encrypted, and once it
+// informs with AES-GCM they are GCM (which also authenticates them). Read
+// from the live controller on 2026-12-28 (Network 11.0.104): every reply to
+// a GCM inform carried flags 0x0009, these two bits. Before the adoption the
+// key is the public default one and proves nothing either way.
+func checkSealed(raw []byte, adopted, gcm bool) error {
+	if !adopted || len(raw) < 16 {
+		return nil // the decoder rejects a short packet
+	}
+	flags := int(raw[14])<<8 | int(raw[15])
+	if flags&informEncrypted == 0 {
+		return fmt.Errorf("REFUSED: not encrypted (flags %#04x); an adopted device's controller always encrypts, so something else answered", flags)
+	}
+	if gcm && flags&informGCM == 0 {
+		return fmt.Errorf("REFUSED: not AES-GCM (flags %#04x) although the session is; something else may have answered", flags)
+	}
+	return nil
 }
 
 // ensureVLANs creates the site's VLANs on the switch before ports reference
@@ -1493,7 +1581,9 @@ func (l *Loop) applyPending(ctx context.Context) bool {
 		}
 		l.applyFailures = 0
 		l.everApplied = true
-		l.everOutletApplied = true
+		// A push that names no outlet says nothing about them: the first
+		// one that does is still the first.
+		l.everOutletApplied = l.everOutletApplied || len(outlets) > 0
 		l.cfg.Logger.Printf("[%s] applied system_cfg %s to the device: %d of %d outlets changed", l.desc.MAC, ver, changed, len(outlets))
 		if err := l.session.MarkApplied(ver); err != nil {
 			l.cfg.Logger.Printf("[%s] persist state: %v", l.desc.MAC, err)
@@ -1746,11 +1836,19 @@ func (l *Loop) collect(ctx context.Context) {
 		l.collectFailures = 0
 		l.staleSilenced = false
 	}
-	if snap.System.GatewayMAC == "" && l.cfg.GatewayIP != "" {
-		snap.System.GatewayMAC = snap.System.ARP[l.cfg.GatewayIP]
+	// The device's own default gateway when its driver reads one, else the
+	// controller's address (the same host on a UniFi console).
+	gateway := l.cfg.GatewayIP
+	if net.ParseIP(snap.System.Gateway) != nil {
+		gateway = snap.System.Gateway
+	}
+	if snap.System.GatewayMAC == "" && gateway != "" {
+		own := *snap // the driver keeps the one it returned
+		own.System.GatewayMAC = snap.System.ARP[gateway]
+		snap = &own
 	}
 	snap = l.learn.apply(l.withChildren(snap))
-	l.session.SetGatewayIP(l.cfg.GatewayIP)
+	l.session.SetGatewayIP(gateway)
 	l.session.SetSnapshot(snap)
 	// Follow the driver's address only when it moved since start-up (or
 	// since it last moved): the address the device is reported at may have

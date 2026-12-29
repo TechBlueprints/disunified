@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -454,6 +455,7 @@ func (pl *plan) breakoutTo(d devicemodel.PortDesired, idx, speed int, target brk
 	// Meanwhile an image with sonic-swss 0006 releases any VLAN it still
 	// holds to the default instance (none once l2d has mapped them) and
 	// makes the holding instance again on the way back.
+	at := len(pl.ops)
 	holdOut := pl.sim.l2.Hold != nil && pl.sim.l2.Hold.Running == "enabled"
 	if holdOut {
 		write(d.Index, holdOutCommand, nil)
@@ -475,6 +477,26 @@ func (pl *plan) breakoutTo(d devicemodel.PortDesired, idx, speed int, target brk
 	}
 	for _, h := range shaped.scheds {
 		write(d.Index, "sonic-db-cli CONFIG_DB del "+sshrun.ShellQuote("SCHEDULER|"+h.name), nil)
+	}
+	// Everything above belongs to every port, not to this cage. Where the
+	// breakout is refused, or a wait before it runs out, set -e ends the batch
+	// there: the shell's exit trap then puts the rows back, or the other ports
+	// would lose their MAC filter and their limit at the next start.
+	var back []string
+	if holdOut {
+		back = append(back, holdBackCommand)
+	}
+	for _, h := range held {
+		back = append(back, "sonic-db-cli CONFIG_DB hset "+sshrun.ShellQuote(h.key)+" learn_mode "+h.mode)
+	}
+	for _, h := range shaped.scheds {
+		back = append(back, schedulerSet(h.name, h.pir))
+	}
+	for _, h := range shaped.ports {
+		back = append(back, "sonic-db-cli CONFIG_DB hset "+sshrun.ShellQuote("PORT_QOS_MAP|"+h.lane)+" scheduler "+h.sched)
+	}
+	if len(back) > 0 {
+		pl.ops = slices.Insert(pl.ops, at, op{cmd: putBackTrap(back), idx: d.Index})
 	}
 	// An isolated port's bridge port cannot be removed (§11.38).
 	pl.isolationLeave(d.Index, pl.sim.cagePorts(idx), write)
@@ -504,8 +526,18 @@ func (pl *plan) breakoutTo(d devicemodel.PortDesired, idx, speed int, target brk
 		}
 		write(d.Index, "sonic-db-cli CONFIG_DB hset "+sshrun.ShellQuote("PORT_QOS_MAP|"+h.lane)+" scheduler "+h.sched, nil)
 	}
+	if len(back) > 0 {
+		pl.ops = append(pl.ops, op{cmd: putBackDone, idx: d.Index})
+	}
 	return true
 }
+
+// putBackTrap runs cmds when the batch's shell ends before putBackDone.
+func putBackTrap(cmds []string) string {
+	return "trap " + sshrun.ShellQuote("set +e; sudo "+strings.Join(cmds, " >/dev/null 2>&1; sudo ")+" >/dev/null 2>&1") + " EXIT"
+}
+
+const putBackDone = "trap - EXIT"
 
 // lanesRun: the cage's current lanes all run speed by STATE_DB's
 // supported_speeds (known only once the SAI has answered for them: not

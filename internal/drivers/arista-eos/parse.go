@@ -3,7 +3,9 @@ package aristaeos
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -250,7 +252,9 @@ func portsFromInterfaces(si showInterfaces, media map[string]devicemodel.Media, 
 	}
 	slots := map[int]*slotAcc{}
 
-	for name, ifc := range si.Interfaces {
+	// In order: a cage takes its name and its speed from its first lane.
+	for _, name := range slices.Sorted(maps.Keys(si.Interfaces)) {
+		ifc := si.Interfaces[name]
 		slot, lane, ok := key(name)
 		if !ok {
 			continue // Management1, Port-ChannelN, VlanN, ...

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -280,6 +281,17 @@ func (c *Collector) applyBGP(ctx context.Context) (int, error) {
 		}
 		return 0, nil
 	}
+	// A file FRR took in part is loaded again once what it took is gone.
+	if m.Failed != "" && st.frrKnown {
+		runs := slices.ContainsFunc(m.Objects, func(o string) bool { return st.frrBGP[o] })
+		c.mu.Lock()
+		lost := c.bgpPartRan && !runs
+		c.bgpPartRan = runs
+		c.mu.Unlock()
+		if lost {
+			m.Failed = ""
+		}
+	}
 	pl := planBGP(st, *d, m)
 	for _, n := range pl.notes {
 		c.warnOnce("bgp: "+n, "sonic: BGP: %s", n)
@@ -293,19 +305,20 @@ func (c *Collector) applyBGP(ctx context.Context) (int, error) {
 	c.Log.Printf("sonic apply BGP: %s", pl.logged)
 	out, err := c.run(ctx, bgpCommand, pl.script)
 	if err != nil {
-		// vtysh applies what it can and fails on the rest: the record keeps
-		// the file so a reconcile does not load it again every cycle.
+		// vtysh applies what it can and fails on the rest, naming the lines:
+		// the record then keeps the file so a reconcile does not load it again
+		// every cycle. Any other end (a lost session, a bgp container that is
+		// starting) says nothing about the file, and the next cycle tries again.
 		var at []string
 		for _, mm := range vtyshLineRe.FindAllStringSubmatch(out+" "+err.Error(), -1) {
 			at = append(at, mm[1])
 		}
+		if len(at) == 0 || lostSwitch(err) {
+			return 0, fmt.Errorf("sonic apply BGP: %w", err)
+		}
 		pl.managed.Failed = pl.managed.Sum
 		c.keepBGP(pl.managed)
-		where := ""
-		if len(at) > 0 {
-			where = " at line " + strings.Join(at, ", ")
-		}
-		c.Log.Printf("sonic: BGP: FRR refused part of the controller's file%s; the rest is loaded, the file is not loaded again until it changes", where)
+		c.Log.Printf("sonic: BGP: FRR refused part of the controller's file at line %s; the rest is loaded, the file is not loaded again until it changes or the bgp container restarts", strings.Join(at, ", "))
 		return 1, nil
 	}
 	c.mu.Lock()

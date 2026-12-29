@@ -425,4 +425,45 @@ step("restart, no longer controlled")
 g = l2d.Dot1xGuard(l2)
 g.sync({"dot1x": {}})
 state("row", STORE["STATE_DB"].get(l2d.DOT1X_TABLE + "|Ethernet120"))
+
+
+def admitted(what):
+    state(what, [STORE["STATE_DB"].get(l2d.DOT1X_TABLE + "|Ethernet120", {}).get("authorized", ""),
+                 [r for r in CHAINS.get(l2d.DOT1X_CHAIN) or [] if r[-1] == "RETURN" and "888e" not in " ".join(r).lower()]])
+
+
+def fresh():
+    g = l2d.Dot1xGuard(l2)
+    g.sync(CONF)
+    pump(g)
+    HOSTAPDS["Ethernet120"][1].send(connected)
+    pump(g)
+    return g
+
+
+# A host that is in goes when its port is set to Always Unauthorized, and is
+# not back when the port authenticates again.
+step("always unauthorized")
+g = fresh()
+admitted("before")
+CONF["dot1x"]["ports"]["Ethernet120"] = "force_unauthorized"
+g.sync(CONF)
+admitted("after")
+CONF["dot1x"]["ports"]["Ethernet120"] = "auto"
+g.last_start.clear()
+g.sync(CONF)
+pump(g)
+admitted("authenticating again")
+
+# The settings change: the new authenticator knows nobody, so the host goes
+# and is asked again.
+step("authenticator replaced")
+HOSTAPDS["Ethernet120"][1].send(connected)
+pump(g)
+admitted("before")
+CONF["dot1x"]["servers"][0]["port"] = 1645
+g.last_start.clear()
+g.sync(CONF)
+pump(g)
+admitted("after")
 shutil.rmtree(TMP, ignore_errors=True)

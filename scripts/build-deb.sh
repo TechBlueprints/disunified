@@ -33,13 +33,17 @@ if [ -z "${VERSION:-}" ]; then
     else
         VERSION="0.0.0+$stamp"
     fi
+    # Not the commit it names: say so in the version the package reports.
+    [ -z "$(git status --porcelain --untracked-files=no)" ] || VERSION="$VERSION+dirty"
 fi
 version=${VERSION#v}
 case "$version" in
 *-*) version=$(printf '%s' "$version" | sed 's/-/~/') ;;   # a prerelease sorts below its release
 esac
 
-name="disunified_${version}_${arch}"
+# GitHub renames a release file with a ~ in it, and SHA256SUMS then names
+# another one: the file says -rc1, the package inside ~rc1.
+name="disunified_$(printf '%s' "$version" | tr '~' '-')_${arch}"
 stage="$root/dist/deb/$name"
 rm -rf "$stage"
 mkdir -p "$stage/DEBIAN" "$stage/usr/sbin" "$stage/usr/lib/systemd/system" "$stage/usr/share/doc/disunified"

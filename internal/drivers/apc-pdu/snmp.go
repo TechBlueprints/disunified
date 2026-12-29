@@ -3,13 +3,13 @@ package apcpdu
 import (
 	"context"
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gosnmp/gosnmp"
-	"github.com/jlaffaye/ftp"
+
+	"github.com/TechBlueprints/disunified/internal/drivers/apcnmc"
 )
 
 // Runner is the driver's single transport seam: everything that touches the
@@ -45,6 +45,8 @@ type SNMP struct {
 
 	Timeout time.Duration
 	Retries int
+
+	port uint16 // 0 = 161 (tests)
 }
 
 // NewSNMP builds a live runner with the card's defaults.
@@ -54,9 +56,13 @@ func NewSNMP(host string) *SNMP {
 }
 
 func (s *SNMP) client(community string) *gosnmp.GoSNMP {
+	port := s.port
+	if port == 0 {
+		port = 161
+	}
 	return &gosnmp.GoSNMP{
 		Target:    s.Host,
-		Port:      161,
+		Port:      port,
 		Community: community,
 		// SNMPv1 only. This card generation answers v2c too, but v1 is what
 		// its access-control table is expressed in and what the outlet OIDs
@@ -91,11 +97,20 @@ func (s *SNMP) SetInt(ctx context.Context, oid string, v int) error {
 	}
 	g := s.client(s.WriteCommunity)
 	g.Context = ctx
+	once := v == outletCmdReboot && strings.HasPrefix(oid, oidOutletCtlCmd+".")
+	if once {
+		// On and off may be repeated when no answer comes; a reboot may not:
+		// the card would have done it, and the second one drops the load again.
+		g.Retries = 0
+	}
 	if err := g.Connect(); err != nil {
 		return fmt.Errorf("snmp connect %s: %w", s.Host, err)
 	}
 	defer g.Conn.Close()
 	res, err := g.Set([]gosnmp.SnmpPDU{{Name: oid, Type: gosnmp.Integer, Value: v}})
+	if err != nil && once {
+		return fmt.Errorf("snmp set %s=%d (power cycle): %w; the card may have done it all the same, so it is not sent again", oid, v, err)
+	}
 	if err != nil {
 		// A timeout here is the card's way of refusing a write: with access
 		// type "Write" rather than "Write+" it drops SETs silently, with no
@@ -109,35 +124,11 @@ func (s *SNMP) SetInt(ctx context.Context, oid string, v int) error {
 }
 
 func (s *SNMP) PutConfig(ctx context.Context, body []byte) error {
-	c, err := ftp.Dial(s.Host+":21", ftp.DialWithContext(ctx), ftp.DialWithTimeout(s.Timeout))
-	if err != nil {
-		return fmt.Errorf("ftp dial %s: %w", s.Host, err)
-	}
-	defer func() { _ = c.Quit() }()
-	if err := c.Login(s.User, s.Password); err != nil {
-		return fmt.Errorf("ftp login: %w", err)
-	}
-	if err := c.Stor("config.ini", strings.NewReader(string(body))); err != nil {
-		return fmt.Errorf("ftp store config.ini: %w", err)
-	}
-	return nil
+	return s.ftp().Put(ctx, body)
 }
 
 func (s *SNMP) GetConfig(ctx context.Context) ([]byte, error) {
-	c, err := ftp.Dial(s.Host+":21", ftp.DialWithContext(ctx), ftp.DialWithTimeout(s.Timeout))
-	if err != nil {
-		return nil, fmt.Errorf("ftp dial %s: %w", s.Host, err)
-	}
-	defer func() { _ = c.Quit() }()
-	if err := c.Login(s.User, s.Password); err != nil {
-		return nil, fmt.Errorf("ftp login: %w", err)
-	}
-	r, err := c.Retr("config.ini")
-	if err != nil {
-		return nil, fmt.Errorf("ftp retrieve config.ini: %w", err)
-	}
-	defer r.Close()
-	return io.ReadAll(r)
+	return s.ftp().Get(ctx)
 }
 
 // pduValue renders a PDU the way snmpwalk's text output does, so the live
@@ -195,4 +186,8 @@ func isPrintable(b []byte) bool {
 		}
 	}
 	return true
+}
+
+func (s *SNMP) ftp() apcnmc.FTP {
+	return apcnmc.FTP{Host: s.Host, User: s.User, Password: s.Password, Timeout: s.Timeout}
 }

@@ -44,7 +44,38 @@ type Server struct {
 	mu      sync.Mutex
 	spec    unificfg.NUTServer // what is running; zero = stopped
 	ln      net.Listener
-	clients map[string]int // logged-in client address -> sessions
+	clients map[string]int      // logged-in client address -> sessions
+	conns   map[net.Conn]string // open connections -> peer address
+}
+
+// Limits on what a client that has not logged in (anyone on the LAN) can
+// make the server hold. A NUT command line is a few words; a site has a
+// handful of NUT clients, each with one or two connections.
+const (
+	maxLine     = 1024
+	maxSessions = 128
+	// maxPerHost keeps one host from taking every session, which would lock
+	// out the clients that shut down on this server's word.
+	maxPerHost = 8
+	// idleTimeout: upsmon polls every few seconds; an idle peer is gone.
+	idleTimeout  = 5 * time.Minute
+	writeTimeout = 30 * time.Second
+)
+
+// maxAge is how old a reading may be and still be served. The loop keeps
+// the last good snapshot while the UPS does not answer, and a client that
+// went on reading "on line, charged" from it would not shut down when the
+// power fails. A real upsd says DATA-STALE after 15 s; the bridge polls once
+// per inform (65-80 s), so the limit is a few of those.
+const maxAge = 5 * time.Minute
+
+const errStale = "ERR DATA-STALE\n"
+
+// stale reports that the last reading is too old to act on. Before the
+// first one, ups.status says WAIT instead.
+func (s *Server) stale() bool {
+	snap := s.src()
+	return snap != nil && time.Since(snap.TakenAt) > maxAge
 }
 
 // New builds a stopped server over src.
@@ -52,7 +83,7 @@ func New(src Source, logger *log.Logger) *Server {
 	if logger == nil {
 		logger = log.Default()
 	}
-	return &Server{src: src, logger: logger, clients: map[string]int{}}
+	return &Server{src: src, logger: logger, clients: map[string]int{}, conns: map[net.Conn]string{}}
 }
 
 // ApplyNUT makes the running state match spec: nil or disabled stops the
@@ -80,6 +111,12 @@ func (s *Server) ApplyNUT(spec *unificfg.NUTServer) error {
 	if s.ln != nil {
 		_ = s.ln.Close()
 		s.ln = nil
+		// The open sessions go with it: they were admitted under the login
+		// and name that no longer hold.
+		for c := range s.conns {
+			_ = c.Close()
+		}
+		clear(s.conns)
 		s.logger.Printf("NUT server: stopped (%s on port %d)", s.spec.ID, s.spec.Port)
 		s.spec = unificfg.NUTServer{}
 	}
@@ -130,11 +167,49 @@ func (s *Server) Clients() []string {
 func (s *Server) serve(ln net.Listener, spec unificfg.NUTServer) {
 	for {
 		c, err := ln.Accept()
-		if err != nil {
-			return // closed
+		if errors.Is(err, net.ErrClosed) {
+			return
 		}
-		go s.session(c, spec)
+		if err != nil {
+			// Out of file descriptors, a peer that reset at once: passing.
+			s.logger.Printf("NUT server: accept: %v", err)
+			time.Sleep(time.Second)
+			continue
+		}
+		if !s.admit(ln, c) {
+			_ = c.Close() // the client retries on its next poll
+			continue
+		}
+		go func() {
+			defer s.release(c)
+			s.session(c, spec)
+		}()
 	}
+}
+
+// admit records the connection, unless the listener it came in on has been
+// replaced since or the limits are reached.
+func (s *Server) admit(ln net.Listener, c net.Conn) bool {
+	ip, _, _ := net.SplitHostPort(c.RemoteAddr().String())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	host := 0
+	for _, a := range s.conns {
+		if a == ip {
+			host++
+		}
+	}
+	if s.ln != ln || len(s.conns) >= maxSessions || host >= maxPerHost {
+		return false
+	}
+	s.conns[c] = ip
+	return true
+}
+
+func (s *Server) release(c net.Conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.conns, c)
 }
 
 // session runs one client connection: one command per line, one reply
@@ -153,15 +228,16 @@ func (s *Server) session(c net.Conn, spec unificfg.NUTServer) {
 			s.mu.Unlock()
 		}
 	}()
-	r := bufio.NewReader(c)
+	r := bufio.NewReaderSize(c, maxLine)
 	w := bufio.NewWriter(c)
 	for {
-		_ = c.SetReadDeadline(time.Now().Add(5 * time.Minute)) // upsmon polls every few seconds; an idle peer is gone
-		line, err := r.ReadString('\n')
+		_ = c.SetReadDeadline(time.Now().Add(idleTimeout))
+		line, err := r.ReadSlice('\n') // fails on a line past the buffer: the session ends
 		if err != nil {
 			return
 		}
-		args := fields(strings.TrimRight(line, "\r\n"))
+		args := fields(strings.TrimRight(string(line), "\r\n"))
+		_ = c.SetWriteDeadline(time.Now().Add(writeTimeout))
 		if len(args) == 0 {
 			continue
 		}
@@ -256,6 +332,9 @@ func (s *Server) list(args []string, spec unificfg.NUTServer) string {
 	var b strings.Builder
 	switch what {
 	case "VAR":
+		if s.stale() {
+			return errStale
+		}
 		vars := s.vars()
 		fmt.Fprintf(&b, "BEGIN LIST VAR %s\n", spec.ID)
 		for _, kv := range vars {
@@ -298,6 +377,9 @@ func (s *Server) get(args []string, spec unificfg.NUTServer) string {
 	case "VAR", "TYPE", "DESC":
 		if len(args) != 3 {
 			return "ERR INVALID-ARGUMENT\n"
+		}
+		if s.stale() {
+			return errStale
 		}
 		for _, kv := range s.vars() {
 			if kv[0] == args[2] {

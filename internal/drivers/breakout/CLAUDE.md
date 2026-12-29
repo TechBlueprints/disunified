@@ -4,7 +4,7 @@ Read `internal/drivers/CLAUDE.md` first. Write-up: `docs/drivers/breakout.md`
 (§0 as built, §14 open, §15 the first live adoption, §16 automatic lane
 switches, §16.10 the live run). Built 2026-11-14 with `sonic` as the
 parent; automatic since 2026-11-16 and adopted live that day on the
-DX010's cage 3. The Arista parent is fixture-tested only.
+DX010's cage 3. The Arista parent was adopted live on 2026-11-17.
 
 - **No device, no transport.** The child is a view over its parent's last
   snapshot (`devicemodel.LaneProvider.Lanes`) and a caller into the parent's
@@ -39,9 +39,9 @@ DX010's cage 3. The Arista parent is fixture-tested only.
   apply its old push every cycle and was refused.
 - **The controller side was first proven by the stub**
   (`docs/breakout-lag.md` §6.6): placement by the parent's MAC-table or LLDP
-  entry, the Flex XG profile (port 5 the uplink), the aggregate push. The
+  entry, the Flex XG profile (port 5 the uplink then; the cable is port 1 and the lanes 2-5 since 2026-11-25), the aggregate push. The
   child reports the stub's shapes on purpose (one address on `eth0`, the
-  cable as port 5) -- except the address.
+  cable as the uplink port) -- except the address.
 - **Never the parent's address.** A second adopted device reporting a
   statically addressed device's IP makes the controller refuse every save
   of that device (`api.err.StaticIpAlreadyUsedByDevice`). The lane switch
@@ -106,7 +106,7 @@ DX010's cage 3. The Arista parent is fixture-tested only.
   batch), and its empty slots are `Reserved` (the provision keeps their
   overrides). The controller's stored speed follows a forced override, not
   the inform (§6.6.3).
-- **The cable (port 5) is up while attached**, the cage enabled on the
+- **The cable (port 1) is up while attached**, the cage enabled on the
   parent, lanes with link or not; its link changes are its own drops
   (`Uplink`, counted across collects), never a lane's: summed lane flaps
   could raise a link-flap alert on the uplink (§16.15).

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -81,6 +82,7 @@ type laneReplay struct {
 	fr        *sonic.FixtureRunner
 	buf       *syncBuf
 	unadopted int
+	mu        sync.Mutex // the server handler and step share keys, steps and next
 	keys      []string
 	steps     []replyStep
 	next      int
@@ -122,6 +124,8 @@ func newLaneReplay(t *testing.T, adopted, forgetOnRejected bool, steps []replySt
 	const key = "0123456789abcdef0123456789abcdef"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
+		r.mu.Lock() // step moves r.next on; a refused inform is retried by the transport
+		defer r.mu.Unlock()
 		k := key
 		pkt, err := inform.Decode(body, key)
 		if err != nil {
@@ -177,8 +181,10 @@ func newLaneReplay(t *testing.T, adopted, forgetOnRejected bool, steps []replySt
 
 // step informs once, answered by the next recorded step at its time.
 func (r *laneReplay) step() replyStep {
+	r.mu.Lock()
 	s := r.steps[r.next]
 	r.next++
+	r.mu.Unlock()
 	r.l.now = func() time.Time { return s.At }
 	r.l.informOnce(context.Background())
 	return s

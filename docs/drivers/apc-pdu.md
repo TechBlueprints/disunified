@@ -137,8 +137,11 @@ devices:
       outlets: all             # the default; "off", or "2,5-8"
 ```
 
-`control.outlets` is the power-device equivalent of `control.ports`. It is off
-by default: an outlet carries real load.
+`control.outlets` is the power-device equivalent of `control.ports`. Unset it
+means every outlet; `"off"` or a list narrows it. An outlet carries real
+load, so the first push of a run that would switch one is **held** until the
+PDU and UniFi agree (since 2026-12-28 on the PDU too), and a power cycle
+whose answer was lost is not sent a second time.
 
 ## 6. Outlet indices, and what the controller actually pushes
 

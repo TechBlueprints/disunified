@@ -165,6 +165,7 @@ STP_REPAIR = "/run/disunified-l2d/stp-repair"  # the id an unmap is under way fo
 # removes the RADIUS secrets only once it names a config without 802.1X, so no
 # pass that still has 802.1X looks for them (11.26.17).
 CONF_TAKEN = "/run/disunified-l2d/conf"
+CONF_WAIT = 180  # seconds without any settings after which held VLANs are let go
 RETIRE_SETTLE = 4.0  # seconds after a VLAN went before its id is unmapped
 # The holding instance (sonic-swss 0006 in the image kit, docs/drivers/sonic.md
 # 11.45): while CONFIG_DB STP_EXTERNAL|GLOBAL hold=enabled, orchagent creates
@@ -289,8 +290,16 @@ def log(msg, prio=syslog.LOG_INFO):
     syslog.syslog(prio, msg)
 
 
+RUN_WAIT = 60  # seconds: past it a command hangs, and everything else here would wait with it
+
+
 def run(args, check=False, stdin=None):
-    p = subprocess.run(args, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    try:
+        p = subprocess.run(args, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                           timeout=RUN_WAIT)
+    except subprocess.TimeoutExpired:
+        log("%s: no answer in %d s, ended" % (" ".join(args), RUN_WAIT), syslog.LOG_ERR)
+        return subprocess.CompletedProcess(args, 124, "", "")
     if check and p.returncode != 0:
         log("%s: exit %d: %s" % (" ".join(args), p.returncode, p.stderr.strip()), syslog.LOG_WARNING)
     return p
@@ -340,14 +349,21 @@ def read_conf():
 
 
 def load_conf(raw=None):
+    """The settings in l2.json, or None when it is missing, empty, cut short
+    or no JSON object: that says nothing about what the controller wants, and
+    everything off is the last thing to read into it."""
     if raw is None:
         raw = read_conf()
     try:
         c = json.loads(raw.decode())
-        if not isinstance(c, dict):
-            c = {}
     except ValueError:
-        c = {}
+        return None
+    if not isinstance(c, dict):
+        return None
+    return settings(c)
+
+
+def settings(c):
     stp = c.get("stp") or {}
     guard = c.get("loop_guard") or {}
     lock = c.get("mac_lock") or {}
@@ -1083,6 +1099,13 @@ class L2d(object):
         self.db = DB()
         self.mstp = Mstp()
         self.conf = load_conf()
+        # No settings to work by yet (sync): nothing is started, taken down or
+        # let go of until there are, and conf_bad is since when.
+        self.conf_known = self.conf is not None
+        self.conf_bad = 0.0
+        self.bridge_index = ""  # Bridge's ifindex at the last pass
+        if not self.conf_known:
+            self.conf = settings({})
         self.taken = None  # the digest CONF_TAKEN holds, as this daemon wrote it
         self.taken_failed = False
         self.reload = False
@@ -2562,7 +2585,14 @@ class L2d(object):
         # the config twice for one push: the bridge, then the ports).
         self.reload = False
         raw = read_conf()
-        self.conf = load_conf(raw)
+        conf = load_conf(raw)
+        if conf is not None:
+            if self.conf_bad:
+                self.conf_bad = 0.0
+                log("%s can be read again" % CONF)
+            self.conf, self.conf_known = conf, True
+        elif not self.no_conf():
+            return
         want = self.conf["stp"]["enabled"]
         if want and not self.stp_on:
             self.stp_on = self.stp_up()
@@ -2596,6 +2626,14 @@ class L2d(object):
         elif self.stp_on and not self.mstp.running():
             log("mstpd died: restarting it", syslog.LOG_ERR)
             self.stp_on = self.stp_up()
+        elif not want:
+            # Without spanning tree nothing above looks at Bridge: a new one
+            # is a swss restart all the same, and 802.1X's ports are as
+            # CONFIG_DB has them again.
+            now = rd("%s/%s/ifindex" % (SYS, BRIDGE))
+            if now and self.bridge_index and now != self.bridge_index:
+                self.dot1x.swss_restarted()
+        self.bridge_index = rd("%s/%s/ifindex" % (SYS, BRIDGE)) or self.bridge_index
         if self.stp_on:
             self.sync_stp()
         # Releases first, so the port rows published next say so.
@@ -2613,7 +2651,26 @@ class L2d(object):
             d.sync(self.conf)
         if self.adopt_check and self.stp_on:
             self.adopted_chip()
-        self.take_conf(hashlib.sha256(raw).hexdigest() if raw else "")
+        if conf is not None:
+            self.take_conf(hashlib.sha256(raw).hexdigest())
+
+    def no_conf(self):
+        """l2.json is missing or no JSON. True: carry on with the last good
+        settings. False: this daemon has had none since it started, so it
+        leaves everything as it found it -- mstpd running or not, the VLANs
+        held. Only the hold is let go after CONF_WAIT: the bridge writes the
+        file again when it finds it damaged, and one that is not on the switch
+        cannot reach a switch whose VLANs are held."""
+        now = time.time()
+        if not self.conf_bad:
+            self.conf_bad = now
+            log("%s is missing or damaged: %s until the bridge writes it again" % (
+                CONF, "the last good settings stay" if self.conf_known else "nothing is changed"), syslog.LOG_ERR)
+        if self.conf_known:
+            return True
+        if now - self.conf_bad > CONF_WAIT and self.db.hold_on():
+            self.release_hold("no settings for %d s" % CONF_WAIT)
+        return False
 
     def take_conf(self, digest):
         """This pass is done with the config whose digest is given: say so in
@@ -3217,6 +3274,7 @@ PACKET_OUTGOING = 4
 LEARN_TRAP = "cpu_trap"
 LEARN_HARDWARE = "hardware"
 MACLOCK_LOG_EVERY = 600.0  # seconds between log lines for one port and source
+MACLOCK_LOG_MAX = 10  # lines a minute for one port: a host can make up a new source for every frame
 
 
 def eb_state(name):
@@ -3316,6 +3374,7 @@ class MacLockGuard(object):
         self.last = {}  # netdev -> last source counted
         self.dirty = set()
         self.logged = {}  # (netdev, mac) -> time logged
+        self.minute = {}  # port -> (since, lines logged): may_log
         for k in self.db.keys(self.db.state, MACLOCK_TABLE + "|*"):
             row = self.db.hgetall(self.db.state, k)
             try:
@@ -3452,10 +3511,22 @@ class MacLockGuard(object):
             self.last[n] = src
             self.dirty.add(n)
             now = time.time()
-            if now - self.logged.get((n, src), 0) > MACLOCK_LOG_EVERY:
+            if now - self.logged.get((n, src), 0) > MACLOCK_LOG_EVERY and self.may_log(n, now):
                 self.logged[(n, src)] = now
                 log("MAC locking: %s on %s is not on its list; dropped (%d on this port while it is controlled)" %
                     (src, n, self.drops[n]), syslog.LOG_WARNING)
+
+    def may_log(self, n, now):
+        """Whether port n may log one more source this minute; what is too old
+        to hold a line back is forgotten with each new minute."""
+        since, lines = self.minute.get(n, (0, 0))
+        if now - since >= 60:
+            since, lines = now, 0
+            self.logged = {k: t for k, t in self.logged.items() if now - t <= MACLOCK_LOG_EVERY}
+        self.minute[n] = (since, lines + 1)
+        if lines == MACLOCK_LOG_MAX:
+            log("MAC locking: more unlisted sources on %s; the rest of this minute's are counted only" % n, syslog.LOG_WARNING)
+        return lines < MACLOCK_LOG_MAX
 
     def teardown(self):
         """Secured ports back to their CONFIG_DB learn mode, then the rules go.
@@ -3816,6 +3887,7 @@ class Dot1xGuard(object):
         self.own = ""
         self.started = {}  # interface -> the hostapd config text it was started with
         self.reaped = False  # leftover authenticators looked for (the first sync)
+        self.ask = {}  # port -> hosts a replaced authenticator had let in (attach)
         self.last_start = {}  # interface -> time of the last start
         self.socks = {}  # interface -> event socket (attached)
         self.admitted = {}  # interface -> set of MACs
@@ -4004,8 +4076,10 @@ class Dot1xGuard(object):
         if not self.reaped:  # once per l2d: what an l2d before this one left running
             self.reaped = True
             self.reap({p for p, m in want.items() if m in DOT1X_AUTH_MODES and servers})
-        for port in sorted(set(self.admitted) - set(want)):
-            self.revoke_all(port, "no longer controlled")
+        # ... and so do those of a port that is still controlled but takes no
+        # authentication any more: Always Unauthorized, or no RADIUS server.
+        for port in sorted(set(self.admitted) - self.auth_ports):
+            self.revoke_all(port, "no longer controlled" if port not in want else "the port takes no authentication now")
         self.want = want
         if not self.place_started:  # an l2d killed in the middle of a move
             self.place_started = True
@@ -4757,6 +4831,11 @@ class Dot1xGuard(object):
             return
         if pid:
             self.stop(port)  # its settings changed
+        # The next authenticator knows none of the hosts this one let in, so
+        # nothing would ever take one out again: each must authenticate anew.
+        for mac in sorted(self.admitted.get(port, set()) - self.mab.get(port, set())):
+            self.revoke(port, mac, "its authenticator was replaced")
+            self.ask.setdefault(port, set()).add(mac)
         now = time.time()
         if now - self.last_start.get(port, 0) < DOT1X_RESTART_EVERY:
             return
@@ -4895,6 +4974,11 @@ class Dot1xGuard(object):
                 else:  # the link went while no l2d watched: as a running one does
                     self.ctrl(port, "DEAUTHENTICATE " + mac)
             reply = self.ctrl(port, "STA-NEXT " + mac)
+        # A supplicant that is already in says nothing by itself: hostapd asks
+        # the ones its predecessor had.
+        for mac in sorted(self.ask.pop(port, set()) - have):
+            if up:
+                self.ctrl(port, "NEW_STA " + mac)
         self.adopt_mab(port)
         self.drop_stale(port, self.admitted.get(port, set()))
 
@@ -5020,6 +5104,11 @@ class Dot1xGuard(object):
                 return
             if reply is None:
                 reply = self.ctrl(port, "STA " + mac)
+            if not (reply or "").lower().startswith(mac):
+                # no answer, or FAIL: that is not "no VLAN assigned"
+                self.refuse(port, mac, "the authenticator did not say which VLAN its accept names")
+                self.ctrl(port, "DEAUTHENTICATE " + mac)
+                return
             vid = sta_vlan(reply)
         r, why = self.vlan_result(port, vid)
         if r is None:

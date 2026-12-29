@@ -271,3 +271,11 @@ conf({"Ethernet36": ["02:00:00:00:00:91"]})
 sync()
 m.teardown()
 print("STATE learn_mode %s chains %s" % (STORE["APPL_DB"]["PORT_TABLE:Ethernet36"].get("learn_mode"), sorted(CHAINS)))
+
+print("STEP made-up sources")
+conf({"Ethernet36": ["02:00:00:00:00:91"]})
+sync()
+for i in range(40):
+    feed("Ethernet36", test[:6] + bytes(bytearray([2, 0, 0, 0, 1, i])) + test[12:])
+sync()
+print("STATE row %s" % row())

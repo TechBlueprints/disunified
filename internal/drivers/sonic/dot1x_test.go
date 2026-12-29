@@ -177,7 +177,7 @@ func dot1xOffOrder(s string) error {
 		}
 		return -1
 	}
-	conf := at(func(l string) bool { return strings.HasSuffix(l, `"$t" `+l2ConfPath+` && rm -f "$t"`) })
+	conf := at(func(l string) bool { return strings.Contains(l, " "+l2ConfPath+".new && ") })
 	reload := at(func(l string) bool { return l == "sudo systemctl reload disunified-l2d" })
 	wait := at(confTakenRe.MatchString)
 	rm := at(func(l string) bool { return l == "sudo rm -f "+dot1xSecretPath })

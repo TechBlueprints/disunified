@@ -354,6 +354,14 @@ var contractPayloads = []contractPayload{
 		m, _ := sonicCapturePayload(t, "sonic-202505.1238526-ff3c0c9f6/collect-l2-running.txt", "USWF07D")
 		return m
 	}},
+	{"sonic-farend", false, func(t *testing.T) map[string]any {
+		m, _ := sonicCapturePayload(t, "sonic-igmp-202511.20261116-6c8eb1cf7/collect-farend.txt", "USWF07D")
+		return m
+	}},
+	{"sonic-legs", false, func(t *testing.T) map[string]any {
+		m, _ := sonicCapturePayload(t, "sonic-igmp-202511.20261116-6c8eb1cf7/collect-cage20-legs.txt", "USWF07D")
+		return m
+	}},
 	{"breakout", false, buildBreakoutContractPayload},
 	{"apc-pdu", true, buildPDUContractPayload},
 	{"apc-ups", true, buildUPSContractPayload},

@@ -72,6 +72,14 @@ type Collector struct {
 	stpPorts    map[string]mstpPort // by bridge member
 	warned      map[string]bool
 	tagFailing  map[string]bool // "kind/vmid" whose tag write failed and has not yet succeeded (writeTags)
+
+	// stateDir holds the record of ownBonds (lag.go); "" keeps it in memory.
+	stateDir string
+	ownBonds map[string]bool // bonds this bridge made or turned to LACP
+	// lldpdRetry, ntpRetry: the file was written but the daemon did not take
+	// it, which the file alone no longer shows.
+	lldpdRetry, ntpRetry bool
+	release              func() // gives the node back (claimNode)
 }
 
 // NewCollector wraps a runner with the defaults (vmbr0, 54 ports, the top
@@ -92,7 +100,12 @@ func (c *Collector) Start(ctx context.Context) (*devicemodel.Snapshot, error) {
 }
 
 // Close releases the runner.
-func (c *Collector) Close() error { return c.r.Close() }
+func (c *Collector) Close() error {
+	if c.release != nil {
+		c.release()
+	}
+	return c.r.Close()
+}
 
 // Capabilities: the bridge honours port state and VLANs; IGMP snooping is
 // bridge-wide. STP (version, per-port BPDU guard, path cost reported) is
@@ -119,7 +132,7 @@ func (c *Collector) Collect(ctx context.Context) (*devicemodel.Snapshot, error) 
 	if err != nil {
 		return nil, err
 	}
-	snap, err := c.build(out, time.Now())
+	snap, err := c.build(ctx, out, time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +145,7 @@ func (c *Collector) Collect(ctx context.Context) (*devicemodel.Snapshot, error) 
 }
 
 // build is Collect without the transport (tests feed it fixture output).
-func (c *Collector) build(out string, now time.Time) (*devicemodel.Snapshot, error) {
+func (c *Collector) build(ctx context.Context, out string, now time.Time) (*devicemodel.Snapshot, error) {
 	sec := sections(out)
 	if _, ok := sec["end"]; !ok {
 		return nil, fmt.Errorf("proxmox: collector script did not run to completion (%d bytes)", len(out))
@@ -409,7 +422,7 @@ func (c *Collector) build(out string, now time.Time) (*devicemodel.Snapshot, err
 		nicPorts[idx] = p
 	}
 	if c.ManageLLDP {
-		c.ensureLLDP(hostname, sec["lldpdconf"], attachedUplinks(phys), slotFor, hostMAC)
+		c.ensureLLDP(ctx, hostname, sec["lldpdconf"], attachedUplinks(phys), slotFor, hostMAC)
 	}
 	for idx := vmSlots + 1; idx <= c.Ports; idx++ {
 		if p, ok := nicPorts[idx]; ok {
@@ -442,8 +455,9 @@ func (c *Collector) build(out string, now time.Time) (*devicemodel.Snapshot, err
 	c.mu.Lock()
 	if c.prevCPU.total > 0 && cpu.total > c.prevCPU.total {
 		dt := float64(cpu.total - c.prevCPU.total)
-		di := float64(cpu.idle - c.prevCPU.idle)
-		sys.CPUPercent = float64(int((100*(1-di/dt))*10+0.5)) / 10
+		// The kernel's idle count can go back by a tick: a signed difference.
+		di := float64(int64(cpu.idle - c.prevCPU.idle))
+		sys.CPUPercent = float64(int(min(100, max(0, 100*(1-di/dt)))*10+0.5)) / 10
 	}
 	c.prevCPU = cpu
 	c.mu.Unlock()
@@ -523,7 +537,7 @@ func (c *Collector) build(out string, now time.Time) (*devicemodel.Snapshot, err
 		}
 	}
 	if stpManaged {
-		c.enforceSTP(hostname, ports, stpPortBy, sys.STPPriority)
+		c.enforceSTP(ctx, hostname, ports, stpPortBy, sys.STPPriority)
 	}
 	snap := &devicemodel.Snapshot{TakenAt: now, System: sys, Ports: ports, MACTable: macs, VLANs: vlanIDs, UplinkHint: uplinkHint}
 	c.mu.Lock()
@@ -591,7 +605,7 @@ func applyMSTPPort(p *devicemodel.Port, sp mstpPort) {
 // forward delay. Proxmox creates taps without either.
 const nodeSTPPriority = 61440
 
-func (c *Collector) enforceSTP(hostname string, ports []devicemodel.Port, stpPorts map[string]mstpPort, priority int) {
+func (c *Collector) enforceSTP(ctx context.Context, hostname string, ports []devicemodel.Port, stpPorts map[string]mstpPort, priority int) {
 	var cmds []string
 	if priority != nodeSTPPriority {
 		cmds = append(cmds, fmt.Sprintf("settreeprio %s 0 %d", c.Bridge, mstpPriority(nodeSTPPriority)))
@@ -610,7 +624,7 @@ func (c *Collector) enforceSTP(hostname string, ports []devicemodel.Port, stpPor
 		return
 	}
 	c.Log.Printf("proxmox %s: mstpd: %s", hostname, strings.Join(cmds, "; "))
-	if _, err := c.r.Run(context.Background(), "mstpctl -s", strings.Join(cmds, "\n")+"\n"); err != nil {
+	if _, err := c.r.Run(ctx, "mstpctl -s", strings.Join(cmds, "\n")+"\n"); err != nil {
 		c.warnOnce("mstp-enforce", "mstpctl: %v", err)
 	}
 }
@@ -736,10 +750,8 @@ func portVLANOf(v brVLANs) devicemodel.PortVLAN {
 			out.NativeVLAN = e.VLAN
 		}
 		count += end - e.VLAN + 1
-		if end-e.VLAN < 64 {
-			for x := e.VLAN; x <= end; x++ {
-				allowed = append(allowed, x)
-			}
+		for x := e.VLAN; x <= end; x++ {
+			allowed = append(allowed, x)
 		}
 	}
 	switch {
@@ -847,14 +859,6 @@ func attachedUplinks(phys []uplink) []uplink {
 		n++
 	}
 	return phys[:n]
-}
-
-func uplinkNames(us []uplink) []string {
-	out := make([]string, 0, len(us))
-	for _, u := range us {
-		out = append(out, u.Name)
-	}
-	return out
 }
 
 // physicalMembers lists the bridge's uplink ports in kernel order.
@@ -1095,7 +1099,9 @@ func applyHwmon(sys *devicemodel.System, chips []hwmonChip) {
 		switch ch.Name {
 		case "coretemp", "k10temp", "zenpower", "cpu_thermal":
 			if t, ok := ch.float("temp1_input", 1000); ok {
-				sys.TemperatureC, sys.HasTemperature = t, true
+				if !sys.HasTemperature || t > sys.TemperatureC { // the hotter of two sockets
+					sys.TemperatureC, sys.HasTemperature = t, true
+				}
 				if max, ok := ch.float("temp1_max", 1000); ok && max > 0 && t >= max {
 					sys.Overheating = true
 				} else if crit, ok := ch.float("temp1_crit", 1000); ok && crit > 0 && t >= crit {
@@ -1200,19 +1206,21 @@ func lldpdConfig(phys []uplink, slotFor func(int) int, devMAC string) (config st
 
 // ensureLLDP writes the lldpd config and restarts lldpd when the node's
 // differs; a node without lldpd gets one warning naming the package.
-func (c *Collector) ensureLLDP(node, section string, phys []uplink, slotFor func(int) int, devMAC string) {
+func (c *Collector) ensureLLDP(ctx context.Context, node, section string, phys []uplink, slotFor func(int) int, devMAC string) {
 	present, current, _ := strings.Cut(section, "\n")
 	if strings.TrimSpace(present) != "present" {
 		c.warnOnce("lldpd-missing", "lldpd is not installed on %s: the controller cannot place this switch in the topology without it (apt-get install lldpd; the bridge configures it)", node)
 		return
 	}
 	want, announce := lldpdConfig(phys, slotFor, devMAC)
-	if want == "" || strings.TrimSpace(current) == strings.TrimSpace(want) {
+	if want == "" || (strings.TrimSpace(current) == strings.TrimSpace(want) && !c.lldpdRetry) {
 		return
 	}
 	c.Log.Printf("proxmox %s: configuring lldpd (chassis %s, announcing on %s as Port %d)", node, devMAC, strings.Join(announce, ","), slotFor(0))
 	cmd := "install -m 644 /dev/stdin /etc/lldpd.d/disunified.conf && systemctl restart lldpd"
-	if _, err := c.r.Run(context.Background(), cmd, want); err != nil {
+	_, err := c.r.Run(ctx, cmd, want)
+	c.lldpdRetry = err != nil // the file may be right and lldpd still on the old one
+	if err != nil {
 		c.warnOnce("lldpd-write", "configuring lldpd failed: %v", err)
 	}
 }

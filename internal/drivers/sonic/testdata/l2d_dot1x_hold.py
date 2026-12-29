@@ -613,6 +613,12 @@ g6.event(PORT, "<3>AP-STA-DISCONNECTED 02:00:00:00:0b:10")
 settle(g6)
 ADMITTED_VLANS.clear()
 
+step("credentials, no answer about the vlan")
+for answer in ("", "FAIL\n"):
+    STA["silent"] = answer
+    connected(g6, "silent")
+    show(g6)
+
 step("credentials, hostapd without vlan parsing")
 os.unlink(l2d.HOSTAPD_VLAN)
 connected(g6, "work")

@@ -3,7 +3,7 @@
 0003-l2mcd-drop-the-parts-of-24327-that-are-not-snooping.patch
 0004-seastone-sai.profile-guards-for-the-Tomahawk-1-HFTel.patch
 0005-seastone-run-the-DX010-on-the-legacy-TH-SAI-13.2.1-l.patch
-0006-copp-trap-IGMP-the-way-UniFi-s-own-SONiC-switches-do.patch
+0006-copp-trap-IGMP-alone-in-a-small-low-priority-group.patch
 0007-platform-Restore-Celestica-platform-API-wheels.patch
 0008-rules-swss-common-sonic-mgmt-common-sonic-gnmi-and-s.patch
 0009-rules-retire-libyang3-dev-done-nothing-installs-liby.patch

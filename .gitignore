@@ -13,6 +13,9 @@ vendor/
 .env.*
 *.local
 config.local.*
+/env
+/deploy/env
+/deploy/config.yaml
 
 # Editors and OS
 .DS_Store

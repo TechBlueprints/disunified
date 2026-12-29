@@ -97,7 +97,6 @@ func (c *Collector) Start(ctx context.Context) (*devicemodel.Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := snap.System.Battery
 	c.Log.Printf("apc-backups: %s (%s) serial %s, %s, rated %d W / %d VA, battery %s; card %s", ab.Model, ab.SKU, ab.Serial, ab.Firmware, ab.RealW, ab.ApparentVA, ab.BatteryChemistry, map[bool]string{true: "on DHCP", false: "static"}[c.dhcp])
 	for i, o := range snap.Outlets {
 		kind := "switched group (relay)"
@@ -106,7 +105,6 @@ func (c *Collector) Start(ctx context.Context) (*devicemodel.Snapshot, error) {
 		}
 		c.Log.Printf("apc-backups: outlet %d = %q, %s, %s, %.1f W", o.Index, c.names[i], kind, map[bool]string{true: "on", false: "off"}[o.On], o.PowerW)
 	}
-	_ = b
 	return snap, nil
 }
 
@@ -127,12 +125,17 @@ func (c *Collector) Collect(ctx context.Context) (*devicemodel.Snapshot, error) 
 func (c *Collector) build(ctx context.Context, pages map[string]string) (*devicemodel.Snapshot, error) {
 	h := parseHome(pages["home"])
 	rows := parseOutlets(pages["uloutcfg2"])
-	if len(rows) == 0 {
-		return nil, fmt.Errorf("apc-backups: the Outlet Settings page carries no outlets")
-	}
 	c.mu.Lock()
-	ab, ratedV, dhcp := c.about, c.ratedV, c.dhcp
+	ab, ratedV, dhcp, known := c.about, c.ratedV, c.dhcp, len(c.rows)
 	c.mu.Unlock()
+	if err := checkOutlets(rows, known); err != nil {
+		return nil, fmt.Errorf("apc-backups: the Outlet Settings page: %w", err)
+	}
+	// The log-on form, or an error page: its zeros would read as an empty
+	// battery.
+	if !h.HasCharge || len(h.Status) == 0 {
+		return nil, fmt.Errorf("apc-backups: the home page carries no status and battery charge")
+	}
 
 	snap := &devicemodel.Snapshot{TakenAt: time.Now()}
 	snap.System = devicemodel.System{

@@ -179,15 +179,21 @@ func (m *Modbus) read(start, count int) ([]uint16, error) {
 
 // WriteRegisters writes values at start with Write Multiple Registers (16),
 // the function NUT's apc_modbus uses for the command word. A failed request
-// is retried once on a fresh connection, like a read; an exception is not.
+// is retried once on a fresh connection, like a read; an exception is not,
+// and a power cycle is not: when only the answer was lost, the second one
+// would drop the group's load again.
 func (m *Modbus) WriteRegisters(ctx context.Context, start int, values []uint16) error {
 	if len(values) < 1 || len(values) > 123 {
 		return fmt.Errorf("apc-ups: write of %d registers is outside 1..123", len(values))
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	attempts := 2
+	if start == regOutletCommand && len(values) == 2 && values[1]&cmdOutputReboot != 0 {
+		attempts = 1
+	}
 	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; attempt < attempts; attempt++ {
 		if err := m.dial(ctx); err != nil {
 			return err
 		}

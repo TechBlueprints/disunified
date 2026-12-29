@@ -47,7 +47,7 @@ The why, the validation plan and the hard unknowns are in
 | | 0003 | drops the PR's unrelated changes (gNMI write access, gNMI templates and YANG, a default `eth0 admin up`) |
 | | 0004 | Seastone `sai.profile`: `SAI_STATS_ST_CAPABILITY_SUPPORTED=0`, `SAI_STATS_EXT_SWITCH_SUPPORTED=0` (202511 orchagent's telemetry query crashes the Tomahawk-1 SAI otherwise) |
 | | 0005 | DX010 on the legacy-TH SAI 13.2.1.100, like the Arista 7060CX; legacy-TH BDE modules in the ONIE image |
-| | 0006 | CoPP as a UniFi ECS switch (Ubiquiti's SONiC) does it: IGMP only, no MLD, 128/160 pps, queue 1 |
+| | 0006 | CoPP for snooping: IGMP only, no MLD, 128/160 pps, queue 1 |
 | | 0007 | sonic-net/sonic-buildimage#27355 (open, unchanged): the Celestica `sonic_platform` wheels shipped to pmon again (202511 dropped them: no fans/PSUs/temps on a DX010, #27291) |
 | | 0008 | swss-common, sonic-mgmt-common, sonic-gnmi and sonic-mgmt-framework build against libyang-dev 3 (as master and 202605); with libyang-dev 1 and 3 one package, the old rules let a compile meet the wrong one |
 | | 0009 | the libyang3-dev-done gate retired: nothing installs libyang-dev 1 any more (master: #27629) |
@@ -253,7 +253,7 @@ at first boot). The bookworm slave has `unsquashfs` and `dpkg-deb`.
 
 ## How long
 
-Estimated, not yet measured (the first run's `durations` file replaces this):
+Estimated before the first build; each run writes its own `durations` file:
 
 | Stage | 16 cores, 64 GB, SSD, `JOBS=4` |
 |---|---|
@@ -272,7 +272,7 @@ of Debian, PyPI, GitHub and Broadcom SAI downloads per tree.
 
 202511 moved the Broadcom XGS SAI to 14.3 and split Tomahawk-1 off to a
 "legacy-TH" SAI pinned at 13.2.1.100, moving only the Arista 7060CX-32S to it.
-The DX010 runs 13.2.1.36 on 202505 today. Default `legacy-th` keeps it on the
+A DX010 on stock 202505 runs 13.2.1.36. Default `legacy-th` keeps it on the
 13.2.1 family (patch 0005) and its image is `sonic-broadcom-legacy-th.bin`;
 `xgs` leaves 0005 out and the DX010 installs `sonic-broadcom.bin` with SAI 14.3,
 which nobody upstream has reported running on a Tomahawk-1. Both SAIs carry the

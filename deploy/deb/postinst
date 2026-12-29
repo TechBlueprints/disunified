@@ -31,12 +31,22 @@ else                                          # elsewhere (a Proxmox node): root
     [ -d /etc/disunified ] || install -d -m 0700 -o root -g root /etc/disunified
     [ -d /var/lib/disunified ] || install -d -m 0700 -o root -g root /var/lib/disunified
 fi
-systemctl enable disunified >/dev/null 2>&1 || true
+# $2 is the version configured before: none means a first install (a SONiC
+# image's first boot too, whose image is new), and so does the mark prerm
+# leaves when the package was removed. An update leaves the service as the
+# operator set it: disabled stays disabled, stopped stays stopped.
+first=
+if [ -z "${2:-}" ] || [ -e /var/lib/misc/disunified.removed ]; then first=1; fi
+rm -f /var/lib/misc/disunified.removed
+if [ -n "$first" ]; then systemctl enable disunified >/dev/null 2>&1 || true; fi
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     # Start only with a config in place: a fresh install has none yet.
     # --no-block: on a SONiC first boot this runs inside rc.local, and a
     # restart that waited for swss (After=) could wait on rc.local itself.
-    if [ -f /etc/disunified/config.yaml ]; then systemctl --no-block restart disunified; fi
+    if [ -f /etc/disunified/config.yaml ]; then
+        if [ -n "$first" ]; then systemctl --no-block restart disunified
+        else systemctl --no-block try-restart disunified; fi
+    fi
 fi
 exit 0

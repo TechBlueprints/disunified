@@ -79,7 +79,7 @@ func (c *Collector) ApplyAddress(ctx context.Context, d devicemodel.AddressDesir
 	}
 	wantAddr := fmt.Sprintf("%s/%d", d.IP, d.PrefixLen)
 	wantDNS := strings.Join(d.DNS, ",")
-	if nm.Method == "manual" && nm.Addresses == wantAddr && nm.Gateway == d.Gateway && nm.DNS == wantDNS {
+	if nm.Method == "manual" && nm.Addresses == wantAddr && nm.Gateway == d.Gateway && nm.DNS == wantDNS && !c.reapply {
 		return false, nil
 	}
 	q := sshrun.ShellQuote
@@ -88,8 +88,14 @@ func (c *Collector) ApplyAddress(ctx context.Context, d devicemodel.AddressDesir
 	if _, err := c.r.Run(ctx, mod, ""); err != nil {
 		return false, fmt.Errorf("podman: nmcli con mod: %w", err)
 	}
+	for _, a := range strings.Split(nm.Addresses, ",") {
+		if a = strings.TrimSpace(a); nm.Method == "manual" && a != "" && a != wantAddr {
+			c.Log.Printf("podman %s: %s loses its address %s: UniFi's IP Settings name %s alone", c.host, nm.Conn, a, wantAddr)
+		}
+	}
+	c.reapply = true // the profile is right from here on, the interface not yet
 	if _, err := c.r.Run(ctx, "nmcli device reapply "+q(nic), ""); err != nil {
-		return false, fmt.Errorf("podman: nmcli device reapply %s: %w (the profile is modified; it takes effect on the next activation)", nic, err)
+		return false, fmt.Errorf("podman: nmcli device reapply %s: %w (the profile is modified; tried again at the next cycle)", nic, err)
 	}
 	out, err := c.r.Run(ctx, "nmcli -g ipv4.method con show "+q(nm.Conn), "")
 	if err != nil {
@@ -98,6 +104,7 @@ func (c *Collector) ApplyAddress(ctx context.Context, d devicemodel.AddressDesir
 	if strings.TrimSpace(out) != "manual" {
 		return false, fmt.Errorf("podman: profile %q reads back ipv4.method %q after the write, want manual", nm.Conn, strings.TrimSpace(out))
 	}
+	c.reapply = false
 	c.mu.Lock()
 	c.nm = nmState{Conn: nm.Conn, Method: "manual", Addresses: wantAddr, Gateway: d.Gateway, DNS: wantDNS}
 	c.mu.Unlock()

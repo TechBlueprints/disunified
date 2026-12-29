@@ -47,14 +47,16 @@ case "$cmd" in
     cases=$(echo $cases)
     in_ctr "mkdir -p corpus/igmp corpus/mld
       for f in found/crash-*; do [ -f \$f ] && cp \$f corpus/igmp/found-\${f##*/}; done
+      bad=0
       for c in $cases; do
         # leaks: only what packets allocate (the harness hides setup from LSan)
         if HARNESS_CORPUS=corpus out/$tag/regress \$c > out/$tag/regress-\$c.log 2>&1; then
           r=\"clean \$(grep -o 'dropped as malformed.*' out/$tag/regress-\$c.log)\"
-        else r=\$(grep -m1 -oE 'ERROR: AddressSanitizer: [a-z-]+ on address|ERROR: AddressSanitizer: SEGV|ERROR: LeakSanitizer: [a-z ]+|runtime error: [^:]*|setup failed|open sockets: [0-9]+, then [0-9]+|l2mcd_is_peerlink\(NULL\)|harness: [a-z ]+ (entries|buffer)|harness: IGMP/MLD crossed[a-z ]+' out/$tag/regress-\$c.log || echo 'exit '\$?)
+        else bad=1; r=\$(grep -m1 -oE 'ERROR: AddressSanitizer: [a-z-]+ on address|ERROR: AddressSanitizer: SEGV|ERROR: LeakSanitizer: [a-z ]+|runtime error: [^:]*|setup failed|open sockets: [0-9]+, then [0-9]+|l2mcd_is_peerlink\(NULL\)|harness: [a-z ]+ (entries|buffer)|harness: IGMP/MLD crossed[a-z ]+' out/$tag/regress-\$c.log || echo 'exit '\$?)
           at=\$(grep -m1 -E '^ +#[0-9]+ .* in [a-z_0-9]+ /fz/src' out/$tag/regress-\$c.log | sed -E 's|.* in ([a-z_0-9]+) /fz/src-[a-z0-9]+/([^ ]+).*|\\1 \\2|'); r=\"\$r @ \$at\"; fi
         printf '%-28s %s\n' \$c \"\$r\"
-      done" ;;
+      done
+      exit \$bad" ;;
   fuzz)
     tag=$1; which=$2; secs=$3; jobs=${4:-4}
     in_ctr "mkdir -p corpus/$which corpus-$which-seen out/$tag/crash-$which out/$tag/work-$which

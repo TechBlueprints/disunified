@@ -629,10 +629,11 @@ type hwmonChip struct {
 }
 
 func parseHwmon(body string) []hwmonChip {
-	names, bodies := subsections(body)
+	// Not subsections: two CPU sockets are two chips of one name.
 	var out []hwmonChip
-	for _, n := range names {
-		out = append(out, hwmonChip{Name: n, Values: keyValues(bodies[n])})
+	for _, part := range strings.Split("\n"+body, "\n## ")[1:] {
+		name, values, _ := strings.Cut(part, "\n")
+		out = append(out, hwmonChip{Name: strings.TrimSpace(name), Values: keyValues(values)})
 	}
 	return out
 }

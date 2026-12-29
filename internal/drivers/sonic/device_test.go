@@ -154,6 +154,11 @@ func TestApplySyslog(t *testing.T) {
 	r.device("port change, one gone", devicemodel.DeviceDesired{ManageSyslog: true, SyslogHosts: []string{"192.0.2.31:6514"}}, []string{
 		"sudo config syslog del 192.0.2.31", "sudo config syslog add 192.0.2.31 --port 6514", "sudo config syslog del 192.0.2.30", save,
 	})
+	// A port that is not a number never reaches the root batch.
+	r.device("port not a number", devicemodel.DeviceDesired{ManageSyslog: true, SyslogHosts: []string{"192.0.2.31:6514", "192.0.2.33:514;id"}}, nil)
+	if s := r.log.String(); !strings.Contains(s, `port "514;id" is not a port number; skipped`) {
+		t.Errorf("the refused port was not logged:\n%s", s)
+	}
 	// A server added by hand is removed like any other the controller does
 	// not name, and remote logging off in UniFi (no host) leaves none.
 	if _, err := r.fr.Run(context.Background(), "sudo config syslog add 192.0.2.32 --port 514", ""); err != nil {
@@ -576,5 +581,24 @@ func TestOpenLogsThePersistedDialTarget(t *testing.T) {
 	}
 	if c := dev.(*Collector); c.Dial != "192.0.2.200" || !strings.Contains(buf.String(), "dialling 192.0.2.200, the address an earlier move adopted") || !strings.Contains(buf.String(), "not the configured 192.0.2.1") {
 		t.Errorf("dial %q; log %q", c.Dial, buf.String())
+	}
+}
+
+// A record cut off by a power failure does not keep the switch out of
+// service: it is set aside and counts as empty.
+func TestDamagedManagedFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, managedFile)
+	if err := os.WriteFile(p, []byte(`{"dial": "192.0.`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	c := NewCollector(deadRunner{"192.0.2.1"})
+	c.Log, c.StateDir = log.New(&buf, "", 0), dir
+	if err := c.loadManaged(); err != nil || c.savedDial != "" || !strings.Contains(buf.String(), "WARNING") {
+		t.Errorf("loaded %v, dial %q, log %q", err, c.savedDial, buf.String())
+	}
+	if _, err := os.Stat(p + ".damaged"); err != nil {
+		t.Error(err)
 	}
 }

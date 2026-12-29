@@ -50,7 +50,7 @@ func (n node) read(t *testing.T) *devicemodel.Snapshot {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := n.c.build(out, time.Now())
+	snap, err := n.c.build(context.Background(), out, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

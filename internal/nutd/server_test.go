@@ -2,7 +2,9 @@ package nutd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"log"
 	"net"
 	"strings"
@@ -14,7 +16,7 @@ import (
 )
 
 func snapshot() *devicemodel.Snapshot {
-	return &devicemodel.Snapshot{
+	return &devicemodel.Snapshot{TakenAt: time.Now(),
 		System: devicemodel.System{
 			Vendor: "APC", Model: "Smart-UPS 1500", Serial: "SSJ00000000", Version: "15.5",
 			Battery: &devicemodel.Battery{
@@ -269,5 +271,69 @@ func TestFieldsHonoursQuotes(t *testing.T) {
 	got := fields(`PASSWORD "pass word" x`)
 	if len(got) != 3 || got[1] != "pass word" {
 		t.Errorf("fields = %q", got)
+	}
+}
+
+// Anyone on the LAN can connect: a line that never ends costs the server
+// one small buffer, not the process's memory.
+func TestEndlessLineEndsTheSession(t *testing.T) {
+	s, _, _ := start(t, snapshot, unificfg.NUTServer{Enabled: true, ID: "ups"})
+	c, err := net.Dial("tcp", s.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	chunk := bytes.Repeat([]byte("A"), 64<<10)
+	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+	for i := 0; ; i++ {
+		if _, err := c.Write(chunk); err != nil {
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				t.Fatal("the server neither read on nor closed")
+			}
+			return // closed by the server
+		}
+		if i > 1024 { // 64 MB
+			t.Fatal("the server read 64 MB of one line")
+		}
+	}
+}
+
+// One host cannot take every session: past its share new connections are
+// closed, and a slot is free again when one ends.
+func TestSessionsPerHostAreCapped(t *testing.T) {
+	s, _, _ := start(t, snapshot, unificfg.NUTServer{Enabled: true, ID: "ups"}) // the first connection
+	dial := func() (net.Conn, bool) {
+		c, err := net.Dial("tcp", s.Addr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		if _, err := c.Write([]byte("NETVER\n")); err != nil {
+			return c, false
+		}
+		l, err := bufio.NewReader(c).ReadString('\n')
+		return c, err == nil && l == "1.3\n"
+	}
+	var last net.Conn
+	for i := 1; i < maxPerHost; i++ {
+		c, ok := dial()
+		if !ok {
+			t.Fatalf("connection %d refused", i+1)
+		}
+		last = c
+	}
+	if _, ok := dial(); ok {
+		t.Fatalf("connection %d of one host served", maxPerHost+1)
+	}
+	_ = last.Close()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, ok := dial(); ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no session freed after one ended")
+		}
 	}
 }

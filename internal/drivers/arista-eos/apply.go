@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/TechBlueprints/disunified/internal/devicemodel"
 )
@@ -43,7 +44,7 @@ func (c *Collector) ApplyPorts(ctx context.Context, desired []devicemodel.PortDe
 	if c.Log != nil {
 		c.Log.Printf("eos apply: %s", strings.Join(pr.cmds, " | "))
 	}
-	if err := c.t.Configure(ctx, cmds); err != nil {
+	if err := c.configure(ctx, cmds); err != nil {
 		return 0, fmt.Errorf("eos apply (%d ports): %w", pr.changed, err)
 	}
 	// The snapshot is now stale for the ports just written; the next Collect
@@ -76,6 +77,12 @@ func (c *Collector) ApplyPorts(ctx context.Context, desired []devicemodel.PortDe
 				}
 				c.lanes = maps.Clone(c.lanes)
 				c.lanes[d.Index] = marked
+			}
+		}
+		c.mirrors = maps.Clone(c.mirrors)
+		for i, p := range snap.Ports {
+			if updated.Ports[i].MirrorFrom != p.MirrorFrom {
+				delete(c.mirrors, p.Index) // removed, or made anew under the port's own number
 			}
 		}
 		c.markPortChannels(pr.pcVLAN)
@@ -126,7 +133,7 @@ func markApplied(ports []devicemodel.Port, desired []devicemodel.PortDesired, ba
 			if child[d.Index] {
 				continue
 			}
-			p.Description = d.Description
+			p.Description = sanitizeDescription(d.Description)
 			if d.VLANSet {
 				p.VLAN = desiredVLAN(d)
 				p.LanesDiverge = false
@@ -265,6 +272,10 @@ func (c *Collector) plan(snap *devicemodel.Snapshot, desired []devicemodel.PortD
 	fecIn := fecInputs{rows: c.fecRows, types: c.ifTypes, codes: c.eeprom, stale: c.eepromStale}
 	channels := c.channelCfg
 	lldpOff := c.lldpTxOff
+	var mirrors map[int]int
+	if !inLanes {
+		mirrors = c.mirrors
+	}
 	speeds := laneSpeeds(c.props)
 	child := map[int]bool{}
 	childLanes := map[int][]devicemodel.Port{}
@@ -290,7 +301,7 @@ func (c *Collector) plan(snap *devicemodel.Snapshot, desired []devicemodel.PortD
 	}
 	touched := map[int]bool{}
 	mirrored := mirrorPorts(snap.Ports, desired)
-	mirror := mirrorCommands(snap.Ports, desired, base, child, note)
+	mirror := mirrorCommands(snap.Ports, desired, base, mirrors, child, note)
 	if len(mirror) > 0 {
 		pr.cmds = append(pr.cmds, mirror...)
 		pr.changed++
@@ -344,13 +355,16 @@ func (c *Collector) plan(snap *devicemodel.Snapshot, desired []devicemodel.PortD
 			}
 		}
 		owned := child[d.Index] // the lanes' settings are the lane switch's
+		if !owned && d.VLANSet && d.NativeVLAN == 0 {
+			note("port %d: the push names no native VLAN; its VLANs are left as they are", d.Index)
+		}
 		if owned {
 			if d.LAG > 0 {
 				note("port %d is a lane switch's cage: it cannot join this switch's aggregate %d; not written", d.Index, d.LAG)
 			}
 			note("port %d: a lane switch sets its lanes; the cage's own name, VLANs, FEC and storm control are not applied", d.Index)
 		}
-		if !owned && d.Description != p.Description {
+		if !owned && sanitizeDescription(d.Description) != p.Description {
 			if d.Description == "" {
 				portCmds = append(portCmds, "no description")
 			} else {
@@ -755,7 +769,7 @@ func (c *Collector) ensureVLANs(ctx context.Context, cage int, ids []int) (int, 
 		return 0, nil
 	}
 	cmds := []string{"enable", "configure", "vlan " + formatVLANList(missing), "end", "write memory"}
-	if err := c.t.Configure(ctx, cmds); err != nil {
+	if err := c.configure(ctx, cmds); err != nil {
 		return 0, fmt.Errorf("eos create vlans %v: %w", missing, err)
 	}
 	c.mu.Lock()
@@ -781,7 +795,11 @@ func sanitizeDescription(s string) string {
 	}
 	out := strings.TrimSpace(b.String())
 	if len(out) > 240 {
-		out = out[:240]
+		n := 240
+		for !utf8.RuneStart(out[n]) {
+			n--
+		}
+		out = strings.TrimSpace(out[:n])
 	}
 	return out
 }

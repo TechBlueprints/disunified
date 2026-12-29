@@ -8,7 +8,8 @@ Proxmox driver ([`internal/drivers/proxmox`](../internal/drivers/proxmox), [`doc
 shape for a virtual switch read over SSH with one script per poll, and
 for a driver whose "ports" are not fixed hardware; the Podman driver
 ([`internal/drivers/podman`](../internal/drivers/podman), [`docs/drivers/podman.md`](drivers/podman.md)) is the
-smallest complete example of that shape (read-only, ~700 lines with tests).
+smallest example of that shape (it writes only the host's address and the
+client Block).
 For a network OS that keeps its state in a database and has a config CLI --
 SONiC's Redis tables and `config` commands -- the SONiC driver
 ([`internal/drivers/sonic`](../internal/drivers/sonic), [`docs/drivers/sonic.md`](drivers/sonic.md))
@@ -97,7 +98,7 @@ section is ignored without `Override=<the card's MAC>`.
 
 The controller side is captured too, and the same scrub rule applies:
 
-- `internal/device/contract_<driver>_test.go` (one per driver, sharing the
+- `internal/device/contract_<driver>_test.go` (one per driver that writes ports or outlets, sharing the
   harness in `contract_test.go`) compares the payload your driver
   produces (through the real device layer) with real UniFi switches' informs
   in `docs/fixtures/controller-<version>/inform-*.json`. Those come from the
@@ -176,8 +177,8 @@ Create `internal/drivers/<name>/` with:
   through (`sonic`, `docs/drivers/breakout.md` §16.10).
 - Optionally `devicemodel.Capable`: the capability claims the controller
   gates its UI on (STP, storm control, FEC, LACP, mirroring, isolation,
-  IGMP, jumbo…). Without it the Arista set is claimed; a driver that
-  honours fewer features must say so or the UI offers controls that do
+  IGMP, jumbo…). Without it nothing is claimed; a driver must
+  claim only what it honours or the UI offers controls that do
   nothing. `Snapshot.UplinkHint` names the uplink when LLDP is silent.
 
 Rules that came from live failures, all enforced by the reference driver:
@@ -211,8 +212,9 @@ What a first-party-looking device needs beyond ports and counters (all in
   `sfp_txfault`, and FEC into the satisfaction score); the controller
   derives its own link-flap and SFP alerts from those. They never become
   `anomalies` bits: that field is what the switch itself detected (a storm,
-  a rogue DHCP server, a loop-protection hold), each bit raises its alert,
-  and today only a port `Fault` of `errdisabled: loop-protect` sets one
+  a rogue DHCP server, a loop-protection hold), each bit raises its alert.
+  A port `Fault` of `errdisabled: loop-protect` sets one, growth of the storm,
+  DHCP-rate, rogue-DHCP, 802.1X and MAC-locking counters the others
   (`docs/feature-map.md` §2). Some of it may only exist in text form on your
   platform (the Arista driver has a `TextRunner` transport capability for
   that); leave a field unset rather than guess.
@@ -223,8 +225,9 @@ What a first-party-looking device needs beyond ports and counters (all in
 - `System.LoadAvg`, memory, CPU, temperature, fans, PSUs (with `Present`),
   `MACTableCapacity`: Insights graphs and the overview cards.
 - `System.STPRoot`: the topology's root marker.
-- The uplink: mark the port `IsUplink` (the loop picks the LLDP neighbour
-  that is a bridge/router) and nothing else — the device layer reports
+- The uplink: the loop picks the port whose LLDP neighbour is a
+  bridge/router; without one set `Snapshot.UplinkHint` (or `UplinkFixed` when
+  the driver knows) and nothing else — the device layer reports
   `uplink` as the management interface *name* plus `if_table`, which is
   what a real switch sends; the controller derives the rest.
 
@@ -265,7 +268,7 @@ synthetic MAC gets no parent however correct its reachability fields.
 
 ## 3. Choose the UniFi model
 
-Run `disunified -collect-once -device-url ...` (or `-device-ssh`). It
+Run `disunified -driver <name> -collect-once -device-url ...` (or `-device-ssh`). It
 prints the port layout and the suggested model from the catalogue (see
 [`docs/unifi-models.md`](unifi-models.md) for how the catalogue is built, how to scan a newer
 controller for new models, and what the choice affects). Pass `-model` to

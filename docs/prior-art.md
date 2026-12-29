@@ -32,9 +32,9 @@ foundation:
 - its `inform` package is a dependency: the TNBU packet, CBC and GCM
   crypto, `ParseKey` with the MD5-of-`ubnt` default;
 - its model catalogue (`model_profiles.json`, generated from a real
-  controller's hardware database) and `capability_bits.json` are used at
-  build time by [`internal/unifimodel`](../internal/unifimodel) and the
-  capability claims;
+  controller's hardware database) and `capability_bits.json` are the
+  source of [`internal/unifimodel`](../internal/unifimodel)'s models and of the
+  capability bits' names and values;
 - [`internal/device`](../internal/device) is a fork of its inform session
   and payload tables, with the synthetic device state replaced by what the
   drivers collect;
@@ -71,11 +71,11 @@ Data collection goes through **eAPI** (HTTPS JSON-RPC), with SSH as an
 alternative transport; both are in [`drivers/arista-eos.md`](drivers/arista-eos.md).
 gNMI/OpenConfig streaming was not needed at the inform cadence. Running the
 bridge **on the switch** (EOS supports containers through the
-`container-manager` extension, or an EOS SDK `.swix`) was considered and
-not pursued: the container's traffic lives in the Linux namespace, apart
-from EOS's own forwarding, and a bridge on a separate host is simpler to
-run and update. The bridge runs in a container on a host next to the
-switch.
+`container-manager` extension, or an EOS SDK `.swix`) was not
+pursued. Since 2026-11-18 it runs there all the same, as a static binary
+under EOS's own `daemon` block, eAPI over the unix socket
+([`drivers/arista-on-switch.md`](drivers/arista-on-switch.md)); from a host
+beside the switch works as before.
 
 ## 6. What went back upstream, and where it stands
 

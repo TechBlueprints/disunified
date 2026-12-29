@@ -278,3 +278,17 @@ func TestDHCPTrapCaptureOf20261124(t *testing.T) {
 		t.Errorf("ebtables FORWARD:\n%s", fwd)
 	}
 }
+
+// A relay server that is not an address never reaches the root batch; the
+// ones beside it do.
+func TestDHCPRelayServerMustBeAnAddress(t *testing.T) {
+	r := rawRig(t, fixture20261106)
+	l2dHoldsTheCopy(r.fr)
+	got := strings.Join(r.applyDeviceOnce(relayDesired("192.0.2.10", "$(id)")), "\n")
+	if !strings.Contains(got, "config vlan dhcp_relay add 3999 192.0.2.10") || strings.Contains(got, "$(id)") {
+		t.Errorf("wrote\n%s", got)
+	}
+	if s := r.log.String(); !strings.Contains(s, `DHCP relay server "$(id)" is not an IP address; left out`) {
+		t.Errorf("the refused server was not logged:\n%s", s)
+	}
+}

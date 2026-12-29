@@ -348,3 +348,85 @@ func TestRunErrorCarriesStdout(t *testing.T) {
 		t.Errorf("nothing said: %q", got)
 	}
 }
+
+// silentPeer accepts TCP connections and never speaks.
+func silentPeer(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { c.Close() })
+		}
+	}()
+	return l.Addr().String()
+}
+
+// A host whose sshd accepts the connection and does not answer (part-way
+// through a reboot, out of memory) holds Run no longer than its context or
+// the runner's Timeout, and the command counts as never sent.
+func TestHandshakeIsBounded(t *testing.T) {
+	addr := silentPeer(t)
+	run := func(ctx context.Context, timeout time.Duration) error {
+		r := New(addr, "admin")
+		r.Timeout = timeout
+		r.agentKeys = fakeAgent(identity{name: "k", signer: newKey(t)})
+		r.KnownHosts = filepath.Join(t.TempDir(), "known_hosts")
+		os.WriteFile(r.KnownHosts, nil, 0o600)
+		done := make(chan error, 1)
+		go func() { _, err := r.Run(ctx, "sudo reboot", ""); done <- err }()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(10 * time.Second):
+			t.Fatal("Run still blocked after 10 s")
+			return nil
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if err := run(ctx, time.Minute); !errors.Is(err, context.DeadlineExceeded) || SessionDropped(err) {
+		t.Errorf("context ended: %v (dropped %v)", err, SessionDropped(err))
+	}
+	if err := run(context.Background(), 200*time.Millisecond); err == nil || SessionDropped(err) {
+		t.Errorf("Timeout ended: %v (dropped %v)", err, SessionDropped(err))
+	}
+}
+
+// After a command that outlived its context the next Run dials afresh: the
+// old connection may be dead, and nothing would say so for minutes.
+func TestTimedOutCommandDropsTheConnection(t *testing.T) {
+	key := newKey(t)
+	var hang atomic.Bool
+	hang.Store(true)
+	srv := startServerExec(t, func(_ net.Conn, ch ssh.Channel) {
+		if hang.Load() {
+			return
+		}
+		ch.SendRequest("exit-status", false, make([]byte, 4))
+		ch.Close()
+	}, key.PublicKey())
+	r := New(srv.addr, "admin")
+	r.KnownHosts = srv.knownHost
+	r.agentKeys = fakeAgent(identity{name: "k", signer: key})
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := r.Run(ctx, "sleep 60", ""); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	hang.Store(false)
+	if _, err := r.Run(context.Background(), "true", ""); err != nil {
+		t.Fatalf("next command: %v", err)
+	}
+	if n := srv.attempts.Load(); n != 2 {
+		t.Errorf("%d connections, want 2", n)
+	}
+	r.Close()
+}

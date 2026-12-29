@@ -60,7 +60,7 @@ done
 echo "$traps" | tr ' ' '\n' | sort > "$OUT/v2-asic-traps.txt"
 n=$(grep -c 'IGMP_TYPE' "$OUT/v2-asic-traps.txt")
 [ "$n" = 5 ] && ok "ASIC_DB has the 5 IGMP hostif traps" || bad "ASIC_DB IGMP traps: $n of 5"
-grep -q 'MLD' "$OUT/v2-asic-traps.txt" && bad "MLD traps installed" || ok "no MLD traps (as the ECS)"
+grep -q 'MLD' "$OUT/v2-asic-traps.txt" && bad "MLD traps installed" || ok "no MLD traps"
 
 echo "== V3 snooping on test Vlan$VID"
 sudo config vlan add "$VID"

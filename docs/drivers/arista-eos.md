@@ -82,7 +82,7 @@ What the driver runs, all present in [`docs/fixtures/arista-eos-4.26.14M/`](../f
 - **At startup, and again every 30 polls** (the media map and hardware
   table): `show version`, `show hostname`, `show interfaces status`,
   `show inventory`, `show interfaces transceiver properties`,
-  `show interfaces hardware`.
+  `show interfaces hardware`, `show lldp local-info`.
 - **Every poll**: `show version`, `show interfaces`, `show lldp neighbors
   detail`, `show spanning-tree`, `show processes top once`, `show system
   environment temperature`, `show mac address-table`, `show interfaces
@@ -420,7 +420,7 @@ once the address moves; that is expected.
 The controller pushes the device's IP Settings in every system_cfg, and the
 driver applies a **static** setting (no key since 2026-10-31) to the
 interface that carries the address the bridge itself connects to (Vlan1 on
-this switch, in-band; see §2c). "Using DHCP" is declined on this driver with a
+this switch, in-band; see [`adding-a-device.md`](../adding-a-device.md) §2c). "Using DHCP" is declined on this driver with a
 logged reason: a move is confirmed by dialling the new address, and a lease
 cannot be known in advance, so the switch keeps its static address. The pushed form on 10.6.106 is
 `netconf.1.ip` / `netconf.1.netmask`, `route.1.gateway` (with
@@ -428,15 +428,17 @@ cannot be known in advance, so the switch keeps its static address. The pushed f
 
 An address change severs the bridge's own connection, so it is made inside a
 **configuration session committed with a timer** (`configure session
-dui-address` … `commit timer 00:02:00`, verified on 4.26.14M, fixture
+dui-address-<suffix>` … `commit timer 00:02:00`, verified on 4.26.14M, fixture
 `show-configuration-sessions.txt`): the switch applies the change at once and
 reverts it by itself unless it is confirmed. The driver then dials the switch
 at the new address; only if `show version` answers there does it confirm
-(`configure session dui-address commit`, then `write memory`) and switch its
+(`configure session dui-address-<suffix> commit`, then `write memory`) and switch its
 own transport over. If the new address does not answer, it returns an error
 and lets the timer put the old address back. The apply is a diff against the
 running configuration, so re-sending what the switch already has does
-nothing.
+nothing. While a timed session is unconfirmed the driver saves nothing
+(`write memory` would make the unconfirmed address the start-up one) and
+writes no ports: a revert would take them back.
 
 After a successful move the bridge keeps working at the new address until it
 restarts; the operator then updates `url:` in the config file.
@@ -452,7 +454,7 @@ checked. The switch runs Quiet.
 **Where the mode comes from.** Not from the controller: Network 10.6.109
 keeps `sys_fan_mode` only for a gateway (UDM, UXG), never for a switch, so
 no switch gets a Fan Mode panel or a `system.fan.mode` push
-(`docs/drivers/sonic.md` §11.12). It is the device's `fan_mode: default |
+(`docs/drivers/sonic.md` §11.15). It is the device's `fan_mode: default |
 quiet` in `config.yaml`; unset leaves the fans alone. The loop compares it
 with the mode the driver read back on every collect and calls
 `ApplyFanMode` only when they differ (`internal/informloop/fanmode.go`).
@@ -747,7 +749,12 @@ the reads, then `abort`. The outputs are in
 `DUI_IP_ACL_Ethernet54-1`), bound inbound, with `counters per-entry` when it
 carries a guard. The
 targets are every Ethernet lane not in an aggregate and the Port-Channel of
-every aggregate; `Management1` and VLAN interfaces never. An interface takes
+every aggregate; `Management1` and VLAN interfaces never. (Not yet for a
+split cage whose lanes are in an aggregate or belong to a lane switch: the
+rules look at the cage as a whole there, and `dhcp_guard: edge` guards none of
+its lanes. Found in the 2026-12-28 review, not fixed.) `edge` also leaves out
+any port whose LLDP neighbour calls itself a bridge, and a host can say that:
+use the default, `exact`, where hosts are not trusted. An interface takes
 one IPv4 ACL inbound, so a port's guard and the IP rules share its list:
 
 ```
@@ -877,9 +884,11 @@ If the budget runs out first, the change is not confirmed and reverts; that
 is not taken to mean that the rules cut the bridge off. If the switch does
 not answer, the driver leaves the timer to revert and **holds that change**
 until the controller's rules differ. A batch EOS rejects is aborted. A
-pending session blocks every other commit, the address session and the
-bridge's ordinary configuration batches too, until it is confirmed,
-aborted or reverted. In `exact` mode the uplink is never guarded when it
+pending session blocks every other commit, the address session included,
+until it is confirmed, aborted or reverted; plain `configure` batches still
+work on EOS, so the driver itself holds its port writes and its `write
+memory` until then. An ACL change is not started while the controller does
+not answer: the probe that confirms it could not succeed. In `exact` mode the uplink is never guarded when it
 carries an unguarded VLAN; in `edge` mode never at all.
 
 **A rule set that would block the bridge's own connection is held** before
@@ -1226,8 +1235,8 @@ cage at 100G, its lanes' old sections, no session, no `Port-Channel1541`).
 Not shown, the cage being empty: a lane with a link, its LLDP neighbour or
 MACs, an LACP partner on a lane aggregate, negotiated FEC, traffic on a
 lane mirror, and whether the 7160 runs a lane mirror beside a session of
-the switch's own. No lane switch has been adopted on the Arista (Clint's step,
-`breakout.md` §11b).
+the switch's own. A lane switch was adopted on the Arista on 2026-11-17
+(`docs/support-matrix.md`, `breakout`).
 
 ## 11. Tests: the fixture transport remembers what it wrote (2026-11-15)
 
@@ -1702,3 +1711,22 @@ the only seated modules run their cages' layouts); the owned-cage join and
 its dissolve; a split from 2x50G to 4x25G for an SR4/PSM4/AOC module
 (lane 1 alone is written: what EOS does with /3 then is not captured); a
 module with any code but 6, 11 and 12.
+
+## Changes from the 2026-12-28 review
+
+- **A user holds one SSH key.** EOS 4.26.14M takes `username U ssh-key
+  secondary <key>` and then reads "secondary" as part of the key: it replaces
+  the first key and leaves a line sshd cannot use (seen on the switch,
+  2026-12-28). The bridge installs one of the controller's keys (the one that
+  is there already, else the first), logs the others, and removes a key the
+  controller no longer lists, the last one included.
+- `options.tls_verify: "true"` checks the certificate of an `https://` eAPI
+  URL (off by default: a switch's own is self-signed). `options.ssh_key` and
+  `options.known_hosts` are honoured, as in every SSH driver.
+- A port pushed with no native VLAN keeps the one it has: the driver has no
+  EOS form for "none", and VLAN 1 is not what the push asked for.
+- A mirror session made by hand keeps its number; one the bridge replaces is
+  removed under the number the running configuration shows.
+- Not fixed: a port's own settings (edge, BPDU guard, storm control,
+  isolation, FEC) are read from lane 1 of a split cage alone, so a lane 2-4
+  that differs is not corrected.

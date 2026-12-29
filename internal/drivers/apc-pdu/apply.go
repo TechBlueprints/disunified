@@ -77,6 +77,28 @@ func (c *Collector) ApplyOutlets(ctx context.Context, desired []devicemodel.Outl
 	return changed, nil
 }
 
+// PlanOutlets reports which outlets ApplyOutlets would switch, without
+// writing: the loop holds the first push of a run when this is non-empty.
+func (c *Collector) PlanOutlets(desired []devicemodel.OutletDesired) []int {
+	c.mu.Lock()
+	last := c.last
+	c.mu.Unlock()
+	if last == nil {
+		return nil
+	}
+	cur := make(map[int]devicemodel.Outlet, len(last.Outlets))
+	for _, o := range last.Outlets {
+		cur[o.Index] = o
+	}
+	var out []int
+	for _, d := range desired {
+		if have, ok := cur[d.Index]; ok && have.Switchable && d.On != have.On {
+			out = append(out, d.Index)
+		}
+	}
+	return out
+}
+
 // outletNameConfig renders the partial config.ini that renames outlets. A bare
 // section plus the keys is enough -- the card does not need the file's header
 // or the rest of its configuration -- and it applies live, with no reboot.
@@ -111,7 +133,8 @@ func truncateName(s string) string {
 }
 
 // CycleOutlet power-cycles one outlet: the card's own immediate-reboot
-// command, which is an off/on with the configured reboot duration between.
+// command, which is an off/on with the configured reboot duration between. It
+// is sent once (SNMP.SetInt): a repeat would cut the load a second time.
 func (c *Collector) CycleOutlet(ctx context.Context, idx int) error {
 	return c.r.SetInt(ctx, fmt.Sprintf("%s.%d", oidOutletCtlCmd, idx), outletCmdReboot)
 }
@@ -131,7 +154,7 @@ func (c *Collector) warnOnce(key, msg string) {
 // card will not take over SNMP.
 //
 // The section must carry Override= with the card's own MAC, spelled the way
-// the card writes it ("00 C0 B7 D2 A5 A1"): APC applies uploaded TCP/IP
+// the card writes it ("02 00 00 00 00 01"): APC applies uploaded TCP/IP
 // settings only when that key matches, so a file meant for one card cannot
 // re-address another. Without it the section is silently ignored -- the card
 // answers 226 and changes nothing (2026-09-22).

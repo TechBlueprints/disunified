@@ -14,7 +14,7 @@ place that device is managed from.
 
 ## Supported devices
 
-Everything below is verified live on UniFi Network 10.6 (a UniFi OS gateway),
+Everything below is verified live on UniFi Network 10.6 or 11.0 (a UniFi OS gateway),
 end to end from the UniFi UI — read (ports or outlets, stats, topology) and
 control (the controller's config applied back to the device).
 
@@ -117,8 +117,9 @@ What each driver does today:
   two transports: SNMPv1 to read identity and outlet state and to switch an
   outlet, and a partial `config.ini` uploaded over FTP to set an outlet's name
   (the name objects are read-only over SNMP). Writes need an SNMP community of
-  access type `Write+`, and `control.outlets` — the power-device equivalent of
-  `control.ports` — is off by default, because an outlet carries real load
+  access type `Write+`. `control.outlets`, the power-device equivalent of
+  `control.ports`, covers every outlet unless you set it: an outlet carries
+  real load, so set `"off"` or a list for a first run
   ([`docs/drivers/apc-pdu.md`](docs/drivers/apc-pdu.md)).
 
 ## Status: experimental, no warranty
@@ -130,7 +131,11 @@ running it against anything you care about.
   any kind, express or implied, and without any liability for damages or
   losses arising from its use (see [`LICENSE`](LICENSE)). If it misconfigures your
   device, takes down your network, or locks you out, that is on you.
-- **It writes to your device.** With `control` enabled it applies whatever
+- **It writes to your device, from the first run.** There is no read-only
+  mode: without a `control` block every port and outlet the driver can write
+  follows the controller, and `control.ports: "off"` / `control.outlets:
+  "off"` leave the device-wide settings (NTP, syslog, SSH keys, STP, the
+  address and more) following it. It applies whatever
   the controller pushes: it replaces the device's VLAN configuration,
   disables and re-enables ports, switches outlets and UPS outlet groups,
   changes speeds and breakouts, STP, LACP, storm control, NTP and syslog,
@@ -142,18 +147,20 @@ running it against anything you care about.
   the bridge from the device it manages. A wrong
   click in the UniFi UI, a controller bug, or a bug here can cut off the
   device, the hosts behind it, or the bridge itself.
-- **Verified on very little hardware:** the seven drivers above, each on one device, against UniFi
-  Network 10.6 on a UniFi OS gateway. Any other device, OS version or
+- **Verified on very little hardware:** the eight drivers above, each on one or a few devices, against UniFi
+  Network 10.6 and 11.0 on a UniFi OS gateway. Any other device, OS version or
   controller version is untested. Several features are marked as modelled but
   never verified live in [`docs/feature-map.md`](docs/feature-map.md).
 - **It speaks an undocumented protocol** reverse-engineered by the
   unifi-emu project and by watching real devices. A controller update can
   change it and break this bridge silently, or make the controller push
   something it never pushed before.
-- **Start safe:** run `-collect-once` and then monitoring only; back up the
-  device's running config; keep an out-of-band way into it; turn on `control`
-  for one unused port before `ports: all` (or one outlet before
-  `outlets: all`); use it only on controllers and devices you own or are
+- **Start safe:** back up the device's running config and keep an
+  out-of-band way into it; run `-collect-once` (nothing goes to the
+  controller, but it runs the driver's start, which on some drivers writes a
+  little: [`docs/install.md`](docs/install.md) §2); set `control.ports` to one
+  unused port (or `control.outlets` to one outlet) before you let it have
+  all of them; use it only on controllers and devices you own or are
   authorized to administer.
 
 ## How it works
@@ -165,7 +172,7 @@ UniFi controller  <── inform (TNBU/AES-GCM, every ~70 s) ──  disunified 
 
 - [`internal/devicemodel`](internal/devicemodel) — the vendor-neutral model of a device and the
   driver contract.
-- `internal/drivers/<driver>` — one driver per vendor/OS (`arista-eos`, `proxmox`, `podman`, `sonic`, `apc-pdu`, `apc-ups`, `apc-backups`, and `stub`, a file-described device for controller experiments), each with its own [`CLAUDE.md`](CLAUDE.md) of working notes; its write-up is `docs/drivers/<driver>.md`, its captures `docs/fixtures/<driver>-<version>/`, its scrub script `scripts/sanitize-<driver>.py`, and its wire-contract and replay cases `internal/device/contract_<driver>_test.go` and `internal/informloop/replay_<driver>_test.go`.
+- `internal/drivers/<driver>` — one driver per vendor/OS (`arista-eos`, `proxmox`, `podman`, `sonic`, `breakout`, `apc-pdu`, `apc-ups`, `apc-backups`, and `stub`, a file-described device for controller experiments), each with its own [`CLAUDE.md`](CLAUDE.md) of working notes; its write-up is `docs/drivers/<driver>.md`, its captures `docs/fixtures/<driver>-<version>/`, its scrub script `scripts/sanitize-<driver>.py`, and its wire-contract and replay cases `internal/device/contract_<driver>_test.go` and `internal/informloop/replay_<driver>_test.go`.
 - [`internal/device`](internal/device) — the inform session (forked from unifi-emu), payload,
   capability claims, persisted adoption state.
 - [`internal/unificfg`](internal/unificfg) — parses the controller's `system_cfg` pushes.
@@ -174,8 +181,9 @@ UniFi controller  <── inform (TNBU/AES-GCM, every ~70 s) ──  disunified 
   power-device model from the outlets.
 - [`internal/unifiapi`](internal/unifiapi) — controller REST API: names the device and its ports
   after the device itself on first provision, and seeds the controller's
-  port/outlet overrides from the device's live state so the first push
-  changes nothing.
+  port overrides from the device's live state so the first push
+  changes nothing (outlets are not seeded: a first push that would switch one
+  is held).
 - [`internal/sshrun`](internal/sshrun) — the SSH transport the host drivers (Proxmox, Podman, SONiC)
   share; [`internal/nutd`](internal/nutd) — the NUT server a UPS's "NUT Server" switch turns on.
 - [`contrib/sonic-image`](contrib/sonic-image) — the patch series and scripts that build the SONiC
@@ -204,12 +212,12 @@ From a checkout instead (also how you add a driver; Go 1.26+):
 ```sh
 go build ./cmd/disunified
 export DUI_DEVICE_USER=stu DUI_DEVICE_PASS=...
-./disunified -collect-once -device-url https://192.0.2.3/command-api   # prints the snapshot + suggested model
+./disunified -driver arista-eos -collect-once -device-url https://192.0.2.3/command-api   # prints the snapshot + suggested model
 ./disunified -config config.yaml                                       # bridges every device in the file
 ```
 
 The config lists devices under `devices:` (the pre-rename `switches:` key is
-still accepted). Identity (MAC, serial, hostname, uplink), the port layout,
+still accepted). Identity (MAC, hostname, uplink; the serial is the MAC's digits), the port layout,
 the port speed capabilities and the UniFi model to claim all come from the
 device. The adopted key lives under `state/`; keep it, one bridge per device.
 Every controller reply is recorded under `inform-log/`.
@@ -267,7 +275,7 @@ to paste as they are and fill in:
    [`docs/support-matrix.md`](docs/support-matrix.md). I have `<device / OS version>` at
    `<address>`. Follow that file's "How to close a gap": capture and scrub a
    fixture, extend the collector tests, run it against my controller at
-   `<controller>` read-only and then on unused port `<N>`, and open a PR that
+   `<controller>` with `control.ports` set to unused port `<N>` only, and open a PR that
    moves the row to verified with the evidence."*
 
 ### For an AI agent adding a new device

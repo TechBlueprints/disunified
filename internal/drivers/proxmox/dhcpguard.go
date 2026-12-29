@@ -14,7 +14,7 @@ import (
 )
 
 // DHCP guarding: UniFi's Rogue DHCP Server Detection on a node
-// (docs/drivers/proxmox.md §4f). While the controller has it on, a DHCP
+// (docs/drivers/proxmox.md §4c). While the controller has it on, a DHCP
 // server reply (UDP 67 -> 68) that enters the bridge from one of this
 // node's guest NICs on a guarded VLAN, from an address that is not one of
 // that VLAN's trusted servers, is counted against the guest's port and

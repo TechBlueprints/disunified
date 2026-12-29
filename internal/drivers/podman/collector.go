@@ -62,18 +62,20 @@ type Collector struct {
 	SlotsFile string
 	Log       *log.Logger
 
-	mu         sync.Mutex
-	host       string
-	prevCPU    cpuTimes
-	slots      map[string]int // endpoint key -> port index, as on the host
-	slotsKnown bool
-	last       *devicemodel.Snapshot
-	nm         nmState // NetworkManager's view of the uplink, from the last poll
-	uplinkNIC  string
-	nft        bool       // the host has nft
-	block      blockState // the client-Block table as the last collect listed it
-	warned     map[string]bool
-	knownNames map[int][]string
+	mu           sync.Mutex
+	host         string
+	prevCPU      cpuTimes
+	slots        map[string]int // endpoint key -> port index, as on the host
+	slotsUnsaved bool           // the slot file on the host is not what is held here
+	reapply      bool           // the uplink does not run its profile yet (ApplyAddress)
+	slotsKnown   bool
+	last         *devicemodel.Snapshot
+	nm           nmState // NetworkManager's view of the uplink, from the last poll
+	uplinkNIC    string
+	nft          bool       // the host has nft
+	block        blockState // the client-Block table as the last collect listed it
+	warned       map[string]bool
+	knownNames   map[int][]string
 }
 
 // NewCollector wraps a runner.
@@ -141,6 +143,13 @@ func (c *Collector) build(ctx context.Context, out string, now time.Time) (*devi
 	for _, need := range []string{"hostname", "links", "addr", "route", "phys", "networks", "ps"} {
 		if _, ok := sec[need]; !ok {
 			return nil, fmt.Errorf("podman: collector output lacks section %q", need)
+		}
+	}
+	// podman that failed prints nothing, podman with nothing to list "[]".
+	// Taken for "no containers", one failure would give every port away.
+	for _, need := range []string{"networks", "ps"} {
+		if strings.TrimSpace(sec[need]) == "" {
+			return nil, fmt.Errorf("podman: the host's podman did not answer (empty section %q)", need)
 		}
 	}
 	var links []ipLink
@@ -294,8 +303,10 @@ func (c *Collector) build(ctx context.Context, out string, now time.Time) (*devi
 		}
 	}
 	slots, changed := c.assignSlots(sec["slots"], eps, guestSlots)
-	if changed {
-		if err := c.writeSlots(ctx, slots); err != nil {
+	if changed || c.slotsUnsaved {
+		err := c.writeSlots(ctx, slots)
+		c.slotsUnsaved = err != nil
+		if err != nil {
 			c.warnOnce("slots-write", "slot file %s not written: %v (assignments held in memory)", c.SlotsFile, err)
 		}
 	}
@@ -355,8 +366,9 @@ func (c *Collector) build(ctx context.Context, out string, now time.Time) (*devi
 	c.mu.Lock()
 	if c.prevCPU.total > 0 && cpu.total > c.prevCPU.total {
 		dt := float64(cpu.total - c.prevCPU.total)
-		di := float64(cpu.idle - c.prevCPU.idle)
-		sys.CPUPercent = float64(int((100*(1-di/dt))*10+0.5)) / 10
+		// The kernel's idle count can go back by a tick: a signed difference.
+		di := float64(int64(cpu.idle - c.prevCPU.idle))
+		sys.CPUPercent = float64(int(min(100, max(0, 100*(1-di/dt)))*10+0.5)) / 10
 	}
 	c.prevCPU = cpu
 	c.mu.Unlock()

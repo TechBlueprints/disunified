@@ -3,11 +3,11 @@ package informloop
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/TechBlueprints/disunified/internal/atomicfile"
 	"github.com/TechBlueprints/disunified/internal/devicemodel"
 )
 
@@ -107,9 +107,5 @@ func (l *Loop) writeLayout() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", tmp, err)
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(path, append(b, '\n'), 0o600)
 }
