@@ -6,8 +6,8 @@
 # without undefined names, every make variable the new rules use is defined,
 # and the daemon's submodule commit can be fetched.
 #
-# Needs: bash 4 or later (associative arrays; macOS's /bin/bash 3.2 stops at
-# "sonic: unbound variable": run it as /opt/homebrew/bin/bash ./dry-run.sh),
+# Needs: bash 4 or later (associative arrays; under macOS's /bin/bash 3.2 it refuses to start:
+# run it as /opt/homebrew/bin/bash ./dry-run.sh),
 # git, gh is not needed; a python3 with jinja2 and pyang (pyflakes
 # optional), e.g.  python3 -m venv /tmp/v && /tmp/v/bin/pip install jinja2 pyang pyflakes
 #   PYTHON=/tmp/v/bin/python ./dry-run.sh
@@ -17,6 +17,7 @@
 # repository's series is not there yet, so the checks that need it did not run
 # (they print "wait").
 set -uo pipefail
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "dry-run.sh needs bash 4 or later, this is $BASH_VERSION" >&2; exit 1; }
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 RELEASE=${RELEASE:-202511}

@@ -101,6 +101,69 @@ would delete the rows too.
 Dropping it is a choice for later, with a breakout of a port in a snooping VLAN run on
 the virtual switch first.
 
-## The other repositories
+## sonic-swss
 
-Their sections are written with their series.
+Base: `77f2a9c663ed` (2026-12-20), SAI headers v1.19.2. 7 patches, the same seven.
+Built as packages for vs on trixie on 2026-12-29; the mock tests pass 1657 of 1657
+(the unpatched base 1641: the difference is the series' own 16 tests).
+
+| Patch | Verdict on 202611 |
+|---|---|
+| 0001 | kept, changed where the release forced it (below) |
+| 0002 | kept, same code. The capability query it answers came with sonic-swss#3934; the legacy-TH SAI still has to be asked on the switch whether it now says yes |
+| 0003 | kept, same code. New in the release: `withMatch()` leaves out a match field the SAI reports as not creatable. Whether the legacy-TH SAI reports `SRC_MAC` and `DST_MAC` as creatable is not known until the switch runs it |
+| 0004 | kept, same code. The counts are copied before the release's new "member already gone in the SAI" path in `removeVlanMember()`, so that path is covered |
+| 0005 | kept, **changed**: in the release a LAG member SET waits while the port is still in a VLAN, and the 202511 patch would have taken the LAG's group members out of the chip and made them again on every pass of that wait. It leaves them alone while the port waits (test `PortWaitingToJoinTheLagLeavesTheMembers`) |
+| 0006, 0007 | kept, same code: stporch did not change between the two bases |
+
+**0001.** `saihelper.cpp` queries `SAI_API_L2MC` into `sai_l2mc_api` itself now (the P4
+multicast manager), so l2mcorch uses that pointer and the patch's own
+`sai_l2mc_entry_api` is gone. `doVlanMemberTask()` removes the bridge port when its
+reference count is zero; that condition is kept, with the patch's retry of a
+refused removal. `l2mcmgrd` takes `$(ASAN_SOURCES)` like the other daemons.
+`removeVlan()` and `removeVlanMember()` ask l2mcorch only if there is one, because
+the release's mock tests remove VLANs without it. The release's opt-in Bazel build
+lists sources by hand; its `BUILD.bazel` files are not updated for l2mcorch or
+l2mcmgrd.
+
+## sonic-swss-common
+
+Base: `4e6e5e1f4731`. 0001 (the table names) kept, same content. **0002 dropped**:
+the libyang 3 port (`1431c3d35716`) is an ancestor of the base.
+
+## sonic-utilities
+
+Base: `e01741e37867`. 0001 kept, two conflicts from upstream refactors:
+`config/vlan.py` (the VLAN commands take a namespace and read `db.cfgdb`; the
+snooping checks in `vlan del` and `vlan member del` read the same connector) and
+`debug/main.py` (the Quagga branch is gone; `debug igmp-snooping loglevel` follows
+the FRR group). The command walk goes from 1236 to 1292 commands: 56 added, none
+lost or changed.
+
+A defect the patch carries on both releases, not fixed here: with
+`SONIC_CLI_IFACE_MODE=alias` the static-group and mrouter commands raise
+`TypeError` (eight calls to `interface_alias_to_name()` lack the `db` argument).
+The default naming mode is not affected.
+
+## sonic-sairedis
+
+Base: `18d5724e4df8`. 0001 kept, same code. The release starts syncd with `-G`
+(per-object counter discovery) on Broadcom, and with `-G` the release polls a split
+cage's lanes by itself, so the patch does nothing by default. It stays for the way
+back: `-G` makes syncd stop when one object of a counter group reads no counter
+(sonic-net/sonic-buildimage#31977), and the way out of that is
+`DEVICE_METADATA|localhost` `enable_per_port_counter_discovery` = `false`, where the
+unpatched code leaves the lanes unpolled again. Whether a Tomahawk-1 has such an
+object is a first-boot check on the switch.
+
+## sonic-mgmt-common
+
+Base: `cfca79172dd2`. **No patch**: 0001 (`cdb612efcf68`) is an ancestor of the base.
+
+## sonic-l2mcd
+
+Base unchanged (`651a13bdf036`; the daemon's repository has nothing newer). 0001 to
+0019 are byte for byte the 202511 ones. **0020 is new**: `l2mcd_mld_port.c` set a
+record pointer from the address of the whole array, which GCC 14 on Debian 13
+refuses by default (`-Wincompatible-pointer-types`); the address is the same
+without the `&`.
