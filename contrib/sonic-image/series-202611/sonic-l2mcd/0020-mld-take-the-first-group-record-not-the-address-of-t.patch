@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Clint Goudie-Nice <clint-goudie-nice@example.net>
+Date: Tue, 29 Dec 2026 10:13:43 -0500
+Subject: [PATCH] mld: take the first group record, not the address of the
+ array
+
+group_record is a one-element array that stands for the variable-length
+list, so &mesg->group_record is a pointer to the array, not to its first
+record. The address is the same, and GCC 12 only warned
+(-Wincompatible-pointer-types); GCC 14, Debian 13's compiler, makes that
+an error by default and the package does not build:
+
+  port/l2mcd_mld_port.c: initialization of 'MLDV2_GROUP_RECORD *' from
+  incompatible pointer type 'MLDV2_GROUP_RECORD (*)[1]'
+
+Write it as the same function does a few lines above, without the '&'.
+No change in what the code does.
+---
+ port/l2mcd_mld_port.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/port/l2mcd_mld_port.c b/port/l2mcd_mld_port.c
+index 67476db0f102b9d8801f397d512e38941d657b96..76cfffdf42f0ca2cb97af59c010eb69fec204d72 100644
+--- a/port/l2mcd_mld_port.c
++++ b/port/l2mcd_mld_port.c
+@@ -3749,7 +3749,7 @@ BOOLEAN mcast_validate_mld_packet(IP6_RX_PKT_MSG *mld_pkt_msg)
+                                mldver, mcast_print_addr(&dest_addr), mcast_print_addr(&mldv2_addr));
+                 return FALSE;
+             }
+-            MLDV2_GROUP_RECORD *mldv2_group_rec = &mesg->group_record;
++            MLDV2_GROUP_RECORD *mldv2_group_rec = mesg->group_record;
+             int num_srcs = ntohs(mldv2_group_rec->num_srcs);
+             if (num_srcs != 1)
+             {
