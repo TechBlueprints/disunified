@@ -354,7 +354,20 @@ plan in `docs/drivers/sonic.md` §8 and its rules for live work (§11.3):
   restores the sysctls, so the image is a plain install. Background: 202505's `reboot` arms
   the CPLD watchdog for 180 s, and only the next boot's `watchdogutil disarm`
   (the platform `Watchdog()` constructor) turns it off.
-- **`vs-test.sh`**: §8.9 V1-V3, V6, V7 on a VS. **`vs-hosts.sh up`** gives a VS
+- **`post-upgrade-check.sh`** (run on the switch as admin): is the switch on the new
+  image the switch it was? `before` on the old image, right before `arm`, records the
+  state in `/host/post-upgrade-check/before.json`; `after [seconds]` on the new image,
+  inside the dead-man's minutes and before `confirm`, reads it again and compares:
+  containers, orchagent and syncd (and whether syncd runs with `-G`), link, speed,
+  MTU and FEC of every port, port channels and their members, VLAN members, ACL
+  tables and rules, the mirror session, addresses and the default route, the snooping
+  tables, the split lanes' counters, and this boot's syslog (failed FDB and ACL
+  creates, ACL match fields orchagent left out, the kinds of error line the old image
+  did not log). CONFIG_DB differences are named by row and field, never with a value.
+  Exit status 1 with a `FAIL` line: do not confirm. It writes nothing but that
+  directory (root's, 0700: the record holds a copy of CONFIG_DB).
+- **`vs-test.sh`**: §8.9 V1-V3, V6, V7 on a VS. `RELEASE=202611` for an
+  image of that series (the default is 202511). **`vs-hosts.sh up`** gives a VS
   with one NIC two test hosts (veth pairs `eth3`/`eth4` = Ethernet8/Ethernet12,
   far ends in namespaces h1/h2, nothing leaves the VM; restarts swss), and
   **`vs-join-test.sh`** runs V4 (IGMPv3 and IGMPv2 joins and leaves from the hosts'
