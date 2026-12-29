@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Clint Goudie-Nice <clint-goudie-nice@example.net>
+Date: Sun, 1 Nov 2026 04:06:55 -0700
+Subject: [PATCH] seastone: run the DX010 on the legacy-TH SAI (13.2.1), like the
+ 7060CX
+
+202511 split Tomahawk-1 off the Broadcom XGS SAI to a separate
+"legacy-TH" SAI kept on 13.2.1 (sonic-buildimage#25878, #26136:
+"Broadcom would still support TH SAI with current version, but no
+upgrade plan"). On 202611 the two are 13.2.1.141 (legacy-TH) and
+16.1.0.0.0.0.2.4 (XGS). Only the Arista 7060CX-32S was moved; the
+Seastone DX010, the same BCM56960, still says "broadcom" and would get
+the XGS SAI, which nobody upstream has reported running on a Tomahawk-1.
+A DX010 has run 13.2.1.100 from a 202511 image with this patch since
+November 2026, and one on 202605 was brought up on 13.2.1.120
+(sonic-buildimage#28125, #28127).
+
+Two lines:
+- platform_asic: broadcom -> broadcom-legacy-th, so the image installs
+  docker-syncd-brcm-legacy-th on this platform.
+- one-image.mk: the ONIE image never listed the legacy-TH BDE/knet
+  kernel modules in LAZY_BUILD_INSTALLS (only the Arista ABOOT image
+  does), so a legacy-TH box booted the ONIE image with no BDE and
+  syncd could not attach the ASIC (#28125). Added.
+
+The image for the DX010 is then target/sonic-broadcom-legacy-th.bin:
+make target/sonic-broadcom.bin builds one ONIE image per machine
+(broadcom, broadcom-dnx, broadcom-legacy-th), and each installs only on
+the platforms whose platform_asic names its machine (install.sh checks
+platforms_asic). sonic-broadcom.bin will refuse the DX010 after this.
+
+This commit is separate so the build can leave it out and take the XGS
+SAI instead (build.sh DX010_SAI=xgs).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ device/celestica/x86_64-cel_seastone-r0/platform_asic | 2 +-
+ platform/broadcom/one-image.mk                        | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/device/celestica/x86_64-cel_seastone-r0/platform_asic b/device/celestica/x86_64-cel_seastone-r0/platform_asic
+index 9604676527653dcf7b6046fdda7ba52026b7f56f..7974af6a10ad10554072ca3e49941ed71931f3b6 100644
+--- a/device/celestica/x86_64-cel_seastone-r0/platform_asic
++++ b/device/celestica/x86_64-cel_seastone-r0/platform_asic
+@@ -1 +1 @@
+-broadcom
++broadcom-legacy-th
+diff --git a/platform/broadcom/one-image.mk b/platform/broadcom/one-image.mk
+index df96f7202cc42a83d4bc7c79a1ab31154b521387..761402b9a2947a36dba56a08847812f5f11580b2 100755
+--- a/platform/broadcom/one-image.mk
++++ b/platform/broadcom/one-image.mk
+@@ -152,7 +152,7 @@ ifeq ($(INSTALL_ARISTA_FIRMWARE),y)
+ $(SONIC_ONE_IMAGE)_LAZY_INSTALLS += $(ARISTA_FIRMWARE)
+ endif
+ 
+-$(SONIC_ONE_IMAGE)_LAZY_BUILD_INSTALLS = $(BRCM_OPENNSL_KERNEL) $(BRCM_DNX_OPENNSL_KERNEL)
++$(SONIC_ONE_IMAGE)_LAZY_BUILD_INSTALLS = $(BRCM_OPENNSL_KERNEL) $(BRCM_DNX_OPENNSL_KERNEL) $(BRCM_LEGACY_TH_OPENNSL_KERNEL)
+ ifeq ($(INSTALL_DEBUG_TOOLS),y)
+ $(SONIC_ONE_IMAGE)_DOCKERS += $(SONIC_INSTALL_DOCKER_DBG_IMAGES)
+ $(SONIC_ONE_IMAGE)_DOCKERS += $(filter-out $(patsubst %-$(DBG_IMAGE_MARK).gz,%.gz, $(SONIC_INSTALL_DOCKER_DBG_IMAGES)), $(SONIC_INSTALL_DOCKER_IMAGES))
+-- 
+2.50.1 (Apple Git-155)
+

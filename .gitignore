@@ -48,6 +48,7 @@ authorized_keys
 
 # the SONiC image kit's work clones and build trees stay outside the repo
 contrib/sonic-image/src
+contrib/sonic-image/src-202611
 contrib/sonic-image/dryrun
 contrib/sonic-image/inspect
 contrib/sonic-image/vs-test
