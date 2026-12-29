@@ -18,6 +18,7 @@ cmds=(
   dns "dns nameserver" "dns nameserver add" "dns nameserver del"
   syslog "syslog add" "syslog del" ntp "ntp add" "ntp del"
   clock "clock timezone"
+  acl "acl add" "acl add table" "acl remove" "acl remove table"
   igmp-snooping mld-snooping feature "feature state"
 )
 for c in "${cmds[@]}"; do
