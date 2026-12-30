@@ -101,19 +101,24 @@ def uptime():
         return float(f.read().split()[0])
 
 def syslog():
-    """This boot's lines (syslog stamps local time as '2026 Dec 29 16:52:36.954342')."""
+    """This boot's lines: all after the last one the host itself stamped before the boot
+    ('2026 Dec 29 16:52:36.954342', local time). A container's lines ('swss#orchagent:')
+    do not mark it: 202611's rsyslog prints the sender's own time, and syncd's container
+    runs in UTC."""
     boot = time.time() - uptime() - 5
     out = []
     for path in ('/var/log/syslog.1', '/var/log/syslog'):
         try:
             with open(path, errors='replace') as f:
                 for line in f:
-                    try:
-                        at = time.mktime(time.strptime(line[:20], '%Y %b %d %H:%M:%S'))
-                    except ValueError:
-                        continue
-                    if at >= boot:
-                        out.append(line.rstrip('\n'))
+                    out.append(line.rstrip('\n'))
+                    w = line.split(None, 6)
+                    if len(w) == 7 and '#' not in w[6].split(':', 1)[0]:
+                        try:
+                            if time.mktime(time.strptime(line[:20], '%Y %b %d %H:%M:%S')) < boot:
+                                out.clear()
+                        except ValueError:
+                            pass
         except OSError:
             pass
     return out
