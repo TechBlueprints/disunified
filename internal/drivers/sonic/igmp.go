@@ -502,6 +502,9 @@ func loggedCmds(cmds []string) []string {
 		if v := stpWaitVLANs(shellWords(c)); v != nil {
 			out[i] = "python3 <stp instance wait> " + strings.Join(v, " ")
 		}
+		if v := stpDownPorts(shellWords(strings.TrimPrefix(c, "sudo "))); v != nil {
+			out[i] = "python3 <stp down wait> " + strings.Join(v, " ")
+		}
 		if raw, ok := l2mcArgJSON(c); ok {
 			var ops []l2mcOp
 			if json.Unmarshal([]byte(raw), &ops) == nil {

@@ -248,8 +248,9 @@ func TestReplayLaneSwitchJoin(t *testing.T) {
 		"sudo config vlan member del -m 2,8,9,10,69,1000,2000,3000,4000,4010,4094 PortChannel201",
 		"<bridge-port wait PortChannel201>",
 		"sudo config portchannel del PortChannel201",
-		"sudo config interface breakout -f -y Ethernet4 '1x100G[40G]' </dev/null",
 	}
+	head = append(append(head, sonic.STPLeaveLines("Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7")...),
+		"sudo config interface breakout -f -y Ethernet4 '1x100G[40G]' </dev/null")
 	if len(got) < len(head) {
 		t.Fatalf("the join wrote %q", got)
 	}

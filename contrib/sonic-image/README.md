@@ -84,7 +84,9 @@ while it installs, for the `.bin` and its unpacked payload.
 - Two faults were the driver's and are fixed there: a swss restart that ran
   twice (`docs/drivers/sonic.md` §11.47) and a trap group name the image uses
   itself (§11.42.5). **A switch needs a bridge build with both before it runs
-  202611.**
+  202611.** The driver's reads and writes against this image, a third fix (a
+  breakout of a port that is up, on either release) and the order for a real
+  switch are in §11.51.
 - The upgrade, the rollback and the dead-man running out were rehearsed with
   `sonic-upgrade.sh` and `post-upgrade-check.sh`: `config_db.json` came through
   byte for byte, and `db_migrator` changed the running database only

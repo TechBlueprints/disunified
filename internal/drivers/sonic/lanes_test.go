@@ -247,11 +247,12 @@ func TestLaneAggregateAndJoin(t *testing.T) {
 		"sudo config vlan member del 4094 PortChannel201",
 		bridgePortWait("PortChannel201"),
 		"sudo config portchannel del PortChannel201",
+	}
+	head = append(append(head, STPLeaveLines("Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7")...),
 		"sudo config interface breakout -f -y Ethernet4 '1x100G[40G]' </dev/null",
 		"sudo config interface startup Ethernet4",
 		"sudo config vlan member add -u 4094 Ethernet4",
-		save,
-	}
+		save)
 	if !reflect.DeepEqual(got, head) {
 		t.Errorf("join\n  got  %q\n  want %q", got, head)
 	}

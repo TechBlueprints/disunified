@@ -114,3 +114,100 @@ func stpWaitVLANs(w []string) []string {
 	}
 	return nil
 }
+
+// stpLeave shuts the cage's interfaces that are up and waits for their
+// spanning-tree state to be down and taken, ahead of a breakout, where
+// disunified-l2d runs spanning tree (docs/drivers/sonic.md §11.51.3).
+//
+// `config interface breakout` shuts the port and deletes it a few
+// milliseconds later. l2d hears the shut port's state change while it is
+// still in Bridge and writes "disabled" for it; orchagent runs portsorch
+// before StpOrch in each pass, so the port's last VLAN member and its bridge
+// port go first, and StpOrch then makes the port a bridge port again for the
+// late state (addStpPort). Nothing removes that one: orchagent keeps the
+// port ("Cannot remove port as bridge port OID is present"), and the CLI
+// gives up after a minute with no PORT row for the cage. A port that is down
+// has nothing left to say when it leaves, so it is made so first.
+//
+// If the batch ends before the breakout, the port stays shut until the next
+// apply, which sees it down against the push and starts it.
+func (pl *plan) stpLeave(idx int, ports []string, write func(int, string, func(*swState))) {
+	st := pl.sim
+	if st.stpFeature || st.l2.Conf == nil || !st.l2.Conf.STP.Enabled {
+		return
+	}
+	var up []string
+	for _, p := range ports {
+		if st.field(p, "admin_status") == "up" {
+			up = append(up, p)
+		}
+	}
+	if len(up) == 0 {
+		return
+	}
+	for _, p := range up {
+		lane := p
+		write(idx, "config interface shutdown "+lane, func(s *swState) { s.setField(lane, "admin_status", "down") })
+	}
+	write(idx, stpDownWait(up), nil)
+}
+
+// stpDownWaitLimit bounds stpDownWait: l2d hears the kernel's state change
+// at once and orchagent takes the write within a second.
+const stpDownWaitLimit = 10
+
+// stpDownWaitScript waits until each port of sys.argv[2:] is disabled in the
+// kernel bridge (or no member of it), l2d's row for it says so in every VLAN
+// CONFIG_DB has, and none of its rows is still queued for orchagent (the
+// producer's _STP_PORT_STATE_TABLE key), on two reads 0.2 s apart -- or l2d's
+// spanning tree is off. Exits 1 with the reason after sys.argv[1] seconds.
+// Read-only; stdin is not read.
+const stpDownWaitScript = `import sys, time
+from swsscommon.swsscommon import SonicV2Connector
+limit, ports = float(sys.argv[1]), sys.argv[2:]
+db = SonicV2Connector(use_unix_socket_path=True)
+db.connect(db.STATE_DB)
+db.connect(db.APPL_DB)
+db.connect(db.CONFIG_DB)
+def busy(p):
+    try:
+        with open("/sys/class/net/%s/brport/state" % p) as f:
+            if f.read().strip() != "0":
+                return True
+    except OSError:
+        pass
+    if db.keys(db.APPL_DB, "_STP_PORT_STATE_TABLE:%s:*" % p):
+        return True
+    for k in db.keys(db.APPL_DB, "STP_PORT_STATE_TABLE:%s:*" % p) or []:
+        if db.get(db.APPL_DB, k, "state") != "0" and db.exists(db.CONFIG_DB, "VLAN|Vlan" + k.rsplit(":", 1)[1]):
+            return True
+    return False
+end, quiet = time.time() + limit, 0
+while True:
+    if db.get(db.STATE_DB, "DUI_STP_TABLE|Bridge", "enabled") != "yes":
+        sys.exit(0)
+    left = [p for p in ports if busy(p)]
+    quiet = 0 if left else quiet + 1
+    if quiet == 2:
+        sys.exit(0)
+    if time.time() > end:
+        print("%s: shut, but its spanning-tree state has not settled after %d s (is disunified-l2d running?); not broken out (a state that arrives as the port goes keeps orchagent from removing it, docs/drivers/sonic.md 11.51.3)" % (", ".join(left) or "the cage", limit))
+        sys.exit(1)
+    time.sleep(0.2)
+`
+
+// stpDownWait is the batch line that runs stpDownWaitScript for ports, in
+// stpMapWait's form.
+func stpDownWait(ports []string) string {
+	lit, _ := json.Marshal(stpDownWaitScript)
+	return fmt.Sprintf("python3 -c %s %d %s </dev/null", sshrun.ShellQuote("exec("+string(lit)+")"), stpDownWaitLimit, strings.Join(ports, " "))
+}
+
+// stpDownPorts are the ports of a stpDownWait line, nil for another.
+func stpDownPorts(w []string) []string {
+	if len(w) >= 6 && w[0] == "python3" && w[1] == "-c" && w[len(w)-1] == "</dev/null" &&
+		strings.Contains(w[2], "_STP_PORT_STATE_TABLE:%s:*") && w[3] == strconv.Itoa(stpDownWaitLimit) {
+		return w[4 : len(w)-1]
+	}
+	return nil
+}

@@ -51,11 +51,11 @@ import (
 //	             sonic.md §11.5) -- and claims them, so the controller's
 //	             settings apply as on its own switches.
 //
-// Verified on SONiC 202505.1238524-ff3c0c9f6 (virtual switch, hardware SKU
-// Seastone-DX010). Control (docs/drivers/sonic.md §6: ports, VLANs, STP,
-// NTP, syslog, SNMP, SSH keys, reboot, the static address; §7.5: time
-// zone, hostname, locate via the status LED, dynamic port breakout -- the
-// last two hardware-untested) writes `sudo config …` commands, so the login user needs passwordless sudo (the admin
+// Verified on SONiC 202505 (virtual switch and DX010) and 202511 (DX010,
+// this repo's image), and on the virtual switch of this repo's 202611
+// image (docs/drivers/sonic.md §11.51). Control (§6 there: ports, VLANs,
+// STP, NTP, syslog, SNMP, SSH keys, reboot, the static address; §7.5: time
+// zone, hostname, locate via the status LED, dynamic port breakout) writes `sudo config …` commands, so the login user needs passwordless sudo (the admin
 // user has it). The managed NTP/syslog/SNMP entries are remembered in
 // <state_dir>/sonic-managed.json (state_dir is set by the bridge, next to
 // device.json). Over SSH an address change dials the new address with the

@@ -4,9 +4,11 @@
 // tables the driver needs through swsscommon and prints them as tagged
 // JSON sections, plus a few Linux facts. Writes are in control.go.
 //
-// Verified on SONiC 202505.1238524-ff3c0c9f6 (the virtual switch, hardware
-// SKU Seastone-DX010); see docs/drivers/sonic.md §5 for the specification
-// and docs/fixtures/sonic-202505.1238524-ff3c0c9f6/ for the capture.
+// Written against SONiC 202505.1238524-ff3c0c9f6 (the virtual switch,
+// hardware SKU Seastone-DX010; docs/fixtures/sonic-202505.1238524-ff3c0c9f6/),
+// in use on the DX010 on this repo's 202511 image, and run on the virtual
+// switch of its 202611 image (docs/drivers/sonic.md §11.51); §5 there is
+// the specification.
 package sonic
 
 import (

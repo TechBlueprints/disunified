@@ -642,6 +642,8 @@ func (f *FixtureRunner) apply(line string) error {
 		return f.isolationWaited(isolationWaitPort(w))
 	case bridgeWaitPort(w) != "":
 		return f.bridgeWaited(bridgeWaitPort(w))
+	case stpDownPorts(w) != nil:
+		return f.stpDownWaited(stpDownPorts(w))
 	case stpWaitVLANs(w) != nil:
 		return f.stpWaited(stpWaitVLANs(w))
 	case line == l2dNudge:

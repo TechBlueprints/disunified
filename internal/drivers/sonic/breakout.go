@@ -502,6 +502,9 @@ func (pl *plan) breakoutTo(d devicemodel.PortDesired, idx, speed int, target brk
 	pl.isolationLeave(d.Index, pl.sim.cagePorts(idx), write)
 	// ... nor one that a static FDB entry names (§11.40).
 	pl.fdbLeave(d.Index, pl.sim.cagePorts(idx), write)
+	// ... nor may a spanning-tree state of a port that was up still be on
+	// its way when the port leaves its VLANs (§11.51.3).
+	pl.stpLeave(d.Index, pl.sim.cagePorts(idx), write)
 	// The guard's counted rules name the lanes that go (acl_count.go).
 	pl.dropInPortRules(d.Index, pl.sim.cagePorts(idx), write)
 	// ... and so do the IGMP tables' rows (strings in YANG: -f leaves them).

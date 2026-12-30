@@ -155,7 +155,7 @@ func TestReplaySonicDX010BreakoutSeries(t *testing.T) {
 	if n != 7 {
 		t.Errorf("4x25G took %d of Ethernet4's 7 reserved-group rows out before the breakout", n)
 	}
-	want := append(append([]string{"sudo config interface breakout -f -y Ethernet4 '4x25G[10G]' </dev/null"}, childIntent("Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7")...), brkSave)
+	want := append(append(append(sonic.STPLeaveLines("Ethernet4"), "sudo config interface breakout -f -y Ethernet4 '4x25G[10G]' </dev/null"), childIntent("Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7")...), brkSave)
 	if len(got) < len(want) {
 		t.Fatalf("4x25G wrote %q", got)
 	}
@@ -180,7 +180,7 @@ func TestReplaySonicDX010BreakoutSeries(t *testing.T) {
 	if n != 28 {
 		t.Errorf("2x50G took %d of the four lanes' 28 rows out before the breakout", n)
 	}
-	want = append(append([]string{"sudo config interface breakout -f -y Ethernet4 '2x50G' </dev/null"}, childIntent("Ethernet4", "Ethernet6")...), brkSave)
+	want = append(append(append(sonic.STPLeaveLines("Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7"), "sudo config interface breakout -f -y Ethernet4 '2x50G' </dev/null"), childIntent("Ethernet4", "Ethernet6")...), brkSave)
 	if len(got) < len(want) {
 		t.Fatalf("2x50G wrote %q", got)
 	}
@@ -192,7 +192,7 @@ func TestReplaySonicDX010BreakoutSeries(t *testing.T) {
 	// layout: no reconcile in between.
 	r.l.collect(context.Background())
 	got, _ = l2mcUnbound(t, r.push("system_cfg-dx010-brk-4-join.txt", "f49b55fc0441cb65"), "Ethernet4", "Ethernet6")
-	want = append(append([]string{"sudo config interface breakout -f -y Ethernet4 '1x100G[40G]' </dev/null"}, childIntent("Ethernet4")...), brkSave)
+	want = append(append(append(sonic.STPLeaveLines("Ethernet4", "Ethernet6"), "sudo config interface breakout -f -y Ethernet4 '1x100G[40G]' </dev/null"), childIntent("Ethernet4")...), brkSave)
 	if len(got) < len(want) {
 		t.Fatalf("join wrote %q\nlog:\n%s", got, r.log.String())
 	}
@@ -277,5 +277,6 @@ func TestReplaySonicDX010LanesAt1G(t *testing.T) {
 		"sudo config interface speed Ethernet6 1000", "sudo config interface speed Ethernet7 1000", brkSave})
 	r.cycle("1G")
 	got, _ := l2mcUnbound(t, r.push("system_cfg-dx010-brk-4-join.txt", "7e75422bf845c58e"), "Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7")
-	wantWrites(t, "join from 1G", got[:1], []string{"sudo config interface breakout -f -y Ethernet4 '1x100G[40G]' </dev/null"})
+	want := append(sonic.STPLeaveLines("Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7"), "sudo config interface breakout -f -y Ethernet4 '1x100G[40G]' </dev/null")
+	wantWrites(t, "join from 1G", got[:len(want)], want)
 }
