@@ -6,7 +6,9 @@
 #   post-upgrade-check.sh before        on the old image, right before arming or
 #                                       rebooting: records the switch's state in
 #                                       /host/post-upgrade-check/before.json (/host
-#                                       is shared by the images)
+#                                       is shared by the images), and this script as
+#                                       /host/post-upgrade-check.sh, because
+#                                       /home/admin does not come along
 #   post-upgrade-check.sh after [secs]  on the new image: reads the same state and
 #                                       compares. A switch still settling is read
 #                                       again, for up to <secs> (default 240)
@@ -16,7 +18,7 @@
 # `sonic-upgrade.sh rollback`, or let the timer run out), 2 it could not check.
 #
 # It only reads: SONiC's Redis databases, docker, syslog, /proc. The one thing it
-# writes is its own directory in /host (root's, 0700: before.json holds a copy of
+# writes, that copy aside, is its own directory in /host (root's, 0700: before.json holds a copy of
 # CONFIG_DB, secrets included). It prints names of rows and fields, never a value of
 # CONFIG_DB, and masks the rows whose name is itself a credential.
 #
@@ -29,6 +31,9 @@ mode=${1:-}
 wait=${2:-240}
 case "$mode" in before|after|show) ;; *) sed -n '2,/^set -e/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;; esac
 case "$wait" in ''|*[!0-9]*) echo "'$wait' is not a number of seconds"; exit 2 ;; esac
+if [ "$mode" = before ] && ! [ "$0" -ef /host/post-upgrade-check.sh ]; then
+  sudo install -m 0755 "$0" /host/post-upgrade-check.sh
+fi
 exec sudo python3 - "$mode" "$DIR" "$wait" <<'PY'
 import json, os, re, subprocess, sys, time
 
@@ -399,7 +404,7 @@ elif mode == 'before':
         os.fsync(f.fileno())
     os.replace(tmp, BEFORE)
     summary(s)
-    print('recorded in ' + BEFORE)
+    print('recorded in ' + BEFORE + '; on the new image: bash /host/post-upgrade-check.sh after')
 else:
     try:
         with open(BEFORE) as f:

@@ -43,7 +43,9 @@ The why, the validation plan and the hard unknowns are in
 `build.sh` and `dry-run.sh` work on SONiC 202511 unless told otherwise;
 `RELEASE=202611` in front of either selects the port to **202611**. Everything
 else in this file describes 202511, which stays the release to build until a
-202611 image has been confirmed on a switch (none has been built yet).
+202611 image has been confirmed on a switch: images are built and the virtual
+switch passed this kit's tests ("202611 on the virtual switch" below), no
+switch has booted one.
 
 | | `RELEASE=202511` (default) | `RELEASE=202611` |
 |---|---|---|
@@ -67,6 +69,39 @@ Docker's default bridge does not have. Set the variable yourself to replace it.
 `series` file: it prints `wait` for each check that needs it, and `build.sh`'s
 preflight refuses to start. A repository that needs no patches has a `series` file
 holding only a comment.
+
+### 202611 on the virtual switch (2026-12-29)
+
+Image `igmp-202611.20261229-5e4a038e9`, about five hours for all four images
+on 16 cores. `sonic-broadcom-legacy-th.bin` is 1.28 GB (202511: 1.13 GB); it
+takes about 2.9 GB of `/host` once installed (2.5 GB) and about as much again
+while it installs, for the `.bin` and its unpacked payload.
+
+- Every script here ran with 202511's results: `cli-help-capture.sh` with
+  `check-help.py`, `vs-test.sh`, `vs-join-test.sh`, `vs-inject.sh`,
+  `vs-stp-test.sh` (stock and LAG), the hold, gate, join, leave and CoPP rigs
+  of `vs-stp-hold/`, and `vs-dot1x-move/`.
+- Two faults were the driver's and are fixed there: a swss restart that ran
+  twice (`docs/drivers/sonic.md` §11.47) and a trap group name the image uses
+  itself (§11.42.5). **A switch needs a bridge build with both before it runs
+  202611.**
+- The upgrade, the rollback and the dead-man running out were rehearsed with
+  `sonic-upgrade.sh` and `post-upgrade-check.sh`: `config_db.json` came through
+  byte for byte, and `db_migrator` changed the running database only
+  (`VERSIONS`, `DEVICE_METADATA synchronous_mode` where it was absent, rows for
+  the new features). What is changed under 202611 is not in 202511's
+  configuration after a rollback.
+- Not shown by a virtual switch: the SAI and its counters (202611 starts syncd
+  with `-G` on Broadcom), the platform modules and fan control, ACLs,
+  snooping, mirroring and CoPP in the chip, and the real boot's timing.
+
+The rigs assume some things that a VS does not have by itself: `vs-test.sh`
+wants the L2 preset (`sonic-cfggen -H -k Seastone-DX010 --preset l2 -p`), not the
+routed factory default; run `vs-hosts.sh down` before `vs-stp-test.sh`, whose
+`setup-lag` also wants Ethernet20-32 out of the preset's Vlan1000; and where
+the bridge has run, `config vlan member del` and a port channel's members are
+refused until its `L2MC_STATIC_*` rows for those ports are removed (and a
+member's MTU must be the port channel's).
 
 ## The series in one table
 
@@ -328,7 +363,9 @@ plan in `docs/drivers/sonic.md` §8 and its rules for live work (§11.3):
   files (disunified-l2d with its unit, hook and `/etc/sonic/disunified`, the
   802.1X hostapd, the fan die helper), so the first boot runs spanning tree
   from systemd as an ordinary reboot does; it prints what it carried
-  (disunified `docs/drivers/sonic.md` §11.45). `confirm` leaves them. `confirm`, `rollback`, `status`. To arm an image that an
+  (disunified `docs/drivers/sonic.md` §11.45). `confirm` leaves them. `/home/admin` does not come
+  along, so `arm` leaves the script in `/host`: on the new image run
+  `bash /host/sonic-upgrade.sh confirm` (or `rollback`, `status`). To arm an image that an
   earlier arm installed, `sonic-installer remove -y <image>` first (arm refuses and
   says so): re-arming it in place would boot the config it migrated then. The
   202511 vs image takes 6.8 GB installed plus the installer while it installs (`/tmp`
@@ -361,12 +398,13 @@ plan in `docs/drivers/sonic.md` §8 and its rules for live work (§11.3):
   (the platform `Watchdog()` constructor) turns it off.
 - **`post-upgrade-check.sh`** (run on the switch as admin): is the switch on the new
   image the switch it was? `before` on the old image, right before `arm`, records the
-  state in `/host/post-upgrade-check/before.json`; `after [seconds]` on the new image,
+  state in `/host/post-upgrade-check/before.json` and leaves the script in `/host`;
+  `bash /host/post-upgrade-check.sh after [seconds]` on the new image,
   inside the dead-man's minutes and before `confirm`, reads it again and compares:
   containers, orchagent and syncd (and whether syncd runs with `-G`), link, speed,
   MTU and FEC of every port, port channels and their members, VLAN members, ACL
   tables and rules, the mirror session, addresses and the default route, the snooping
-  tables, the split lanes' counters, and this boot's syslog (failed FDB and ACL
+  tables, what the chip does with each protocol's CPU trap, the split lanes' counters, and this boot's syslog (failed FDB and ACL
   creates, ACL match fields orchagent left out, the kinds of error line the old image
   did not log). CONFIG_DB differences are named by row and field, never with a value.
   Exit status 1 with a `FAIL` line: do not confirm. It writes nothing but that

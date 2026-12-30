@@ -13,6 +13,8 @@
 #       driver's files (spanning tree's l2d and mstpd, 802.1X, the fan die helper;
 #       carry_driver_files), and prints what it carried.
 #       Then reboot by hand: sudo reboot
+#       /home/admin does not come along, so arm leaves this script in
+#       /host/sonic-upgrade.sh: run confirm and rollback from there.
 #   sonic-upgrade.sh status
 #   sonic-upgrade.sh confirm      on the new image, once it is proven: disarm the
 #                                 dead-man, remove it, make the new image the default
@@ -408,11 +410,13 @@ EOF
     say "trial pieces placed: boot trace, CPLD watchdog fed every 20 s (120 s), watchdog-control's disarm logged"
   fi
   printf 'old=%s\nnew=%s\narmed=%s\nminutes=%s\n' "$old" "$new" "$(date -u +%FT%TZ)" "$min" | sudo tee "$STATE" > /dev/null
+  # /host is the one directory both images have
+  [ "$0" -ef /host/sonic-upgrade.sh ] || sudo install -m 0755 "$0" /host/sonic-upgrade.sh
   inst set-next-boot "$new"   # last: everything the new image needs to come back from is in it
   ARM_OLD=""
   say "armed: default stays $old, next boot (once) $new, dead-man ${min} min after it boots"
   sudo sonic-installer list
-  echo "now: sudo reboot   (then, on $new: sonic-upgrade.sh confirm, or let the dead-man return to $old)"
+  echo "now: sudo reboot   (then, on $new: bash /host/sonic-upgrade.sh confirm, or let the dead-man return to $old)"
 }
 
 status() {
@@ -426,7 +430,7 @@ status() {
     echo "armed: the dead-man runs on this image"
     systemctl list-timers "$UNIT.timer" --all --no-pager 2>/dev/null | sed -n 1,3p || true
   else
-    echo "armed: the dead-man waits in the new image (not running on this one)"
+    echo "armed: the dead-man is in the new image, not on this one (if that image has already booted, its timer ran out or it was rolled back)"
   fi
 }
 
@@ -471,5 +475,5 @@ case "${1:-}" in
   status) status ;;
   confirm) confirm ;;
   rollback) rollback ;;
-  *) sed -n '2,25p' "$0"; exit 2 ;;
+  *) sed -n '2,/^set -e/p' "$0" | sed '$d'; exit 2 ;;
 esac
