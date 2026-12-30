@@ -6612,8 +6612,10 @@ full, or the PWM's last value held between that sensor's warming and
 cooling lines), and the highest is written. It fails closed:
 
 - a sensor that cannot be read, or reads anything but a number, ends it
-  through `restorefans` (every PWM at full). Before 0016, a reading that
-  was not a number counted as 0 °C and dropped the PWM to its floor;
+  through `restorefans` (every PWM at full). Before 0016, a word or an
+  empty line counted as 0 °C and dropped the PWM to its floor, and `N/A`,
+  `45.5` or a hex number left it at its last value, whatever the temperature
+  did (the old script run against test files, 2026-12-30);
 - the start-up file check covers every listed sensor;
 - lists of different lengths, an entry that is not a whole number or a
   MINTEMP not under its MAXTEMP refuse the file before any PWM is touched.
@@ -6631,7 +6633,7 @@ same on both:
   down (561 cycles), a 1,500-cycle random walk, a stopped fan (the
   `MINSTART` kick) and an unreadable sensor. The PWMs were the same at
   every cycle. The two scripts differ only on a non-numeric reading (old:
-  the floor; new: full, and exit);
+  the floor or the last value; new: full, and exit);
 - the five-sensor table (41-50, 41-50, 61-70, 61-70, 61-70, hysteresis 1,
   PWM 51), each sensor alone rising from 15 °C under its limit to 2 °C past
   it and back: cycle for cycle, the old script's PWMs for that sensor
@@ -6712,7 +6714,7 @@ switch, on the 61-68 table, read PWM 54 and 58.
 - where the switch settles thermally on the five-sensor table: the rack
   was open from about 11:40 that morning, so no reading since is a
   baseline;
-- the patched script at a boot, 0015's init script at a boot, and that
+- the patched script at a boot, and that
   `fancontrol.sh install` on an image built with 0016 puts the script in
   pmon (the platform package's own path, read, not run).
 
