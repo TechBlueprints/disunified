@@ -255,6 +255,32 @@ patch): none of the fixes exists anywhere.
 - the DX010-only patches (sonic-buildimage 0004, 0005, 0007-0009, 0011,
   0012; swss 0002) are not part of the snooping drafts.
 
+### 6.2 SONiC 202611: the fixes of our own (posted 2026-12-30)
+
+Posted from Clint's account when the image kit was ported to 202611
+(`contrib/sonic-image/series-202611/`). Each branch holds one fix alone on its
+base and was built and tested there before it was posted. Against the `202611`
+branch, as the libyang set went to 202511; upstream may ask for master first,
+and master branches exist for the sonic-swss and sonic-sairedis ones. None has
+run on hardware with 202611: the hardware lines in their texts are from the
+DX010 on 202511 and say so.
+
+| Pull request | Kit patch | What |
+|---|---|---|
+| [sonic-net/sonic-swss#5364](https://github.com/sonic-net/sonic-swss/pull/5364) | sonic-swss 0003 | the `L2` ACL table type with outer `SRC_MAC`/`DST_MAC` matches; a reduced form of the stale #2554, credited |
+| [sonic-net/sonic-sairedis#2294](https://github.com/sonic-net/sonic-sairedis/pull/2294) | sonic-sairedis 0001 | without `-G`, a port that lacks one counter of its batch is polled with the counters it has |
+| [sonic-net/sonic-buildimage#32001](https://github.com/sonic-net/sonic-buildimage/pull/32001) | sonic-buildimage 0014 | the legacy-TH module package installs and loads `linux-bcm-genl` (sFlow) |
+| [sonic-net/sonic-buildimage#32002](https://github.com/sonic-net/sonic-buildimage/pull/32002) | sonic-buildimage 0013 | the DX010's SO-DIMM temperature sensor gets limits |
+| [sonic-net/sonic-buildimage#32003](https://github.com/sonic-net/sonic-buildimage/pull/32003) | sonic-buildimage 0015 | the DX010's two lm75b at 0x48 get their own limits (our issue #31130) |
+| [jasper-hou-micas/sonic-l2mcd-micas#18](https://github.com/jasper-hou-micas/sonic-l2mcd-micas/pull/18) | sonic-l2mcd 0020 | one line GCC 14 refuses; the package builds on Debian 13 only together with #5 |
+| [jasper-hou-micas/sonic-swss#1](https://github.com/jasper-hou-micas/sonic-swss/pull/1) | sonic-swss 0004, 0005 | two `l2mcorch` fixes on the head of sonic-net/sonic-swss#3950, against its author's branch because that code is not in sonic-net; a pointer is on [#3950](https://github.com/sonic-net/sonic-swss/pull/3950#issuecomment-8207063284) |
+
+Not posted: sonic-swss 0002 (the SAI's answer is the fault,
+sonic-buildimage#28139), 0007 (202611's virtual switch no longer needs it, and
+#5081 has the same fix), sonic-buildimage 0004 and 0005 (in or waiting on #28160),
+0010 and 0017 (ours alone). sonic-swss 0006 and the fan script's 0016 are being
+prepared as pull requests.
+
 ## Sources
 
 - <https://github.com/jamesbraid/unifi-emu> / <https://pkg.go.dev/github.com/jamesbraid/unifi-emu/inform>
