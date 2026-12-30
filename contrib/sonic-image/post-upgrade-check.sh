@@ -166,6 +166,12 @@ def collect():
     s['l2mc_groups'] = [k.split(':', 1)[1] for k in keys('APPL_DB', 'L2MC_MEMBER_TABLE:*')]
     s['l2mc_chip'] = len(keys('ASIC_DB', 'ASIC_STATE:SAI_OBJECT_TYPE_L2MC_ENTRY:*'))
     s['stp_ports'] = len(keys('ASIC_DB', 'ASIC_STATE:SAI_OBJECT_TYPE_STP_PORT:*'))
+    # what the chip does with each protocol the CPU gets: a trap group of the
+    # configuration can take the name of one the new image uses for others
+    s['traps'] = {}
+    for f in rows('ASIC_DB', 'ASIC_STATE:SAI_OBJECT_TYPE_HOSTIF_TRAP:').values():
+        t = f.get('SAI_HOSTIF_TRAP_ATTR_TRAP_TYPE', '').replace('SAI_HOSTIF_TRAP_TYPE_', '')
+        s['traps'][t] = f.get('SAI_HOSTIF_TRAP_ATTR_PACKET_ACTION', '').replace('SAI_PACKET_ACTION_', '')
     s['features'] = {n: f.get('state', '') for n, f in config.get('FEATURE', {}).items()}
     s['units'] = {u: sh('systemctl', 'is-active', u).strip() or 'inactive'
                   for u in ('disunified.service', 'disunified-l2d.service', 'disunified-asic-temp.service')
@@ -284,6 +290,8 @@ def compare(old, new, log):
             r.fail('snooping: no group in the chip (ASIC_DB), %d before' % old['l2mc_chip'])
         else:
             r.ok('snooping groups: %d in the chip (%d before; learned ones follow the hosts)' % (new['l2mc_chip'], old['l2mc_chip']))
+    if 'traps' in old:
+        same(r, 'CPU traps', old['traps'], new['traps'])
     if old['stp_ports'] and not new['stp_ports']:
         r.fail('spanning tree: no port state in the chip, %d before' % old['stp_ports'])
 

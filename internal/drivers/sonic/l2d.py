@@ -842,11 +842,19 @@ class DhcpRate(object):
     group's own fields: orchagent creates the group bare and refuses the
     trap for want of an action (the DX010, 2026-12-05). A group with no trap
     at all is not held back, and one coppmgr has never cached is sent whole,
-    so the group goes in first, alone, and the trap after it."""
+    so the group goes in first, alone, and the trap after it.
+
+    The group's name is the driver's own (11.42.5). Until 2026-12-29 it was
+    queue3_group1, which 202611's copp_cfg.json has as the image's group for
+    LLDP and UDLD: a CONFIG_DB row of that name replaces the image's fields,
+    and both were copied, no longer trapped (the lab VS). An earlier l2d's
+    row of that name goes with its trap row; coppmgr then restores the
+    image's group where it has one."""
 
     TABLE = "DUI_DHCP_RATE_TABLE"
     TRAP = "dhcp_relay"  # copp_cfg.json's trap key, gated by FEATURE|dhcp_relay
-    GROUP = "queue3_group1"
+    GROUP = "dui_dhcp"
+    OLD_GROUP = "queue3_group1"  # the name until 2026-12-29: an image group on 202611
     QUIET = 10  # seconds under the threshold that end an episode (for the log)
 
     # A classic BPF program: IPv4 UDP to port 67, untagged or 802.1Q, not a
@@ -925,11 +933,10 @@ class DhcpRate(object):
             self.copp_install()
             if self.sock is None:
                 self.open()
-        elif was or self.sock is not None or \
-                self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP).get("trap_group") == self.GROUP:
+        elif was or self.sock is not None or self.own_trap() or (self.old_group() and not self.group_delete_at):
             self.stop("disabled")  # also a trap row left behind by an l2d that died
         if self.group_delete_at and time.time() >= self.group_delete_at:
-            self.db.copp_group._del(self.GROUP)
+            self.groups_del()
             self.group_delete_at = 0.0
         if self.check_at and time.time() >= self.check_at:
             self.check_at = 0.0
@@ -946,13 +953,29 @@ class DhcpRate(object):
     def trap_fvs(self):
         return [("always_enabled", "true"), ("trap_ids", "dhcp"), ("trap_group", self.GROUP)]
 
+    def own_trap(self):
+        """The dhcp trap's CONFIG_DB row is this daemon's, or an earlier one's."""
+        return self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP).get("trap_group") in (self.GROUP, self.OLD_GROUP)
+
+    def old_group(self):
+        """An earlier l2d's group row, known by the fields it always wrote (its action and rate changed).
+        The image keeps its own groups in copp_cfg.json, never in CONFIG_DB; 202611's has priority 4."""
+        row = self.db.hgetall(self.db.cfg, "COPP_GROUP|" + self.OLD_GROUP)
+        return bool(row) and all(row.get(k) == v for k, v in self.group_fvs()
+                                 if k not in ("cbs", "cir", "trap_action"))
+
+    def groups_del(self):
+        self.db.copp_group._del(self.GROUP)
+        if self.old_group():
+            self.db.copp_group._del(self.OLD_GROUP)
+
     def copp_install(self):
         self.group_delete_at = 0.0
         if self.steps:
             self.run_steps()
             return
         if self.db.hgetall(self.db.cfg, "COPP_GROUP|" + self.GROUP) != dict(self.group_fvs()) or \
-                self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP) != dict(self.trap_fvs()):
+                self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP) != dict(self.trap_fvs()) or self.old_group():
             self.seat()
         elif not self.verified and not self.check_at:
             self.check_at = time.time() + 10  # rows already ours (an l2d restart): read the trap back
@@ -963,8 +986,10 @@ class DhcpRate(object):
         self.verified = False
         self.check_at = 0.0
         steps = []
-        if self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP).get("trap_group") == self.GROUP:
+        if self.own_trap():
             steps.append(lambda: self.db.copp._del(self.TRAP))
+        if self.old_group():
+            steps.append(lambda: self.db.copp_group._del(self.OLD_GROUP))
         if self.db.hgetall(self.db.cfg, "COPP_GROUP|" + self.GROUP):
             steps.append(lambda: self.db.copp_group._del(self.GROUP))
         steps.append(lambda: put(self.db.copp_group, self.GROUP, self.group_fvs()))
@@ -1004,12 +1029,12 @@ class DhcpRate(object):
         self.steps = []
         self.check_at = 0.0
         self.verified = False
-        if self.db.hgetall(self.db.cfg, "COPP_TRAP|" + self.TRAP).get("trap_group") == self.GROUP:
+        if self.own_trap():
             self.db.copp._del(self.TRAP)  # coppmgr restores the image's own row
             log("dhcp rate: %s trap back in the image's group" % self.TRAP)
         if now:
             time.sleep(1)
-            self.db.copp_group._del(self.GROUP)
+            self.groups_del()
         else:
             self.group_delete_at = time.time() + 2  # after coppmgr moved the trap
 
