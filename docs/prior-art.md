@@ -274,12 +274,19 @@ DX010 on 202511 and say so.
 | [sonic-net/sonic-buildimage#32003](https://github.com/sonic-net/sonic-buildimage/pull/32003) | sonic-buildimage 0015 | the DX010's two lm75b at 0x48 get their own limits (our issue #31130) |
 | [jasper-hou-micas/sonic-l2mcd-micas#18](https://github.com/jasper-hou-micas/sonic-l2mcd-micas/pull/18) | sonic-l2mcd 0020 | one line GCC 14 refuses; the package builds on Debian 13 only together with #5 |
 | [jasper-hou-micas/sonic-swss#1](https://github.com/jasper-hou-micas/sonic-swss/pull/1) | sonic-swss 0004, 0005 | two `l2mcorch` fixes on the head of sonic-net/sonic-swss#3950, against its author's branch because that code is not in sonic-net; a pointer is on [#3950](https://github.com/sonic-net/sonic-swss/pull/3950#issuecomment-8207063284) |
+| [sonic-net/sonic-swss#5365](https://github.com/sonic-net/sonic-swss/pull/5365) | sonic-swss 0006 | the opt-in hold of new VLANs in an STP instance with no port, for a spanning tree outside orchagent; its text also reports the same window in SONiC's own spanning tree (read, not run) and asks where that condition should live. One condition differs from the kit's patch (`removeVlanFromStpInstance()` tests that a hold exists) |
+| [sonic-net/sonic-buildimage#32004](https://github.com/sonic-net/sonic-buildimage/pull/32004) | part of sonic-buildimage 0016 | the Celestica `fancontrol` goes to full speed on a reading that is not a number |
+| [sonic-net/sonic-buildimage#32005](https://github.com/sonic-net/sonic-buildimage/pull/32005) | sonic-buildimage 0016 | a PWM follows the highest of several sensors; no table uses it yet; stacked on #32004, without the kit's `MULTISENSOR=1` marker |
 
 Not posted: sonic-swss 0002 (the SAI's answer is the fault,
 sonic-buildimage#28139), 0007 (202611's virtual switch no longer needs it, and
 #5081 has the same fix), sonic-buildimage 0004 and 0005 (in or waiting on #28160),
-0010 and 0017 (ours alone). sonic-swss 0006 and the fan script's 0016 are being
-prepared as pull requests.
+0010 and 0017 (ours alone). A YANG model for #5365's `STP_EXTERNAL` table is
+written and tested (branch `pr/stp-external-yang-202611` in the work clone) and
+is offered there as a follow-up.
+
+A commit for a sonic-net pull request carries `Signed-off-by` and no
+`Co-Authored-By` line: EasyCLA failed on the first five until it was removed.
 
 ## Sources
 
