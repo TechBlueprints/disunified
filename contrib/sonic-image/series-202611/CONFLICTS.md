@@ -9,10 +9,11 @@ Each repository's directory has a `series` file. One without patches has a
 `series` file holding only a comment: `build.sh` and `dry-run.sh` take a missing
 file as "not ported yet".
 
-State on 2026-12-29: written and checked on a Mac (`RELEASE=202611
-../dry-run.sh`, `git am` on a fresh checkout of the base, the YANG tests below).
-**No image has been built from it yet**, and nothing here has run on a switch.
-The 202511 series stays the one to build until a 202611 image is confirmed.
+State on 2026-12-29: image `igmp-202611.20261229-5e4a038e9` was built from this
+series (all four images, [`../README.md`](../README.md), "202611 on the virtual
+switch"). The virtual switch ran it through the kit's tests and an upgrade from
+202511 with both ways back. **It has not run on a switch.** The 202511 series
+stays the one to build until a 202611 image is confirmed on hardware.
 
 ## sonic-buildimage
 
@@ -155,6 +156,13 @@ back: `-G` makes syncd stop when one object of a counter group reads no counter
 `DEVICE_METADATA|localhost` `enable_per_port_counter_discovery` = `false`, where the
 unpatched code leaves the lanes unpolled again. Whether a Tomahawk-1 has such an
 object is a first-boot check on the switch.
+
+The patch's unit test was changed after that image was built: it left
+`mock_queryStatsCapability` and `mock_bulkGetStats` cleared, and the tests after it
+count on the mocks the tests before them set (on master the rest of
+`unittest/syncd` crashed). It now puts back the three mocks it replaces: 251 of 251
+on the base, 267 of 267 on master `851918f6f256`. `syncd` itself is the same, so
+the image's is the series'. The 202511 series still has the test as it was.
 
 ## sonic-mgmt-common
 

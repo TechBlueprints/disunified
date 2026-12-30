@@ -37,9 +37,9 @@ enable_per_port_counter_discovery says false. This change is for a syncd
 without it: every other asic_type, and a Broadcom switch on which it has
 been turned off.
 ---
- syncd/FlexCounter.cpp              | 51 ++++++++++++++++++++++-
- unittest/syncd/TestFlexCounter.cpp | 67 ++++++++++++++++++++++++++++++
- 2 files changed, 117 insertions(+), 1 deletion(-)
+ syncd/FlexCounter.cpp              | 51 ++++++++++++++++++++-
+ unittest/syncd/TestFlexCounter.cpp | 73 ++++++++++++++++++++++++++++++
+ 2 files changed, 123 insertions(+), 1 deletion(-)
 
 diff --git a/syncd/FlexCounter.cpp b/syncd/FlexCounter.cpp
 index 8d49acba728bf00e1c98c10e7d8683bf56e6898d..f51dba591658fb5d2df6342bf72b2a0027835042 100644
@@ -111,10 +111,10 @@ index 8d49acba728bf00e1c98c10e7d8683bf56e6898d..f51dba591658fb5d2df6342bf72b2a00
              _In_ sai_object_id_t vid,
              _In_ sai_object_id_t rid,
 diff --git a/unittest/syncd/TestFlexCounter.cpp b/unittest/syncd/TestFlexCounter.cpp
-index 6e0b1aab6a0e7e59c75962ea600085610a380416..e93819311f98bd71c10bcf7f403f2b5b24e16e64 100644
+index 6e0b1aab6a0e7e59c75962ea600085610a380416..6d1c967d449c682dcf481baa0340778aad10674a 100644
 --- a/unittest/syncd/TestFlexCounter.cpp
 +++ b/unittest/syncd/TestFlexCounter.cpp
-@@ -1095,6 +1095,73 @@ TEST(FlexCounter, noSupportedCounters)
+@@ -1095,6 +1095,79 @@ TEST(FlexCounter, noSupportedCounters)
      EXPECT_EQ(fc.isEmpty(), true);
  }
  
@@ -125,6 +125,11 @@ index 6e0b1aab6a0e7e59c75962ea600085610a380416..e93819311f98bd71c10bcf7f403f2b5b
 +    // The second port (a breakout lane) cannot read one of them.
 +    sai_object_id_t wholePort{0x1000000000000};
 +    sai_object_id_t lanePort{0x1000000000001};
++
++    // other tests count on the mocks left by the tests before them
++    auto previousQueryStatsCapability = sai->mock_queryStatsCapability;
++    auto previousGetStats = sai->mock_getStats;
++    auto previousBulkGetStats = sai->mock_bulkGetStats;
 +
 +    sai->mock_queryStatsCapability = [](sai_object_id_t, sai_object_type_t, sai_stat_capability_list_t *) {
 +        return SAI_STATUS_NOT_SUPPORTED;
@@ -181,8 +186,9 @@ index 6e0b1aab6a0e7e59c75962ea600085610a380416..e93819311f98bd71c10bcf7f403f2b5b
 +    countersTable.del(toOid(lanePort));
 +    countersTable.del("TIME_STAMP");
 +
-+    sai->mock_queryStatsCapability = nullptr;
-+    sai->mock_bulkGetStats = nullptr;
++    sai->mock_queryStatsCapability = previousQueryStatsCapability;
++    sai->mock_getStats = previousGetStats;
++    sai->mock_bulkGetStats = previousBulkGetStats;
 +}
 +
  void testAddRemovePlugin(const std::string& pluginFieldName)
