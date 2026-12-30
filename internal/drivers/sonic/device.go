@@ -351,7 +351,7 @@ func (c *Collector) applyDevice(ctx context.Context, d devicemodel.DeviceDesired
 		// chrony sends from NTP|global src_intf, the image's eth0 by
 		// default: the in-band interface the bridge dials instead (§10.6).
 		// sonic-ntp.yang leaves VLANs out of src_intf (commented out in
-		// 202505 and 202511), and a VLAN there fails the sonic-yang check
+		// 202505, 202511 and 202611), and a VLAN there fails the sonic-yang check
 		// every breakout runs (§11.8): for a VLAN the field goes, and
 		// chrony.conf.j2 then binds nothing and the kernel sends from the
 		// interface its route to the server uses -- the in-band one, on a

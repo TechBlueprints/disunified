@@ -12,7 +12,7 @@ import (
 // The kernel's IPv4 default route (docs/drivers/sonic.md §6.4.1).
 //
 // The default route the driver configures (STATIC_ROUTE, address.go and
-// l3.go) reaches the kernel through zebra. On 202511 zebra installs routes
+// l3.go) reaches the kernel through zebra. Since 202511 zebra installs routes
 // through kernel nexthop objects (`zebra nexthop kernel enable`, the
 // template's default since sonic-buildimage #25117; 202505 forced it off,
 // #23459). When an interface loses carrier, the kernel deletes every

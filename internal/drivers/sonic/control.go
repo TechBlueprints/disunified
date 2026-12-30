@@ -455,7 +455,7 @@ func (c *Collector) planFor(cage int, desired []devicemodel.PortDesired, control
 // alone). SONiC creates every VLAN at
 // 9100 and leaves it there: the VLAN table's mtu reaches APPL_DB and the
 // router interface (orchagent), but vlanmgrd never applies it to the
-// kernel netdev (a TODO in 202505 and 202511), so the switch's own TCP
+// kernel netdev (a TODO in 202505, 202511 and 202611), so the switch's own TCP
 // over Vlan<id> ran at MSS 9048 behind 1500-byte ports and lost every full
 // segment -- the on-switch bridge's inform never got out (live, 2026-11-02,
 // docs/drivers/sonic.md §12). Both are written: the CONFIG_DB field, which

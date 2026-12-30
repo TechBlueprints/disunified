@@ -1,0 +1,120 @@
+up
+@@@ cfg_port
+{
+"PORT|Ethernet0": {"admin_status": "up", "alias": "Eth1", "dhcp_rate_limit": "300", "fec": "rs", "index": "1", "lanes": "65,66,67,68", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet100": {"admin_status": "up", "alias": "Eth26", "dhcp_rate_limit": "300", "index": "26", "lanes": "21,22,23,24", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet104": {"admin_status": "up", "alias": "Eth27", "dhcp_rate_limit": "300", "index": "27", "lanes": "25,26,27,28", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet108": {"admin_status": "up", "alias": "Eth28", "dhcp_rate_limit": "300", "index": "28", "lanes": "29,30,31,32", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet112": {"admin_status": "up", "alias": "Eth29", "dhcp_rate_limit": "300", "index": "29", "lanes": "113,114,115,116", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet116": {"admin_status": "up", "alias": "Eth30", "dhcp_rate_limit": "300", "index": "30", "lanes": "117,118,119,120", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet12": {"admin_status": "up", "alias": "Eth4", "dhcp_rate_limit": "300", "index": "4", "lanes": "77,78,79,80", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet120": {"admin_status": "up", "alias": "Eth31", "dhcp_rate_limit": "300", "index": "31", "lanes": "121,122,123,124", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet124": {"admin_status": "up", "alias": "Eth32", "dhcp_rate_limit": "300", "index": "32", "lanes": "125,126,127,128", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet16": {"admin_status": "up", "alias": "Eth5", "index": "5", "lanes": "33,34,35,36", "mtu": "1500", "speed": "100000", "subport": "0"},
+"PORT|Ethernet20": {"admin_status": "up", "alias": "Eth6", "dhcp_rate_limit": "300", "index": "6", "lanes": "37,38,39,40", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet24": {"admin_status": "up", "alias": "Eth7", "dhcp_rate_limit": "300", "index": "7", "lanes": "41,42,43,44", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet28": {"admin_status": "up", "alias": "Eth8", "dhcp_rate_limit": "300", "index": "8", "lanes": "45,46,47,48", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet32": {"admin_status": "up", "alias": "Eth9", "dhcp_rate_limit": "300", "fec": "rs", "index": "9", "lanes": "49,50,51,52", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet36": {"admin_status": "up", "alias": "Eth10", "dhcp_rate_limit": "300", "index": "10", "lanes": "53,54,55,56", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet4": {"admin_status": "up", "alias": "Eth2", "fec": "rs", "index": "2", "lanes": "69,70,71,72", "mtu": "1500", "speed": "100000", "subport": "0"},
+"PORT|Ethernet40": {"admin_status": "up", "alias": "Eth11", "dhcp_rate_limit": "300", "index": "11", "lanes": "57,58,59,60", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet44": {"admin_status": "up", "alias": "Eth12", "dhcp_rate_limit": "300", "index": "12", "lanes": "61,62,63,64", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet48": {"admin_status": "up", "alias": "Eth13", "dhcp_rate_limit": "300", "index": "13", "lanes": "81,82,83,84", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet52": {"admin_status": "up", "alias": "Eth14", "dhcp_rate_limit": "300", "index": "14", "lanes": "85,86,87,88", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet56": {"admin_status": "up", "alias": "Eth15", "dhcp_rate_limit": "300", "index": "15", "lanes": "89,90,91,92", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet60": {"admin_status": "up", "alias": "Eth16", "dhcp_rate_limit": "300", "index": "16", "lanes": "93,94,95,96", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet64": {"admin_status": "up", "alias": "Eth17", "dhcp_rate_limit": "300", "index": "17", "lanes": "97,98,99,100", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet68": {"admin_status": "up", "alias": "Eth18", "dhcp_rate_limit": "300", "index": "18", "lanes": "101,102,103,104", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet72": {"admin_status": "up", "alias": "Eth19", "dhcp_rate_limit": "300", "index": "19", "lanes": "105,106,107,108", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet76": {"admin_status": "up", "alias": "Eth20", "dhcp_rate_limit": "300", "index": "20", "lanes": "109,110,111,112", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet8": {"admin_status": "up", "alias": "Eth3", "dhcp_rate_limit": "300", "fec": "fc", "index": "3", "lanes": "73,74,75,76", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet80": {"admin_status": "up", "alias": "Eth21", "dhcp_rate_limit": "300", "index": "21", "lanes": "1,2,3,4", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet84": {"admin_status": "up", "alias": "Eth22", "dhcp_rate_limit": "300", "index": "22", "lanes": "5,6,7,8", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet88": {"admin_status": "up", "alias": "Eth23", "dhcp_rate_limit": "300", "index": "23", "lanes": "9,10,11,12", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet92": {"admin_status": "up", "alias": "Eth24", "dhcp_rate_limit": "300", "index": "24", "lanes": "13,14,15,16", "mtu": "1500", "speed": "100000"},
+"PORT|Ethernet96": {"admin_status": "up", "alias": "Eth25", "dhcp_rate_limit": "300", "index": "25", "lanes": "17,18,19,20", "mtu": "1500", "speed": "100000"}
+}
+@@@ appl_port
+{
+"PORT_TABLE:Ethernet0": {"admin_status": "up", "alias": "Eth1", "description": "", "dhcp_rate_limit": "300", "fec": "rs", "flap_count": "5", "index": "1", "lanes": "65,66,67,68", "last_down_time": "Wed Dec 30 02:09:02 2026", "last_up_time": "Wed Dec 30 02:09:06 2026", "mtu": "1500", "oper_status": "up", "speed": "100000"},
+"PORT_TABLE:Ethernet100": {"admin_status": "up", "alias": "Eth26", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "26", "lanes": "21,22,23,24", "learn_mode": "hardware", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet104": {"admin_status": "up", "alias": "Eth27", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "27", "lanes": "25,26,27,28", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet108": {"admin_status": "up", "alias": "Eth28", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "28", "lanes": "29,30,31,32", "learn_mode": "hardware", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet112": {"admin_status": "up", "alias": "Eth29", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "29", "lanes": "113,114,115,116", "learn_mode": "hardware", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet116": {"admin_status": "up", "alias": "Eth30", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "30", "lanes": "117,118,119,120", "learn_mode": "hardware", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet12": {"admin_status": "up", "alias": "Eth4", "description": "", "dhcp_rate_limit": "300", "flap_count": "5", "index": "4", "lanes": "77,78,79,80", "last_down_time": "Wed Dec 30 02:09:02 2026", "last_up_time": "Wed Dec 30 02:09:06 2026", "learn_mode": "hardware", "mtu": "1500", "oper_status": "up", "speed": "100000"},
+"PORT_TABLE:Ethernet120": {"admin_status": "up", "alias": "Eth31", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "31", "lanes": "121,122,123,124", "learn_mode": "hardware", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet124": {"admin_status": "up", "alias": "Eth32", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "32", "lanes": "125,126,127,128", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet16": {"admin_status": "up", "alias": "Eth5", "description": "", "flap_count": "3", "index": "5", "lanes": "33,34,35,36", "last_down_time": "Wed Dec 30 02:08:58 2026", "last_up_time": "Wed Dec 30 02:09:06 2026", "learn_mode": "hardware", "mtu": "1500", "oper_status": "up", "speed": "100000", "subport": "0"},
+"PORT_TABLE:Ethernet20": {"admin_status": "up", "alias": "Eth6", "description": "", "dhcp_rate_limit": "300", "flap_count": "5", "index": "6", "lanes": "37,38,39,40", "last_down_time": "Wed Dec 30 02:09:03 2026", "last_up_time": "Wed Dec 30 02:09:06 2026", "mtu": "1500", "oper_status": "up", "speed": "100000"},
+"PORT_TABLE:Ethernet24": {"admin_status": "up", "alias": "Eth7", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "7", "lanes": "41,42,43,44", "learn_mode": "hardware", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet28": {"admin_status": "up", "alias": "Eth8", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "8", "lanes": "45,46,47,48", "learn_mode": "hardware", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet32": {"admin_status": "up", "alias": "Eth9", "description": "", "dhcp_rate_limit": "300", "fec": "rs", "flap_count": "0", "index": "9", "lanes": "49,50,51,52", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet36": {"admin_status": "up", "alias": "Eth10", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "10", "lanes": "53,54,55,56", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet4": {"admin_status": "up", "alias": "Eth2", "description": "", "fec": "rs", "flap_count": "3", "index": "2", "lanes": "69,70,71,72", "last_down_time": "Wed Dec 30 02:14:08 2026", "last_up_time": "Wed Dec 30 02:14:08 2026", "mtu": "1500", "oper_status": "up", "speed": "100000", "subport": "0"},
+"PORT_TABLE:Ethernet40": {"admin_status": "up", "alias": "Eth11", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "11", "lanes": "57,58,59,60", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet44": {"admin_status": "up", "alias": "Eth12", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "12", "lanes": "61,62,63,64", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet48": {"admin_status": "up", "alias": "Eth13", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "13", "lanes": "81,82,83,84", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet52": {"admin_status": "up", "alias": "Eth14", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "14", "lanes": "85,86,87,88", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet56": {"admin_status": "up", "alias": "Eth15", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "15", "lanes": "89,90,91,92", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet60": {"admin_status": "up", "alias": "Eth16", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "16", "lanes": "93,94,95,96", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet64": {"admin_status": "up", "alias": "Eth17", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "17", "lanes": "97,98,99,100", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet68": {"admin_status": "up", "alias": "Eth18", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "18", "lanes": "101,102,103,104", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet72": {"admin_status": "up", "alias": "Eth19", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "19", "lanes": "105,106,107,108", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet76": {"admin_status": "up", "alias": "Eth20", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "20", "lanes": "109,110,111,112", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet8": {"admin_status": "up", "alias": "Eth3", "description": "", "dhcp_rate_limit": "300", "fec": "fc", "flap_count": "5", "index": "3", "lanes": "73,74,75,76", "last_down_time": "Wed Dec 30 02:09:03 2026", "last_up_time": "Wed Dec 30 02:09:06 2026", "mtu": "1500", "oper_status": "up", "speed": "100000"},
+"PORT_TABLE:Ethernet80": {"admin_status": "up", "alias": "Eth21", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "21", "lanes": "1,2,3,4", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet84": {"admin_status": "up", "alias": "Eth22", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "22", "lanes": "5,6,7,8", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet88": {"admin_status": "up", "alias": "Eth23", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "23", "lanes": "9,10,11,12", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet92": {"admin_status": "up", "alias": "Eth24", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "24", "lanes": "13,14,15,16", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:Ethernet96": {"admin_status": "up", "alias": "Eth25", "description": "", "dhcp_rate_limit": "300", "flap_count": "0", "index": "25", "lanes": "17,18,19,20", "mtu": "1500", "oper_status": "down", "speed": "100000"},
+"PORT_TABLE:PortConfigDone": {"count": "32"},
+"PORT_TABLE:PortInitDone": {"lanes": "0"}
+}
+@@@ counters_map
+{
+"COUNTERS_PORT_NAME_MAP": {"Ethernet0": "oid:0x1000000000002", "Ethernet100": "oid:0x100000000014e", "Ethernet104": "oid:0x100000000014f", "Ethernet108": "oid:0x1000000000150", "Ethernet112": "oid:0x100000000015f", "Ethernet116": "oid:0x1000000000160", "Ethernet12": "oid:0x1000000000005", "Ethernet120": "oid:0x1000000000161", "Ethernet124": "oid:0x1000000000162", "Ethernet16": "oid:0x1000000000006", "Ethernet20": "oid:0x1000000000007", "Ethernet24": "oid:0x1000000000151", "Ethernet28": "oid:0x1000000000152", "Ethernet32": "oid:0x1000000000153", "Ethernet36": "oid:0x1000000000154", "Ethernet4": "oid:0x10000000009c3", "Ethernet40": "oid:0x1000000000155", "Ethernet44": "oid:0x1000000000156", "Ethernet48": "oid:0x1000000000157", "Ethernet52": "oid:0x1000000000158", "Ethernet56": "oid:0x1000000000159", "Ethernet60": "oid:0x100000000015a", "Ethernet64": "oid:0x100000000015b", "Ethernet68": "oid:0x100000000015c", "Ethernet72": "oid:0x100000000015d", "Ethernet76": "oid:0x100000000015e", "Ethernet8": "oid:0x1000000000004", "Ethernet80": "oid:0x1000000000149", "Ethernet84": "oid:0x100000000014a", "Ethernet88": "oid:0x100000000014b", "Ethernet92": "oid:0x100000000014c", "Ethernet96": "oid:0x100000000014d"}
+}
+@@@ asic_port
+{
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000001": {},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000002": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000004": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000005": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000006": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000007": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000149": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000014a": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000014b": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000014c": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000014d": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000014e": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000014f": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000150": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000151": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000152": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000153": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000154": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000155": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000156": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000157": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000158": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000159": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000015a": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000015b": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000015c": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000015d": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000015e": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x100000000015f": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000160": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000161": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000162": {"SAI_PORT_ATTR_ADMIN_STATE": "true"},
+"ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x10000000009c3": {"SAI_PORT_ATTR_ADMIN_STATE": "true"}
+}
+@@@ state_restart
+{
+"FAST_RESTART_ENABLE_TABLE|system": {"enable": "false"}
+}
+@@@ l2_holds
+{}
+@@@ end

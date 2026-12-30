@@ -14189,6 +14189,163 @@ effect when the bridge that carries them is installed, which restarts l2d.
 - **A hostname that does not resolve deletes nothing**: with one of UniFi's
   NTP or syslog names unresolved, the servers already set stay.
 
+### 11.51 On 202611 (2026-12-29)
+
+The repo's image kit builds the 202611 release since 2026-12-29
+(`contrib/sonic-image/README.md`). This section is what that release changes
+for the driver. It was measured on the kit's virtual switch only
+(`igmp-202611.20261229-5e4a038e9`, SKU `Seastone-DX010`), beside a guest on
+202511 (`igmp-202511.20261203-0d916cddb`, the DX010's own series); no 202611
+image has run on a DX010.
+
+#### 11.51.1 What the driver reads
+
+The two guests' `collect.py` outputs, section by section and field by field,
+after each of 99 steps of §11.51.2. No section is missing on either release,
+and no field the driver uses is gone or renamed. What differs:
+
+| What | 202611 | The driver |
+|---|---|---|
+| `/etc/rsyslog.conf` templates | `%TIMESTAMP%` where 202511 has `%timegenerated%` | reads only the hostname in them (§7.5) |
+| STATE_DB `PORT_TABLE` `speed` of a linked port | the speed; 202511's VS says 4294967295 | never reads it |
+| `PORT` of a port a breakout made | has `subport 0` | does not read it |
+| `SWITCH_CAPABILITY\|switch` | 13 more flags (sampled mirroring, next-hop groups, fast link-up, ...) | reads the two `PORT_*_MIRROR_CAPABLE` ones, as before |
+| `FEATURE` | `hft`, `p4rt` | not read |
+| `CHASSIS_INFO\|chassis`, APPL_DB `LAG_TABLE` | `firmware-version`; `state ok` | not read |
+| `copp_cfg.json` | a `queue3_group1` of the image's own | l2d's group is `dui_dhcp` (§11.42.5) |
+| `config ... --help` | new groups `bmc`, `evpn-mh`, `fdb`, `liquid-cool`, `llr`, `sed`, `static-anycast-gateway`, `switch-fast-linkup`; `-n` on `acl`, `route`, `vlan` | every command it uses is there with its options |
+
+One change is for the reader of a log, not for the driver: 202611 writes the
+**sender's** time into `/var/log/syslog`, and the `syncd` and `l2mcd`
+containers have no time zone of their own (on 202511 neither). So syncd's
+lines are stamped in UTC between everybody else's local time. Order lines by
+their place in the file. `post-upgrade-check.sh` finds the boot's first line
+that way.
+
+The fixture is `docs/fixtures/sonic-vs-igmp-202611.20261229-5e4a038e9/`; the
+leave's tests (§11.47) and `TestEachReleaseReadsAndTakesAPush` run on both
+releases' captures.
+
+#### 11.51.2 What the driver writes
+
+There was no way to run the driver's plans on a live switch without a
+controller. `internal/informloop/live_sonic_test.go` is one: it runs on the
+guest as the on-switch bridge does, puts the recorded controller pushes of the
+replay tests through the session, the loop and the driver, and after each
+reads the switch again and lets the loop reconcile. A step fails when its
+push is not applied, or when the reconcile after it still writes. It is
+skipped unless `DUI_SONIC_LIVE` is set, and it rewrites the whole
+configuration: for a virtual switch only. The guest is not adopted and no
+controller hears of it.
+
+97 of 98 steps pass on both releases. The commands were the same, and so was
+CONFIG_DB after every step, but for a blocked client the 202511 guest had from
+before; "matched" below means that, and the same state read back. The driver's
+own look into the cages (`sfputil`) fails on a guest of either release, which
+has none, and is not counted.
+
+| Change | 202611 |
+|---|---|
+| ports: admin, name, speed, FEC, MTU (jumbo), storm control | matched |
+| VLANs: the native stand-in, Allow All, Block All, a tagged set | matched |
+| an aggregate made and removed, beside a mirror; a routed aggregate | matched |
+| mirror session made, edited, removed | matched (a VS says it can mirror) |
+| DHCP guard, IP rules, MAC rules, over an aggregate and a mirror; all off | matched, tables and rules `Active` |
+| IGMP snooping, querier timers, off and on, a router port | matched |
+| isolation, MAC filter, egress limit, LLDP-MED, Voice VLAN | matched |
+| routed network, DHCP server, fixed IPs, relay, Isolate Network, static routes, a routed port | matched |
+| BGP file loaded, disabled, changed, removed; OSPF in five forms and removed | matched |
+| hostname, time zone, NTP, syslog, SNMP, SSH keys, STP priority, STP off and on | matched |
+| the static address moved, moved back, and a move that is undone | matched |
+| breakout 4x25G, lanes at 10G and 1G, 2x50G, joined; with an ACL bound; a secured and an isolated cage | **failed on both releases with the driver as it was (§11.51.3)**; matched since |
+| 802.1X: each mode, the hold VLAN, the RADIUS-assigned VLAN's settings, off | matched |
+| management IPv6 on and off, Re-enable | matched |
+| locate | not on a VS: its platform API has no LED (either release) |
+| l2d's teardown and its start again | as designed: no STP, no trap, one instance left; then mstpd, 32 ports and the DHCP copy back, a linked non-edge port forwarding 21.96 s after mstpd on both |
+| the leave (§11.47) | 32 ports down in the chip in 0.13 s; no stop came, so all back 91 s after |
+
+Run by hand or by the kit's rigs, not by the harness: `sudo reboot` and the
+upgrade (§11.45's scripts), and an 802.1X host moving to its VLAN
+(`contrib/sonic-image/vs-dot1x-move/`): the same sequence and end state on
+both.
+
+Two differences of the release itself were found before this run and are fixed
+in the driver: a swss restart that ran twice (§11.47) and the CoPP group name
+(§11.42.5).
+
+#### 11.51.3 A breakout of a port that is up, under spanning tree
+
+`config interface breakout` shuts a port that is up and deletes it a few
+milliseconds later. The live run lost a cage to that on both releases, at the
+first split on 202611 and at the change to 2x50G on 202511:
+
+1. The kernel port goes down while it is still in `Bridge`; l2d hears it and
+   writes the port's `disabled` state.
+2. orchagent runs portsorch before StpOrch in each pass. The port's last VLAN
+   member and its bridge port go first.
+3. StpOrch then takes the late state, and its `addStpPort` makes the port a
+   bridge port again. Nothing removes that one.
+4. orchagent keeps the port: `Cannot remove port as bridge port OID is
+   present`, on every pass. After 60 s the CLI gives up (`Critical Failure,
+   Ports are not Deleted from ASIC DB, Bail Out`), and CONFIG_DB is left with
+   no `PORT` row for the cage.
+
+It is a race, and not one of 202611: the code is the same in both, and the
+202511 guest had won it at the split before. It is the family of §11.34's
+stray. The guests got the cage back by hand: its `PORT`, `BREAKOUT_CFG` and
+`VLAN_MEMBER` rows written as they were, saved, and a `config reload`.
+
+The breakout's batch now shuts the cage's interfaces that are up itself and
+waits, ten seconds at most, until the state has settled (`stpLeave`,
+`stpwait.go`): the kernel port `disabled`, l2d's rows for it `disabled` in
+every VLAN, and none still queued for orchagent. A port that is down has
+nothing left to say when it goes. If the wait runs out, the batch ends before
+the breakout, with the cage whole but shut; the next apply starts it. Only
+where l2d runs spanning tree.
+
+On the VS since: 30 splits and joins of a cage with link on each release (six
+rounds of the breakout steps), no cage lost. A batch takes 4.5 to 8 s.
+
+The root is orchagent's: a state for a port that has left its VLANs should not
+make a bridge port. That needs an image change and is not made.
+
+#### 11.51.4 What only the hardware can show
+
+- syncd with `-G` on Broadcom, and with it the octet counters of split lanes
+  (`counters_repair.go`, §11.41). To opt out: `DEVICE_METADATA|localhost
+  enable_per_port_counter_discovery false`.
+- The chip: ACL rules, L2MC groups, the mirror's capability answer, storm
+  policers, CoPP, STP instances, with the release's own SAI build.
+- FEC, module reads, breakout with real modules, sFlow's samples.
+- The platform modules on this kernel, the fan table with the die's reading,
+  the status LED.
+- The boot: its length, and when the gate, the join and the leave act with
+  real links.
+
+#### 11.51.5 The order on a switch
+
+1. **The bridge first.** Install a build with §11.42.5's, §11.47's and
+   §11.51.3's changes while the switch still runs 202511, and let it run. Leave
+   the same `.deb` as the newest in `/host/disunified`: `arm` copies it into
+   the new image, which installs it at its first boot
+   (`docs/drivers/sonic-on-switch.md`).
+2. `post-upgrade-check.sh before`, then `sonic-upgrade.sh arm <image> <sha256>`.
+   `arm` deletes every image but the running one and the new one.
+3. `sudo reboot`. The new image boots once; unless it is confirmed in time
+   (20 minutes by default) it reboots into the old one.
+4. `bash /host/post-upgrade-check.sh after`, then the things of §11.51.4.
+5. `bash /host/sonic-upgrade.sh confirm`, or `rollback`.
+
+A rollback boots the old image with the old image's own configuration, bridge
+and l2d as they were when it was left. It does not bring back what was changed
+since: a setting UniFi pushed under 202611 is not in 202511's configuration
+until the controller's next push, or the bridge's stored one, applies it. The
+bridge's state in `/host/disunified` is shared by both images, so its stored
+push, its adoption key and the record of what it owns are the later ones, and
+by design its first reconcile writes what 202511 lacks. The rehearsal did not
+show that: the guest's bridge is not adopted and has no stored push. The databases of the old image are
+not touched by 202611's migration, which changes the running database only.
+
 ## 12. The bridge on the switch itself (2026-11-02)
 
 Once the SONiC switch is the LAN's core, a bridge that reaches it over SSH
