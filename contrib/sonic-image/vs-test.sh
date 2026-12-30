@@ -8,6 +8,7 @@
 # link if a join test is wanted afterwards (V4 is run separately).
 set -uo pipefail
 
+RELEASE=${RELEASE:-202511}  # the kit's series the image was built from (build.sh's RELEASE)
 VID=${VID:-100}
 P1=${P1:-Ethernet8}        # test VLAN member that takes a static group
 P2=${P2:-Ethernet12}       # test VLAN member that becomes an mrouter port
@@ -34,7 +35,7 @@ echo "== V1 boot"
 cap v1-version.txt show version
 cap v1-docker.txt docker ps --format '{{.Names}} {{.Status}}'
 cap v1-feature.txt show feature status
-grep -q 'igmp-202511' "$OUT/v1-version.txt" && ok "build $(sed -n 's/^SONiC Software Version: SONiC\.//p' "$OUT/v1-version.txt")" || bad "not the igmp-202511 build"
+grep -q "igmp-$RELEASE" "$OUT/v1-version.txt" && ok "build $(sed -n 's/^SONiC Software Version: SONiC\.//p' "$OUT/v1-version.txt")" || bad "not the igmp-$RELEASE build"
 grep -E '^l2mcd ' "$OUT/v1-feature.txt" | grep -q disabled && ok "FEATURE l2mcd ships disabled" || bad "l2mcd feature: $(grep -E '^l2mcd ' "$OUT/v1-feature.txt")"
 for c in swss syncd database bgp teamd pmon lldp; do
   grep -q "^$c " "$OUT/v1-docker.txt" || [ "$c" = bgp ] || bad "container $c not running"

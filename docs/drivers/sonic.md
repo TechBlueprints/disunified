@@ -7210,7 +7210,8 @@ switch can see it per port, at the CPU (`l2d.py`, class `DhcpRate`):
 - **CoPP, the one write.** With the image's group the count can never pass
   100 a second for the whole switch. While the detector runs, l2d moves the
   image's `dhcp_relay` trap into a group of its own, as the ECS keeps DHCP:
-  CONFIG_DB `COPP_GROUP|queue3_group1` (queue 3, `sr_tcm`, 600/600 packets,
+  CONFIG_DB `COPP_GROUP|dui_dhcp` (`queue3_group1` until 2026-12-29,
+  §11.42.5; queue 3, `sr_tcm`, 600/600 packets,
   red drop, trap priority 3, **`trap_action copy`** since 2026-11-24; `trap`
   until then) first -- the trap's `trap_group` is a leafref sonic-yang
   checks on every breakout (§11.8), and the trap takes the group's action
@@ -12567,6 +12568,33 @@ after mstpd started: about 2 min 40 s without forwarding, against the
 80 s of the 2026-11-18 restart (§6.4.2), the ports now dark until spanning tree
 speaks (§11.48).
 
+#### 11.42.5 The group's name, which 202611 uses itself (2026-12-29)
+
+**What was seen** on the lab VS with this repo's first 202611 image: with the
+detector on, ASIC_DB had the LLDP and UDLD traps as `SAI_PACKET_ACTION_COPY`
+beside DHCP's; on 202511 they are `TRAP`. 202611's `copp_cfg.json` has a
+group of its own named `queue3_group1` (`trap`, queue 3, 100/100, priority 4)
+with `lldp` and `udld` in it; 202511 keeps those two in `queue4_group3` with
+`dhcp_relay`. A CONFIG_DB row of a group's name replaces the image's fields,
+so l2d's row gave LLDP and UDLD the copy action and DHCP's policer. A copied
+link-local frame is one the chip may forward too, and a DHCP flood would
+again starve LLDP. No CLI or log line says so: every trap reads `installed`.
+
+**The fix.** The group is `dui_dhcp`, a name no image's file has. The seating
+(§11.42.4) takes an earlier l2d's rows out first: the trap row, then
+`COPP_GROUP|queue3_group1`, known by the fields l2d always wrote (another
+row of that name is left alone); coppmgr then restores the image's group
+where it has one. `--teardown` and a stopped detector do the same.
+
+**Proven** on the lab VS of both releases, from the rows the earlier build
+leaves: on 202611 LLDP and UDLD went back to `TRAP` in the image's group
+(100/100, `trap_ids lldp,udld`) and DHCP was `COPY` in `dui_dhcp`; on 202511
+only DHCP's group changed. Teardown left no row of the driver's.
+`copp-seat-rig.sh` shows the fault and the cure in one run, and the harness
+has a model of 202611's groups. A switch needs this build before it runs a
+202611 image: the bridge writes its own l2d at start, so an earlier build
+puts the collision back.
+
 ### 11.43 IGMP frames across a blocking port: l2mcd and spanning tree (2026-11-25)
 
 **What was seen** (2026-11-25 19:03-19:13 MST, image
@@ -13672,7 +13700,14 @@ exits 0: a failure is logged at ERR and the stop goes on.
   checked on the VS): it reaches the pre-check.
 
 **A swss restart and `config reload` leave too.** The chip is detached
-there as well until syncd starts again, so the unit is part of both. swss's
+there as well until syncd starts again, so the unit is part of swss, whose
+stop takes syncd with it. (Until 2026-12-29 it was part of syncd too. On the
+202611 image `swss.sh` stops syncd with `systemctl stop --job-mode=fail`;
+while a `systemctl restart swss` still held the unit's start job, systemd
+refused that stop as contradicting it, swss came up on the old syncd and
+restarted once more. Part of swss alone, two restarts and a `config reload`
+on the 202611 lab VS each went through once, the ports dark first. A stop
+of syncd alone, by hand, has no leave.) swss's
 start flushes APPL_DB and rebuilds it from CONFIG_DB, so the ports come back
 by themselves. A swss restart stops the unit and does not start it again
 (the restart reaches it through `PartOf` as a stop; no start followed on the

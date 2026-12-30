@@ -916,10 +916,10 @@ func (c *Collector) confirmSTP(ctx context.Context) error {
 // §11.47): the leave unit enabled when its file is new or changed, and
 // started where it is not running while swss and syncd both run (its start
 // does nothing; its stop is the leave, so it is never restarted -- a changed
-// unit file takes effect at the daemon-reload). In a swss or syncd restart
-// the unit is down by design (PartOf) and swss's start brings it back
-// (WantedBy): a start from here then raced the restart's own jobs (the lab
-// VS, 2026-12-03: "Job for ... failed" while swss stopped). The platform's
+// unit file takes effect at the daemon-reload). In a swss restart the unit
+// is down by design (PartOf) and swss's start brings it back (WantedBy): a
+// start from here then raced the restart's own jobs (the lab VS, 2026-12-03:
+// "Job for ... failed" while swss stopped). The platform's
 // reboot pre-check is written where there is none or it is ours and differs;
 // one that is not ours is left alone, with a warning.
 func (c *Collector) leaveSteps(in l2Inst, unitChanged bool) []string {

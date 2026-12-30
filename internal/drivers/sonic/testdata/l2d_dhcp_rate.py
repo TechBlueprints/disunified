@@ -158,19 +158,19 @@ def later(sec=l2d.SYNC):
 
 g.configure(conf)
 sets = [(r[1], r[2]) for r in db.rec if r[0] == "set"]
-check("the group goes alone first", sets == [("COPP_GROUP", "queue3_group1")], sets)
+check("the group goes alone first", sets == [("COPP_GROUP", "dui_dhcp")], sets)
 later(1)
 g.configure(conf)
 check("the trap waits a full sync", len(db.rec) == 1, db.rec)
 later(1)
 g.configure(conf)
 sets = [(r[1], r[2]) for r in db.rec if r[0] == "set"]
-check("the group goes before the trap", sets == [("COPP_GROUP", "queue3_group1"), ("COPP_TRAP", "dhcp_relay")], sets)
+check("the group goes before the trap", sets == [("COPP_GROUP", "dui_dhcp"), ("COPP_TRAP", "dhcp_relay")], sets)
 check("the group is the ECS's shape at the configured rate, copying, never trapping",
       db.rec[0][3] == {"cbs": "600", "cir": "600", "meter_type": "packets", "mode": "sr_tcm", "queue": "3",
                        "red_action": "drop", "trap_action": "copy", "trap_priority": "3"}, db.rec[0][3])
 check("the trap is DHCPv4 alone, installed whatever FEATURE|dhcp_relay says",
-      db.rec[1][3] == {"always_enabled": "true", "trap_ids": "dhcp", "trap_group": "queue3_group1"}, db.rec[1][3])
+      db.rec[1][3] == {"always_enabled": "true", "trap_ids": "dhcp", "trap_group": "dui_dhcp"}, db.rec[1][3])
 check("no warning about the feature", not any("FEATURE" in m for m in logs), logs)
 db.apply()
 del db.rec[:]
@@ -187,7 +187,7 @@ g.configure(conf)
 check("the read-back runs once per write", not any("installed" in m for m in logs), logs)
 
 # The capture's row (the image's trap moved by an earlier l2d) is replaced.
-db.rows["COPP_GROUP|queue3_group1"] = dict(db.rows["COPP_GROUP|queue3_group1"], trap_action="trap")
+db.rows["COPP_GROUP|queue3_group1"] = dict(db.rows.pop("COPP_GROUP|dui_dhcp"), trap_action="trap")
 db.rows["COPP_TRAP|dhcp_relay"] = {"trap_group": "queue3_group1", "trap_ids": "dhcp,dhcpv6"}
 del db.rec[:]
 for _ in range(4):
@@ -199,6 +199,13 @@ check("an earlier l2d's trapping rows: both out, then the group, then the trap",
       [("del", "COPP_TRAP", None, None), ("del", "COPP_GROUP", None, None),
        ("set", "COPP_GROUP", "copy", None), ("set", "COPP_TRAP", None, "true")], db.rec)
 db.apply()
+check("the earlier name's group is the one that goes, the driver's own the one that comes",
+      [r[2] for r in db.rec if r[1] == "COPP_GROUP"] == ["queue3_group1", "dui_dhcp"] and
+      "COPP_GROUP|queue3_group1" not in db.rows, db.rec)
+# 202611's own fields under that name (an operator's copy of the image's row) are not ours to delete.
+db.rows["COPP_GROUP|queue3_group1"] = dict(db.rows["COPP_GROUP|dui_dhcp"], trap_action="trap", trap_priority="4")
+check("a queue3_group1 row that is not an earlier l2d's is left alone", not g.old_group())
+del db.rows["COPP_GROUP|queue3_group1"]
 db.rows["COPP_TRAP_TABLE|dhcp"] = {"hw_status": "not-installed"}
 later(11)
 del logs[:]
@@ -210,7 +217,7 @@ l2d.time.time = real_time
 # An asynchronous orchagent: a refused trap would throw in syncd, so
 # nothing is trapped and our rows go.
 adb = FakeDB()
-adb.rows["COPP_GROUP|queue3_group1"] = dict(db.rows["COPP_GROUP|queue3_group1"])
+adb.rows["COPP_GROUP|dui_dhcp"] = dict(db.rows["COPP_GROUP|dui_dhcp"])
 adb.rows["COPP_TRAP|dhcp_relay"] = dict(db.rows["COPP_TRAP|dhcp_relay"])
 a = l2d.DhcpRate(adb)
 a.open = lambda: setattr(a, "sock", FakeSock())
@@ -294,19 +301,20 @@ class Orch(object):
 
 
 class Coppmgr(object):
+    INIT_GROUPS = {"queue4_group3": dict(image_q43)}
     INIT_TRAPS = {"dhcp_relay": ("queue4_group3", "dhcp,dhcpv6", "false"),
                   "lldp": ("queue4_group3", "lldp", "true"), "udld": ("queue4_group3", "udld", "true")}
 
     def __init__(self, cfg, feature=False, refuse_copy=False):
         self.feature = {"dhcp_relay": feature}
         self.orch = Orch(refuse_copy)
-        self.appl, self.conf, self.idgroup, self.gfvs = {}, {}, {}, {"queue4_group3": dict(image_q43)}
+        self.appl, self.conf, self.idgroup, self.gfvs = {}, {}, {}, {g: dict(fv) for g, fv in self.INIT_GROUPS.items()}
         for k, (g, ids, a) in self.INIT_TRAPS.items():  # mergeConfig: the user's row wins
             self.conf[k] = [g, ids, a]
         for key, fv in cfg.items():
             t, name = key.split("|", 1)
             if t == "COPP_GROUP":
-                self.gfvs[name] = dict(fv)
+                self.gfvs[name] = dict(self.gfvs.get(name, {}), **fv)
             else:
                 self.conf[name] = [fv.get("trap_group", ""), fv.get("trap_ids", ""), fv.get("always_enabled", "false")]
         for k, c in self.conf.items():
@@ -357,6 +365,10 @@ class Coppmgr(object):
             self.appl.pop(g, None)
             self.orch.group_del(g)
         self.gfvs.pop(g, None)
+        if g in self.INIT_GROUPS:  # the image's own group comes back whole
+            self.gfvs[g] = dict(self.INIT_GROUPS[g])
+            if not self.pending(g):
+                self.appl_set(g, dict(self.gfvs[g], trap_ids=self.ids(g)))
 
     def trap_set(self, k, fv):
         present = k in self.conf
@@ -392,6 +404,14 @@ class Coppmgr(object):
                 self.add_trap(ids, g)
 
 
+class Coppmgr202611(Coppmgr):
+    """202611's copp_cfg.json (the lab VS, 2026-12-29): LLDP and UDLD in a group named queue3_group1."""
+    INIT_GROUPS = {"queue4_group3": dict(image_q43),
+                   "queue3_group1": dict(image_q43, queue="3", trap_action="trap", trap_priority="4")}
+    INIT_TRAPS = {"dhcp_relay": ("queue4_group3", "dhcp,dhcpv6", "false"),
+                  "lldp": ("queue3_group1", "lldp", "true"), "udld": ("queue3_group1", "udld", "true")}
+
+
 class MTbl(object):
     def __init__(self, sw_, kind):
         self.sw, self.kind = sw_, kind
@@ -413,7 +433,7 @@ class Switch(object):
         self.rows = dict(cfg)
         self.rows["FEATURE|dhcp_relay"] = {"state": "enabled" if kw.get("feature") else "disabled"}
         self.rows["DEVICE_METADATA|localhost"] = {"synchronous_mode": "enable"}
-        self.cm = Coppmgr(cfg, **kw)
+        self.cm = kw.pop("cls", Coppmgr)(cfg, **kw)
         self.copp_group, self.copp = MTbl(self, "COPP_GROUP"), MTbl(self, "COPP_TRAP")
 
     def hgetall(self, conn, key):
@@ -459,8 +479,9 @@ check("model: and orchagent refuses the trap, as the switch logged",
 del logs[:]
 d = run(sw1)
 check("restart on the refused state: the group goes whole, the trap is installed as a copy",
-      sw1.cm.orch.traps.get("dhcp") == ("queue3_group1", "copy") and
-      sw1.cm.appl["queue3_group1"].get("trap_action") == "copy", (sw1.cm.orch.traps, sw1.cm.appl))
+      sw1.cm.orch.traps.get("dhcp") == ("dui_dhcp", "copy") and
+      sw1.cm.appl["dui_dhcp"].get("trap_action") == "copy" and
+      "queue3_group1" not in sw1.cm.appl and "COPP_GROUP|queue3_group1" not in sw1.rows, (sw1.cm.orch.traps, sw1.cm.appl))
 check("restart on the refused state: no new refusal", sw1.cm.orch.failed == ["dhcp"], sw1.cm.orch.failed)
 check("restart on the refused state: seated once, said so", d.seats == 1 and
       any("installed as a copy" in m for m in logs), (d.seats, logs))
@@ -473,16 +494,18 @@ check("a settled switch is left alone", (len(sw1.cm.orch.failed), sw1.rows) == n
 sw2 = Switch(before)
 d = run(sw2)
 check("from the earlier l2d's rows: the copy is installed first time",
-      sw2.cm.orch.traps.get("dhcp") == ("queue3_group1", "copy") and not sw2.cm.orch.failed and d.seats == 1,
+      sw2.cm.orch.traps.get("dhcp") == ("dui_dhcp", "copy") and not sw2.cm.orch.failed and d.seats == 1,
       (sw2.cm.orch.traps, sw2.cm.orch.failed, d.seats))
 
 sw3 = Switch({})
 d = run(sw3)
-check("from no rows: the copy is installed", sw3.cm.orch.traps.get("dhcp") == ("queue3_group1", "copy") and
+check("from no rows: the copy is installed", sw3.cm.orch.traps.get("dhcp") == ("dui_dhcp", "copy") and
       not sw3.cm.orch.failed, (sw3.cm.orch.traps, sw3.cm.orch.failed))
 
-sw4 = Switch(after)  # a reboot: coppmgr's start sends the group whole
-check("model: after a reboot the rows install as they are", sw4.cm.orch.traps.get("dhcp") == ("queue3_group1", "copy"),
+now = {"COPP_GROUP|dui_dhcp": after["COPP_GROUP|queue3_group1"],
+       "COPP_TRAP|dhcp_relay": dict(after["COPP_TRAP|dhcp_relay"], trap_group="dui_dhcp")}
+sw4 = Switch(now)  # a reboot: coppmgr's start sends the group whole
+check("model: after a reboot the rows install as they are", sw4.cm.orch.traps.get("dhcp") == ("dui_dhcp", "copy"),
       sw4.cm.orch.traps)
 d = run(sw4)
 check("after a reboot: read back, nothing seated", d.seats == 0 and d.verified, (d.seats, d.verified))
@@ -495,6 +518,27 @@ check("a SAI that refuses copy: seated twice, then said and left", d.seats == 2 
 
 sw6 = Switch(before, feature=True)  # a relaying VLAN: the image's trap is live in queue4_group3
 d = run(sw6)
-check("with the relay feature on: the copy is installed", sw6.cm.orch.traps.get("dhcp") == ("queue3_group1", "copy"),
+check("with the relay feature on: the copy is installed", sw6.cm.orch.traps.get("dhcp") == ("dui_dhcp", "copy"),
       sw6.cm.orch.traps)
+
+# 202611: the earlier name is the image's group for LLDP and UDLD.
+sw7 = Switch(after, cls=Coppmgr202611)
+check("model: on 202611 the earlier l2d's saved row turns LLDP and UDLD into copies, as the VS had them",
+      sw7.cm.orch.traps.get("lldp") == ("queue3_group1", "copy") and
+      sw7.cm.orch.traps.get("udld") == ("queue3_group1", "copy"), sw7.cm.orch.traps)
+trapped = {"lldp": ("queue3_group1", "trap"), "udld": ("queue3_group1", "trap"), "dhcp": ("dui_dhcp", "copy")}
+d = run(sw7)
+check("on 202611, from those rows: LLDP and UDLD trapped again, DHCP copied in the driver's group",
+      sw7.cm.orch.traps == trapped and not sw7.cm.orch.failed and d.seats == 1,
+      (sw7.cm.orch.traps, sw7.cm.orch.failed, d.seats))
+for _ in range(4):
+    d.configure(off)
+    later()
+check("on 202611, stopped: no row of ours left, the image's groups whole",
+      not [k for k in sw7.rows if k.startswith("COPP_")] and sw7.cm.appl["queue3_group1"]["trap_action"] == "trap" and
+      sw7.cm.orch.traps.get("lldp") == ("queue3_group1", "trap") and "dhcp" not in sw7.cm.orch.traps,
+      (sw7.rows, sw7.cm.orch.traps))
+sw8 = Switch({}, cls=Coppmgr202611)
+run(sw8)
+check("on 202611, from no rows: the same", sw8.cm.orch.traps == trapped, sw8.cm.orch.traps)
 l2d.time.time = real_time

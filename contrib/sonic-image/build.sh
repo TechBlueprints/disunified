@@ -41,6 +41,12 @@ case "$RELEASE" in                       # SLAVE: the Debian release the contain
   202611) SERIES=$HERE/series-202611; SLAVE=trixie;   WORK=${WORK:-$HOME/sonic-igmp-202611} ;;
   *) echo "RELEASE must be 202511 or 202611, not '$RELEASE'" >&2; exit 2 ;;
 esac
+# 202611's build runs unit tests (sonic-platform-daemons' ycabled) that listen on [::1], and
+# a container on Docker's default bridge has IPv6 off, its loopback's included. This turns it
+# on inside the build container only; Makefile.work passes the variable to its `docker run`.
+if [ "$RELEASE" = 202611 ]; then
+  export SONIC_BUILDER_EXTRA_CMDLINE=${SONIC_BUILDER_EXTRA_CMDLINE---sysctl net.ipv6.conf.all.disable_ipv6=0}
+fi
 OUT=${OUT:-$WORK/out}
 JOBS=${JOBS:-4}
 DX010_SAI=${DX010_SAI:-legacy-th}
@@ -192,7 +198,15 @@ do_tree() {   # copy the prepared tree for one platform (relocatable after make 
   cp -a --reflink=auto "$PREP/sonic-buildimage" "$dst/"
 }
 
-do_configure() { make -C "$WORK/tree-$1/sonic-buildimage" configure PLATFORM="$1"; }
+do_configure() {   # every package has .platform as a prerequisite, and configure rewrites it: on a
+  # resumed tree of the same platform its old time is put back, or everything is built again
+  local bi=$WORK/tree-$1/sonic-buildimage keep=""
+  if [ "$RESUME" = 1 ] && [ "$(cat "$bi/.platform" 2>/dev/null)" = "$1" ]; then
+    keep=$(mktemp); touch -r "$bi/.platform" "$keep"
+  fi
+  make -C "$bi" configure PLATFORM="$1" || return 1
+  [ -z "$keep" ] || { touch -r "$keep" "$bi/.platform"; rm -f "$keep"; }
+}
 
 do_failfast() {   # the changed packages first, in the slave the containers build in
   local bi=$WORK/tree-$1/sonic-buildimage
