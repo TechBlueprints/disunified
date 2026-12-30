@@ -3,6 +3,7 @@ package sonic
 import (
 	"context"
 	"log"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -100,7 +101,7 @@ func TestBreakoutModesOnTheCurrentImage(t *testing.T) {
 	r := rig20261106(t, fixture20261106)
 	base := r.baseline()
 	got, _ := r.apply(speedOn(base, 2, 25000))
-	got = unbound(t, got, 7, "Ethernet4")
+	got = stpLeft(t, unbound(t, got, 7, "Ethernet4"), "Ethernet4")
 	if len(got) == 0 || got[0] != "sudo config interface breakout -f -y Ethernet4 '4x25G[10G]' </dev/null" {
 		t.Fatalf("4x25G: %q\n%s", got, r.log.String())
 	}
@@ -113,15 +114,26 @@ func TestBreakoutModesOnTheCurrentImage(t *testing.T) {
 	}
 	got, _ = r.apply(speedOn(base, 2, 50000))
 	// No IGMP intent in this rig: the lanes got no rows after the split.
-	got = unbound(t, got, 0, "Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7")
+	got = stpLeft(t, unbound(t, got, 0, "Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7"), "Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7")
 	if len(got) == 0 || got[0] != "sudo config interface breakout -f -y Ethernet4 '2x50G' </dev/null" {
 		t.Errorf("2x50G: %q", got)
 	}
 	got, _ = r.apply(speedOn(base, 2, 100000))
-	got = unbound(t, got, 0, "Ethernet4", "Ethernet6")
+	got = stpLeft(t, unbound(t, got, 0, "Ethernet4", "Ethernet6"), "Ethernet4", "Ethernet6")
 	if len(got) == 0 || got[0] != "sudo config interface breakout -f -y Ethernet4 '1x100G[40G]' </dev/null" {
 		t.Errorf("join: %q", got)
 	}
+}
+
+// stpLeft takes stpLeave's lines off the head of a breakout batch: ifaces,
+// which are up, are shut and their spanning-tree state awaited first (§11.51.3).
+func stpLeft(t *testing.T, cmds []string, ifaces ...string) []string {
+	t.Helper()
+	head := STPLeaveLines(ifaces...)
+	if len(cmds) < len(head) || !reflect.DeepEqual(cmds[:len(head)], head) {
+		t.Fatalf("the breakout does not start with shutting %v: %q", ifaces, cmds)
+	}
+	return cmds[len(head):]
 }
 
 // unbound takes l2mcUnbind's line out of a breakout batch: before the

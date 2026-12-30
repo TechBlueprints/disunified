@@ -3,6 +3,7 @@ package sonic
 import (
 	"context"
 	"log"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -87,7 +88,7 @@ func TestBreakoutAddsTheManagementPortRow(t *testing.T) {
 	base := r.baseline()
 	got, _ := r.apply(speedOn(base, 2, 25000))
 	row := "sudo sonic-db-cli CONFIG_DB hset 'MGMT_PORT|eth0' alias eth0 admin_status up"
-	if len(got) < 3 || got[0] != row || got[1] != brk || got[len(got)-1] != save {
+	if len(got) < 5 || got[0] != row || !reflect.DeepEqual(got[1:3], STPLeaveLines("Ethernet4")) || got[3] != brk || got[len(got)-1] != save {
 		t.Fatalf("split: %q", got)
 	}
 	if !strings.Contains(r.log.String(), "port 2: eth0 has an address (MGMT_INTERFACE) and no MGMT_PORT row") {
@@ -105,6 +106,7 @@ func TestBreakoutAddsTheManagementPortRow(t *testing.T) {
 	}
 	// Back to one 100G lane: the row is there, nothing is added again.
 	got, _ = r.apply(speedOn(base, 2, 100000))
+	got = stpLeft(t, got, "Ethernet4", "Ethernet5", "Ethernet6", "Ethernet7")
 	if len(got) == 0 || got[0] != "sudo config interface breakout -f -y Ethernet4 '1x100G[40G]' </dev/null" {
 		t.Errorf("join: %q", got)
 	}

@@ -85,3 +85,25 @@ func (f *FixtureRunner) stpWaited(vids []string) error {
 func STPMapWaitLines(ids ...int) []string {
 	return []string{l2dNudge, stpMapWait(ids)}
 }
+
+// stpDownWaited is a stpDownWait line: l2d and orchagent settle a port that
+// CONFIG_DB has down within it.
+func (f *FixtureRunner) stpDownWaited(ports []string) error {
+	for _, p := range ports {
+		if f.l2dSTP() && f.table("cfg_port")["PORT|"+p]["admin_status"] == "up" {
+			return fmt.Errorf("exit status 1: %s: shut, but its spanning-tree state has not settled after %d s", p, stpDownWaitLimit)
+		}
+	}
+	return nil
+}
+
+// STPLeaveLines are the lines a breakout batch shuts the cage's up
+// interfaces with and waits for their spanning-tree state (stpLeave): for
+// the replays outside this package.
+func STPLeaveLines(ports ...string) []string {
+	var out []string
+	for _, p := range ports {
+		out = append(out, "sudo config interface shutdown "+p)
+	}
+	return append(out, "sudo "+stpDownWait(ports))
+}

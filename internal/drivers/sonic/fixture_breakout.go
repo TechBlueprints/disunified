@@ -167,6 +167,15 @@ func (f *FixtureRunner) breakout(args []string) error {
 			return fmt.Errorf("Ports are present in ASIC DB after 60 secs\n!!!  Critical Failure, Ports                     are not Deleted from ASIC DB, Bail Out  !!!\n[ERROR] Port breakout Failed!!! Opting Out")
 		}
 	}
+	// ... and for a port that is up while disunified-l2d runs spanning tree:
+	// the breakout's own shutdown makes l2d write a state that reaches
+	// orchagent after the port's bridge port went (a 202611 guest,
+	// 2026-12-29, 11.51.3; a race live, always lost here).
+	for _, d := range dels {
+		if f.l2dSTP() && f.table("cfg_port")["PORT|"+d.name]["admin_status"] == "up" {
+			return fmt.Errorf("Ports are present in ASIC DB after 60 secs\n!!!  Critical Failure, Ports                     are not Deleted from ASIC DB, Bail Out  !!!\n[ERROR] Port breakout Failed!!! Opting Out")
+		}
+	}
 	for _, d := range dels {
 		if f.isolationMember(d.name) {
 			return fmt.Errorf("!!!  Critical Failure, Ports                     are not Deleted from ASIC DB, Bail Out  !!!\n[ERROR] Port breakout Failed!!! Opting Out")
