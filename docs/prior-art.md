@@ -285,6 +285,15 @@ sonic-buildimage#28139), 0007 (202611's virtual switch no longer needs it, and
 written and tested (branch `pr/stp-external-yang-202611` in the work clone) and
 is offered there as a follow-up.
 
+Two comments with the DX010's 202511 results went on other people's open
+fixes the same day, each saying what it does not show: on
+[sonic-net/sonic-buildimage#28160](https://github.com/sonic-net/sonic-buildimage/pull/28160#issuecomment-8238630924)
+(its Seastone lines are 0004 and half of 0005; it does not change
+`platform_asic`, and it waits for a 202605 test we cannot give), and on
+[sonic-net/saibcm-modules#54](https://github.com/sonic-net/saibcm-modules/pull/54#issuecomment-8238631348)
+(0014's change for the XGS package, the same lines in the same order). The
+first promises a report once 202611 has run on the switch.
+
 A commit for a sonic-net pull request carries `Signed-off-by` and no
 `Co-Authored-By` line: EasyCLA failed on the first five until it was removed.
 
