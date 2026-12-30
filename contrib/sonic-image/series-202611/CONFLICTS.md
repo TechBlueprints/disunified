@@ -117,6 +117,14 @@ Built as packages for vs on trixie on 2026-12-29; the mock tests pass 1657 of 16
 | 0005 | kept, **changed**: in the release a LAG member SET waits while the port is still in a VLAN, and the 202511 patch would have taken the LAG's group members out of the chip and made them again on every pass of that wait. It leaves them alone while the port waits (test `PortWaitingToJoinTheLagLeavesTheMembers`) |
 | 0006, 0007 | kept, same code: stporch did not change between the two bases |
 
+**0006, against the form posted upstream.** sonic-net/sonic-swss#5365 differs from
+this patch in one condition: in `removeVlanFromStpInstance()` it notes a VLAN as held
+when a hold exists (`m_holdStpId != SAI_NULL_OBJECT_ID`), where the patch compares
+the target with the hold instance, which is true for null and null when there is no
+hold and no default instance is known. It moves nothing wrongly and cannot happen
+with 0007 in place, so the patch and the built image keep the old line; take the
+posted form at the next rebuild. The posted test also does without an `L2mcOrch`.
+
 **0001.** `saihelper.cpp` queries `SAI_API_L2MC` into `sai_l2mc_api` itself now (the P4
 multicast manager), so l2mcorch uses that pointer and the patch's own
 `sai_l2mc_entry_api` is gone. `doVlanMemberTask()` removes the bridge port when its
