@@ -278,6 +278,7 @@ DX010 on 202511 and say so.
 | [sonic-net/sonic-buildimage#32004](https://github.com/sonic-net/sonic-buildimage/pull/32004) | part of sonic-buildimage 0016 | the Celestica `fancontrol` goes to full speed on a reading that is not a number |
 | [sonic-net/sonic-buildimage#32005](https://github.com/sonic-net/sonic-buildimage/pull/32005) | sonic-buildimage 0016 | a PWM follows the highest of several sensors; no table uses it yet; stacked on #32004, without the kit's `MULTISENSOR=1` marker |
 | [sonic-net/sonic-buildimage#32015](https://github.com/sonic-net/sonic-buildimage/pull/32015) | none (the kit's image has no model for the table) | the YANG model of #5365's `STP_EXTERNAL` table, posted 2026-12-31 and flagged as depending on #5365 (Clint: "I think we could make the PR but flag it's dependent on that other PR") |
+| [sonic-net/sonic-swss#5371](https://github.com/sonic-net/sonic-swss/pull/5371) | sonic-swss 0008 (202611 only) | the bridge port StpOrch made for a port in no VLAN is removed at the port's removal and with its last STP port, so a late state no longer makes `config interface breakout` bail out (`docs/drivers/sonic.md` §11.51.3); posted 2026-12-31. Named there and left out: `removeLag()` has the same wait, and a state for an unknown port stops the queue (sonic-net/sonic-swss#5298, another author's, changes that) |
 
 Not posted: sonic-swss 0002 (the SAI's answer is the fault,
 sonic-buildimage#28139), 0007 (202611's virtual switch no longer needs it, and
