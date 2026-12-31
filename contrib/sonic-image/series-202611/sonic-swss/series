@@ -5,3 +5,4 @@
 0005-l2mcorch-make-a-LAG-s-group-members-again-when-its-d.patch
 0006-stporch-hold-a-VLAN-in-an-STP-instance-with-no-port-.patch
 0007-stporch-read-the-default-STP-instance-on-its-own-whe.patch
+0008-stporch-portsorch-remove-the-bridge-port-StpOrch-mad.patch

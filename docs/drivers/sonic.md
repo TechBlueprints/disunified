@@ -11182,10 +11182,12 @@ for upstream's own stpd. The write was l2d's to avoid.
   are only deleted from APPL_DB, as before. The DEL is sent only for an
   interface orchagent knows (APPL_DB and STATE_DB), as every l2d write is:
   a key for an unknown port stops StpOrch's queue (§11.5).
-- **What stays**: the bridge port StpOrch made. No orchagent path removes a
+- **What stays**: the bridge port StpOrch made. Without the kit's
+  sonic-swss 0008 (202611 only, §11.51.3) no orchagent path removes a
   bridge port of a port in no VLAN; it is harmless to the LAG (the SAI's
   check is on STP ports) and a reboot clears it. l2d logs it with the
-  repair.
+  repair. With 0008 it goes with the port's last STP port, so the repair's
+  DELs take it too (mock-tested, not run through l2d's repair).
 - **A PortChannel waits for its member's repair.** While one of its
   members is a stray, `sync_stp` writes nothing for the PortChannel (the
   chip would refuse it), so a restart over a stray logs no refusal: the
@@ -14286,7 +14288,7 @@ first split on 202611 and at the change to 2x50G on 202511:
 2. orchagent runs portsorch before StpOrch in each pass. The port's last VLAN
    member and its bridge port go first.
 3. StpOrch then takes the late state, and its `addStpPort` makes the port a
-   bridge port again. Nothing removes that one.
+   bridge port again. Stock orchagent never removes that one.
 4. orchagent keeps the port: `Cannot remove port as bridge port OID is
    present`, on every pass. After 60 s the CLI gives up (`Critical Failure,
    Ports are not Deleted from ASIC DB, Bail Out`), and CONFIG_DB is left with
@@ -14308,8 +14310,25 @@ where l2d runs spanning tree.
 On the VS since: 30 splits and joins of a cage with link on each release (six
 rounds of the breakout steps), no cage lost. A batch takes 4.5 to 8 s.
 
-The root is orchagent's: a state for a port that has left its VLANs should not
-make a bridge port. That needs an image change and is not made.
+The root is orchagent's. StpOrch is right to make a bridge port for a port in no
+VLAN, because a state may come before the membership. But when the state came
+after the port's last VLAN, nothing removed that bridge port. The kit's
+sonic-swss 0008 does (2026-12-31, 202611 only): orchagent removes a bridge port
+that no VLAN member holds when it removes the port, and with the port's last STP
+port. The port of a VLAN member is refused as before. Shown on the 202611 VS with
+orchagent alone replaced:
+
+| | image's orchagent | with 0008 |
+|---|---|---|
+| stock commands, no driver and no l2d: a port taken out of its only VLAN, a state row for it, its breakout | bail-out after 61 s, no `PORT` row | done in 2 s |
+| the same port, the state row deleted | the bridge port stays | gone |
+| the harness's breakout steps with the driver's wait switched off, l2d running, a cage with link | the cage lost at the fifth breakout | 30 breakouts, none lost; five met the late state, the port gone 0.1 s later |
+
+**No image has it yet**: the one built on 2026-12-29 does not, and 202511's
+series does not carry it. The driver's wait stays. Not cured by it: a LAG in no
+VLAN whose bridge port a state made is kept until that state is deleted
+(`removeLag`), and a state for a port orchagent does not know still stops
+StpOrch's queue (§11.5).
 
 #### 11.51.4 What only the hardware can show
 

@@ -104,8 +104,10 @@ the virtual switch first.
 
 ## sonic-swss
 
-Base: `77f2a9c663ed` (2026-12-20), SAI headers v1.19.2. 7 patches, the same seven.
-Built as packages for vs on trixie on 2026-12-29; the mock tests pass 1657 of 1657
+Base: `77f2a9c663ed` (2026-12-20), SAI headers v1.19.2. 8 patches: the same seven, and
+0008, which 202511's series does not have. **The image built on 2026-12-29
+(`igmp-202611.20261229-5e4a038e9`) does not contain 0008.** The seven were
+built as packages for vs on trixie on 2026-12-29; the mock tests pass 1657 of 1657
 (the unpatched base 1641: the difference is the series' own 16 tests).
 
 | Patch | Verdict on 202611 |
@@ -116,6 +118,7 @@ Built as packages for vs on trixie on 2026-12-29; the mock tests pass 1657 of 16
 | 0004 | kept, same code. The counts are copied before the release's new "member already gone in the SAI" path in `removeVlanMember()`, so that path is covered |
 | 0005 | kept, **changed**: in the release a LAG member SET waits while the port is still in a VLAN, and the 202511 patch would have taken the LAG's group members out of the chip and made them again on every pass of that wait. It leaves them alone while the port waits (test `PortWaitingToJoinTheLagLeavesTheMembers`) |
 | 0006, 0007 | kept, same code: stporch did not change between the two bases |
+| 0008 | **new** (2026-12-31), in no image yet (below) |
 
 **0006, against the form posted upstream.** sonic-net/sonic-swss#5365 differs from
 this patch in one condition: in `removeVlanFromStpInstance()` it notes a VLAN as held
@@ -124,6 +127,17 @@ the target with the hold instance, which is true for null and null when there is
 hold and no default instance is known. It moves nothing wrongly and cannot happen
 with 0007 in place, so the patch and the built image keep the old line; take the
 posted form at the next rebuild. The posted test also does without an `L2mcOrch`.
+
+**0008.** `addStpPort()` makes a bridge port for a port that has none, and a state that
+came after the port's last VLAN left one that nothing removed: the port could then not
+be deleted, and `config interface breakout` gave up after 60 s. PortsOrch now removes a
+bridge port that no VLAN member holds when it removes the port, and StpOrch removes it
+with the port's last STP port. The code is that of the form written for upstream
+(`pr/stp-stray-bridge-port-202611`, on `0c99048e648a`); only the test file met a
+conflict, beside 0006's tests. The fault is in 202511's code as well, whose series is
+left as it is. With 0008 the mock tests on this tree pass 1661 of 1661 (2026-12-31), and
+the virtual switch's results are in `docs/drivers/sonic.md` §11.51.3. The driver's own
+wait before a breakout stays, for the images without it.
 
 **0001.** `saihelper.cpp` queries `SAI_API_L2MC` into `sai_l2mc_api` itself now (the P4
 multicast manager), so l2mcorch uses that pointer and the patch's own
