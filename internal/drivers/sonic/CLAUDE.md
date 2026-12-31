@@ -26,8 +26,8 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   APPL_DB `PORT_TABLE` also holds two markers that are not ports
   (`PortConfigDone`, `PortInitDone`); ports come from CONFIG_DB `PORT` only.
 - **Speeds are Mb/s** (`100000` = 100G) in CONFIG and APPL. STATE_DB's
-  `speed` is `4294967295` on the VS (and the CLI prints `4294967.3G`): never
-  read it. The VS leaves `supported_speeds` empty and `fec` `N/A`, so speed
+  `speed` is `4294967295` on the VS of 202505 and 202511 (the CLI prints
+  `4294967.3G`), the real speed on 202611's: never read it. The VS leaves `supported_speeds` empty and `fec` `N/A`, so speed
   caps fall back to the configured speed and FEC is unknown. The DX010
   fills them: `supported_speeds 40000,100000`, `supported_fecs none,rs`,
   `fec rs` on a linked port (absent on an empty cage), and the SAI FEC
@@ -492,6 +492,16 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   alias (`Eth2/1` -> `Eth2`); every mode's speeds are claimed. The tests
   build the DX010 variant from the VS capture plus the upstream
   `dx010-platform.json` / `dx010-hwsku.json` beside it.
+- **A breakout of a port that is up shuts it first and waits (`stpLeave`,
+  `stpwait.go`, `docs/drivers/sonic.md` §11.51.3, 2026-12-29).** The CLI
+  deletes the port milliseconds after shutting it; l2d's late `disabled`
+  state then made StpOrch give the port a new bridge port, the CLI bailed
+  out after 60 s and CONFIG_DB had no `PORT` row for the cage (VS, 202511
+  and 202611 alike; not seen on the DX010). Never write a breakout batch
+  that skips the wait.
+- **`internal/informloop/live_sonic_test.go` replays the recorded pushes on
+  a live lab VS** (§11.51.2; only with `DUI_SONIC_LIVE` set). It rewrites
+  the whole configuration: never on a real switch.
 - **A split cage reports its lanes' form, a whole one QSFP28 (`splitForm`,
   `docs/drivers/sonic.md` §10.3, live 2026-11-16).** The controller takes a
   `fec_mode` by the port's reported media and speed: QSFP28 at 40G and 100G,
