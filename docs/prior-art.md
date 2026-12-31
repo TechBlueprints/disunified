@@ -277,22 +277,24 @@ DX010 on 202511 and say so.
 | [sonic-net/sonic-swss#5365](https://github.com/sonic-net/sonic-swss/pull/5365) | sonic-swss 0006 | the opt-in hold of new VLANs in an STP instance with no port, for a spanning tree outside orchagent; its text also reports the same window in SONiC's own spanning tree (read, not run) and asks where that condition should live. One condition differs from the kit's patch (`removeVlanFromStpInstance()` tests that a hold exists) |
 | [sonic-net/sonic-buildimage#32004](https://github.com/sonic-net/sonic-buildimage/pull/32004) | part of sonic-buildimage 0016 | the Celestica `fancontrol` goes to full speed on a reading that is not a number |
 | [sonic-net/sonic-buildimage#32005](https://github.com/sonic-net/sonic-buildimage/pull/32005) | sonic-buildimage 0016 | a PWM follows the highest of several sensors; no table uses it yet; stacked on #32004, without the kit's `MULTISENSOR=1` marker |
+| [sonic-net/sonic-buildimage#32015](https://github.com/sonic-net/sonic-buildimage/pull/32015) | none (the kit's image has no model for the table) | the YANG model of #5365's `STP_EXTERNAL` table, posted 2026-12-31 and flagged as depending on #5365 (Clint: "I think we could make the PR but flag it's dependent on that other PR") |
 
 Not posted: sonic-swss 0002 (the SAI's answer is the fault,
 sonic-buildimage#28139), 0007 (202611's virtual switch no longer needs it, and
 #5081 has the same fix), sonic-buildimage 0004 and 0005 (in or waiting on #28160),
-0010 and 0017 (ours alone). A YANG model for #5365's `STP_EXTERNAL` table is
-written and tested (branch `pr/stp-external-yang-202611` in the work clone) and
-is offered there as a follow-up.
+0010 and 0017 (ours alone).
 
 Two comments with the DX010's 202511 results went on other people's open
 fixes the same day, each saying what it does not show: on
 [sonic-net/sonic-buildimage#28160](https://github.com/sonic-net/sonic-buildimage/pull/28160#issuecomment-8238630924)
-(its Seastone lines are 0004 and half of 0005; it does not change
-`platform_asic`, and it waits for a 202605 test we cannot give), and on
+(its Seastone lines are 0004 and half of 0005; it did not change
+`platform_asic` then, and it waits for a 202605 test), and on
 [sonic-net/saibcm-modules#54](https://github.com/sonic-net/saibcm-modules/pull/54#issuecomment-8238631348)
 (0014's change for the XGS package, the same lines in the same order). The
-first promises a report once 202611 has run on the switch.
+first promises a report once 202611 has run on the switch. Its author
+answered the next day: the pull request now changes `platform_asic` too (head
+`6f2413c3881d`, read 2026-12-31) and is narrowed to the DX010, which is all of
+0004 and 0005, so no pull request of ours is needed for that line.
 
 A commit for a sonic-net pull request carries `Signed-off-by` and no
 `Co-Authored-By` line: EasyCLA failed on the first five until it was removed.
