@@ -494,11 +494,14 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
   `dx010-platform.json` / `dx010-hwsku.json` beside it.
 - **A breakout of a port that is up shuts it first and waits (`stpLeave`,
   `stpwait.go`, `docs/drivers/sonic.md` §11.51.3, 2026-12-29).** The CLI
-  deletes the port milliseconds after shutting it; l2d's late `disabled` made
-  StpOrch give the port a new bridge port, the CLI bailed out after 60 s and
-  CONFIG_DB had no `PORT` row for the cage (VS, 202511 and 202611).
-  `internal/informloop/live_sonic_test.go` replays every recorded push on a
-  lab VS; never on a real switch.
+  deletes the port milliseconds after shutting it; l2d's late `disabled`
+  state then made StpOrch give the port a new bridge port, the CLI bailed
+  out after 60 s and CONFIG_DB had no `PORT` row for the cage (VS, 202511
+  and 202611 alike; not seen on the DX010). Never write a breakout batch
+  that skips the wait.
+- **`internal/informloop/live_sonic_test.go` replays the recorded pushes on
+  a live lab VS** (§11.51.2; only with `DUI_SONIC_LIVE` set). It rewrites
+  the whole configuration: never on a real switch.
 - **A split cage reports its lanes' form, a whole one QSFP28 (`splitForm`,
   `docs/drivers/sonic.md` §10.3, live 2026-11-16).** The controller takes a
   `fec_mode` by the port's reported media and speed: QSFP28 at 40G and 100G,
