@@ -9,11 +9,13 @@ Each repository's directory has a `series` file. One without patches has a
 `series` file holding only a comment: `build.sh` and `dry-run.sh` take a missing
 file as "not ported yet".
 
-State on 2026-12-29: image `igmp-202611.20261229-5e4a038e9` was built from this
-series (all four images, [`../README.md`](../README.md), "202611 on the virtual
-switch"). The virtual switch ran it through the kit's tests and an upgrade from
-202511 with both ways back. **It has not run on a switch.** The 202511 series
-stays the one to build until a 202611 image is confirmed on hardware.
+State on 2027-01-02: image `igmp-202611.20270102-de3173f64` was built from this
+series, every patch of it (all four images, [`../README.md`](../README.md), "202611
+on the virtual switch"). The virtual switch ran it through the kit's tests and an
+upgrade from 202511 with both ways back. The image before it,
+`igmp-202611.20261229-5e4a038e9`, lacks sonic-swss 0008 and has an earlier line in
+0006. **No 202611 image has run on a switch.** The 202511 series stays the one to
+build until one is confirmed on hardware.
 
 ## sonic-buildimage
 
@@ -105,10 +107,10 @@ the virtual switch first.
 ## sonic-swss
 
 Base: `77f2a9c663ed` (2026-12-20), SAI headers v1.19.2. 8 patches: the same seven, and
-0008, which 202511's series does not have. **The image built on 2026-12-29
-(`igmp-202611.20261229-5e4a038e9`) does not contain 0008.** The seven were
-built as packages for vs on trixie on 2026-12-29; the mock tests pass 1657 of 1657
-(the unpatched base 1641: the difference is the series' own 16 tests).
+0008, which 202511's series does not have. All eight are in the image of
+2027-01-02 (the one of 2026-12-29 has the first seven). The mock tests pass 1657 of
+1657 with the seven and 1662 of 1662 with 0008 (the unpatched base 1641: the
+difference is the series' own tests).
 
 | Patch | Verdict on 202611 |
 |---|---|
@@ -119,7 +121,7 @@ built as packages for vs on trixie on 2026-12-29; the mock tests pass 1657 of 16
 | 0005 | kept, **changed**: in the release a LAG member SET waits while the port is still in a VLAN, and the 202511 patch would have taken the LAG's group members out of the chip and made them again on every pass of that wait. It leaves them alone while the port waits (test `PortWaitingToJoinTheLagLeavesTheMembers`) |
 | 0006 | kept; since 2027-01-01 in the form posted upstream (below) |
 | 0007 | kept, same code: stporch did not change between the two bases |
-| 0008 | **new** (2026-12-31), in no image yet (below) |
+| 0008 | **new** (2026-12-31), in the image since 2027-01-02 (below) |
 
 **0006 is the form posted upstream** (sonic-net/sonic-swss#5365) since 2027-01-01. Until
 then it differed in one condition: `removeVlanFromStpInstance()` noted a VLAN as held when
@@ -137,7 +139,7 @@ removes it with the last STP port. The code is that of the form written for upst
 conflict, beside 0006's tests. The fault is in 202511's code as well, whose series is
 left as it is. With 0008 the mock tests on this tree pass 1662 of 1662 (2027-01-01), and
 the virtual switch's results are in `docs/drivers/sonic.md` §11.51.3. The driver's own
-wait before a breakout stays, for the images without it.
+wait before a breakout stays, for the images without 0008.
 
 **0001.** `saihelper.cpp` queries `SAI_API_L2MC` into `sai_l2mc_api` itself now (the P4
 multicast manager), so l2mcorch uses that pointer and the patch's own

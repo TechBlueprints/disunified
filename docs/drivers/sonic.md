@@ -14202,6 +14202,14 @@ for the driver. It was measured on the kit's virtual switch only
 202511 (`igmp-202511.20261203-0d916cddb`, the DX010's own series); no 202611
 image has run on a DX010.
 
+**The image to install is `igmp-202611.20270102-de3173f64`**, built 2027-01-02
+from the whole series, sonic-swss 0008 (§11.51.3) included, and put through the
+same tests (§11.51.6). For the DX010: `sonic-broadcom-legacy-th.bin`, 1281118424
+bytes, sha256
+`00ff2eea2056ceed43e75c0e2a8c2fa3de2f96bdb92852d314f8740748398186`. The image of
+2026-12-29 (`a1eb83dc937b703df98cc20dfb5612ce173ad0142c467a5163caef3f4c87a02e`)
+has no 0008 and is the fallback.
+
 #### 11.51.1 What the driver reads
 
 The two guests' `collect.py` outputs, section by section and field by field,
@@ -14325,8 +14333,8 @@ with orchagent alone replaced:
 | a LAG in no VLAN, a state row for it, `config portchannel del` | the LAG stays in the ASIC, even once the row is deleted | gone with its own removal |
 | the harness's breakout steps with the driver's wait switched off, l2d running, a cage with link | the cage lost at the fifth breakout | 30 breakouts, none lost; five met the late state, the port gone 0.1 s later |
 
-**No image has it yet**: the one built on 2026-12-29 does not, and 202511's
-series does not carry it. The driver's wait stays. Not cured by it: a state for a
+**In the image since 2027-01-02** (§11.51.6); the one of 2026-12-29 does not
+have it, and 202511's series does not carry it. The driver's wait stays. Not cured by it: a state for a
 port orchagent does not know still stops StpOrch's queue (§11.5). That includes
 the deletion of a state whose LAG has just gone: the rows that sort behind it
 wait until a LAG of that name exists again. An ordinary removal of a LAG does
@@ -14370,6 +14378,43 @@ push, its adoption key and the record of what it owns are the later ones, and
 by design its first reconcile writes what 202511 lacks. The rehearsal did not
 show that: the guest's bridge is not adopted and has no stored push. The databases of the old image are
 not touched by 202611's migration, which changes the running database only.
+
+#### 11.51.6 The image of 2027-01-02, tested again
+
+The same tests on the same kind of guests, beside the figures of 2026-12-29. The
+orchagent in `sonic-broadcom-legacy-th.bin` is the virtual switch's, byte for
+byte. Every test came out as it did then:
+
+| Test | 2027-01-02 | 2026-12-29 |
+|---|---|---|
+| a late STP state, then a stock breakout, on the image's own orchagent (new) | done in 2 s | bail-out after 61 s |
+| a LAG with a late state, removed (new) | gone with its removal | stays in the ASIC |
+| 30 breakouts of a cage with link through the driver, its wait on | none lost | none lost |
+| the live harness, 98 steps | 97, all but locate; CONFIG_DB the same after each step | 97 |
+| `check-help.py` | every command there | the same |
+| `vs-test.sh` | 21 ok, 1 failed: `L2MC_*` rows of ports without link outlive the disable | the same, and on 202511 |
+| `vs-join-test.sh`; `vs-inject.sh`; `l2mcd-fuzz` | 13 ok; l2mcd never restarted; 61 cases, no finding | the same |
+| `vs-stp-test.sh` stock, LAG | 16 and 27 ok | the same |
+| VLAN hold: a new VLAN's member in the default instance | 0.000 s | 0.000 s |
+| gate: mstpd after the chip is complete | 2.15 s, no loop | 2.10 s, no loop |
+| join: plain ports held, without and with an aggregate | 8.8 s, 18.3 s | 9.0 s, 18.4 s |
+| leave: 32 ports down at `reboot`, `systemctl reboot` | 0.12 s, 0.14 s | 0.24 s, 0.30 s |
+| a reboot that does not happen: the ports back after | 92 s | 92 s |
+| the CoPP group's seating; the traps with STP off and on | cured in one; right | the same |
+| an 802.1X host's move, anchored | the same states | the same |
+| a breakout in a snooping VLAN; static FDB entries | rows kept; programmed | the same |
+| upgrade, confirm, rollback, and the dead-man running out | every check passed | the same |
+| outage of the upgrade with the bridge: in-band, host to host, SSH | 95, 95, 48 s | 97, 97, 50 s |
+| outage of the rollback with the bridge | 101, 101, 50 s (by command) | 93, 93, 51 s (dead-man) |
+
+**A LAG member's breakout can fail with stock commands**, late state or not:
+`config interface breakout -f` deletes the port and its LAG membership at once,
+and teammgrd, taking the member out, writes the port's admin state and MTU to
+APPL_DB `PORT_TABLE`. A write that comes before orchagent has read the deletion
+replaces it: orchagent never removes the port and the CLI bails out after 60 s. Seen
+three times on the VS, twice with no late state; where the deletion arrived,
+0008 removed the late state's bridge port as well (12 of 12). The driver does not meet
+it: it refuses a cage that is in an aggregate (`breakoutBlocked`).
 
 ## 12. The bridge on the switch itself (2026-11-02)
 
