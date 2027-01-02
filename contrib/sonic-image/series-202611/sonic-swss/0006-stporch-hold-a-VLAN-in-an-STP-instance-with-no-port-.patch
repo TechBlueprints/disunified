@@ -66,16 +66,14 @@ creates and publishes the holding instance and holds a new VLAN, which
 returns to it after it was mapped and unmapped; SET and DEL at run time,
 with an existing VLAN left alone and every held VLAN released; removing a
 held VLAN; a refused release retried; a VLAN the chip will not hold is not
-created. RemoveHeldVlan constructs an L2mcOrch, which removeVlan in this
-series asks for the VLAN's groups (series patch 0001); upstream that line
-goes.
+created.
 ---
  orchagent/orchdaemon.cpp        |   2 +-
  orchagent/portsorch.cpp         |  27 +++
- orchagent/stporch.cpp           | 180 +++++++++++++++++-
+ orchagent/stporch.cpp           | 179 +++++++++++++++++-
  orchagent/stporch.h             |  27 ++-
- tests/mock_tests/stporch_ut.cpp | 325 ++++++++++++++++++++++++++++++++
- 5 files changed, 555 insertions(+), 6 deletions(-)
+ tests/mock_tests/stporch_ut.cpp | 316 ++++++++++++++++++++++++++++++++
+ 5 files changed, 545 insertions(+), 6 deletions(-)
 
 diff --git a/orchagent/orchdaemon.cpp b/orchagent/orchdaemon.cpp
 index 8b88520..4756401 100644
@@ -136,7 +134,7 @@ index 9352992..e439e90 100644
      SWSS_LOG_NOTICE("Remove VLAN %s vid:%hu", vlan.m_alias.c_str(),
              vlan.m_vlan_info.vlan_id);
 diff --git a/orchagent/stporch.cpp b/orchagent/stporch.cpp
-index 22f348c..cc8f6d6 100644
+index 22f348c..44e8300 100644
 --- a/orchagent/stporch.cpp
 +++ b/orchagent/stporch.cpp
 @@ -3,6 +3,8 @@
@@ -157,7 +155,7 @@ index 22f348c..cc8f6d6 100644
      Orch(db, tableNames)
  {
      SWSS_LOG_ENTER();
-@@ -40,8 +42,163 @@ StpOrch::StpOrch(DBConnector * db, DBConnector * stateDb, vector<string> &tableN
+@@ -40,8 +42,162 @@ StpOrch::StpOrch(DBConnector * db, DBConnector * stateDb, vector<string> &tableN
      }
  
      SWSS_LOG_NOTICE("StpOrch initialization %s", (ret == true)?"success":"failure");
@@ -317,11 +315,10 @@ index 22f348c..cc8f6d6 100644
 +        it = consumer.m_toSync.erase(it);
 +    }
 +}
-+
  
  sai_object_id_t StpOrch::getStpInstanceOid(sai_uint16_t stp_instance)
  {
-@@ -145,6 +302,7 @@ bool StpOrch::addVlanToStpInstance(string vlan_alias, sai_uint16_t stp_instance)
+@@ -145,6 +301,7 @@ bool StpOrch::addVlanToStpInstance(string vlan_alias, sai_uint16_t stp_instance)
  
      vlan.m_stp_id = stp_instance;
      gPortsOrch->setPort(vlan_alias, vlan);
@@ -329,7 +326,7 @@ index 22f348c..cc8f6d6 100644
  
      // Update the new map structure
      auto it = m_vlanAliasToStpInstanceMap.find(stp_instance);
-@@ -174,8 +332,11 @@ bool StpOrch::removeVlanFromStpInstance(string vlan_alias, sai_uint16_t stp_inst
+@@ -174,8 +331,11 @@ bool StpOrch::removeVlanFromStpInstance(string vlan_alias, sai_uint16_t stp_inst
          return false;
      }
  
@@ -342,20 +339,20 @@ index 22f348c..cc8f6d6 100644
  
      sai_status_t status = sai_vlan_api->set_vlan_attribute(vlan.m_vlan_info.vlan_oid, &attr);
      if (status != SAI_STATUS_SUCCESS)
-@@ -184,7 +345,11 @@ bool StpOrch::removeVlanFromStpInstance(string vlan_alias, sai_uint16_t stp_inst
+@@ -184,7 +344,11 @@ bool StpOrch::removeVlanFromStpInstance(string vlan_alias, sai_uint16_t stp_inst
          return false;
      }
  
 -    SWSS_LOG_INFO("Remove %s from instance:%d add instance:%" PRIx64 "", vlan_alias.c_str(), vlan.m_stp_id, m_defaultStpId);
 +    SWSS_LOG_INFO("Remove %s from instance:%d add instance:%" PRIx64 "", vlan_alias.c_str(), vlan.m_stp_id, to);
-+    if (to == m_holdStpId)
++    if (m_holdStpId != SAI_NULL_OBJECT_ID)
 +    {
 +        m_heldVlans.insert(vlan_alias);
 +    }
  
      // Update the new map structure
      auto it = m_vlanAliasToStpInstanceMap.find(stp_instance);
-@@ -575,12 +740,19 @@ void StpOrch::doTask(Consumer &consumer)
+@@ -575,12 +739,19 @@ void StpOrch::doTask(Consumer &consumer)
  {
      SWSS_LOG_ENTER();
  
@@ -434,21 +431,18 @@ index 6d27b13..78fefd4 100644
      void doStpTask(Consumer &consumer);
      void doStpPortStateTask(Consumer &consumer);
 diff --git a/tests/mock_tests/stporch_ut.cpp b/tests/mock_tests/stporch_ut.cpp
-index 1a8d9ce..59fc536 100644
+index 1a8d9ce..59e5834 100644
 --- a/tests/mock_tests/stporch_ut.cpp
 +++ b/tests/mock_tests/stporch_ut.cpp
-@@ -17,6 +17,10 @@
+@@ -17,6 +17,7 @@
  #include "stporch.h"
  #undef private
  #include "mock_sai_stp.h"
-+#include "l2mcorch.h"
 +#include "sai_serialize.h"
-+
-+extern L2mcOrch *gL2mcOrch;
  
  
  namespace stporch_test
-@@ -287,4 +291,325 @@ namespace stporch_test
+@@ -287,4 +288,319 @@ namespace stporch_test
          _unhook_sai_vlan_api();
          _unhook_sai_fdb_api();
      }
@@ -712,15 +706,9 @@ index 1a8d9ce..59fc536 100644
 +        EXPECT_CALL(mock_stp, create_stp(_, _, _, _))
 +            .WillOnce(::testing::DoAll(::testing::SetArgPointee<0>(kHoldStp), Return(SAI_STATUS_SUCCESS)));
 +        restartStpOrch();
-+        /* PortsOrch::removeVlan in this tree asks L2mcOrch too (snooping, series 0001) */
-+        vector<string> l2mc_tables = { APP_L2MC_VLAN_TABLE_NAME, APP_L2MC_MEMBER_TABLE_NAME,
-+                                       APP_L2MC_MROUTER_TABLE_NAME, APP_L2MC_SUPPRESS_TABLE_NAME };
-+        gL2mcOrch = new L2mcOrch(m_app_db.get(), l2mc_tables);
 +        vlanTask("Vlan2000", SET_COMMAND);
 +        ASSERT_NE(vlanOid("Vlan2000"), SAI_NULL_OBJECT_ID);
 +        vlanTask("Vlan2000", DEL_COMMAND);
-+        delete gL2mcOrch;
-+        gL2mcOrch = nullptr;
 +        ASSERT_EQ(vlanOid("Vlan2000"), SAI_NULL_OBJECT_ID);
 +        ASSERT_TRUE(gStpOrch->m_heldVlans.empty());
 +

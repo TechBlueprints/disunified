@@ -29,7 +29,7 @@ the pair and answers the default instance alone.
  3 files changed, 46 insertions(+), 1 deletion(-)
 
 diff --git a/orchagent/stporch.cpp b/orchagent/stporch.cpp
-index cc8f6d6..9feecf0 100644
+index 44e8300..71eb5b3 100644
 --- a/orchagent/stporch.cpp
 +++ b/orchagent/stporch.cpp
 @@ -40,6 +40,21 @@ StpOrch::StpOrch(DBConnector * db, DBConnector * stateDb, vector<string> &tableN
@@ -68,10 +68,10 @@ index 78fefd4..411da1c 100644
  
      sai_uint16_t m_maxStpInstance;
 diff --git a/tests/mock_tests/stporch_ut.cpp b/tests/mock_tests/stporch_ut.cpp
-index 59fc536..8a9aa9c 100644
+index 59e5834..81ebf33 100644
 --- a/tests/mock_tests/stporch_ut.cpp
 +++ b/tests/mock_tests/stporch_ut.cpp
-@@ -337,6 +337,19 @@ namespace stporch_test
+@@ -334,6 +334,19 @@ namespace stporch_test
          return SAI_STATUS_SUCCESS;
      }
  
@@ -91,7 +91,7 @@ index 59fc536..8a9aa9c 100644
      class StpHoldTest : public StpOrchTest
      {
      protected:
-@@ -612,4 +625,21 @@ namespace stporch_test
+@@ -603,4 +616,21 @@ namespace stporch_test
          ASSERT_NE(vlan, SAI_NULL_OBJECT_ID);
          ASSERT_EQ(g_stpSets.back(), make_pair(vlan, kHoldStp));
      }

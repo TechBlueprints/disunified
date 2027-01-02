@@ -96,10 +96,10 @@ index e439e90..2a0553a 100644
      {
          return false;
 diff --git a/orchagent/stporch.cpp b/orchagent/stporch.cpp
-index 9feecf0..1cac78d 100644
+index 71eb5b3..232404e 100644
 --- a/orchagent/stporch.cpp
 +++ b/orchagent/stporch.cpp
-@@ -457,6 +457,18 @@ bool StpOrch::removeStpPort(Port &port, sai_uint16_t stp_instance)
+@@ -456,6 +456,18 @@ bool StpOrch::removeStpPort(Port &port, sai_uint16_t stp_instance)
              port.m_stp_port_ids[stp_instance], port.m_stp_port_ids.size());
      port.m_stp_port_ids.erase(stp_instance);
      gPortsOrch->setPort(port.m_alias, port);
@@ -119,10 +119,10 @@ index 9feecf0..1cac78d 100644
  }
  
 diff --git a/tests/mock_tests/stporch_ut.cpp b/tests/mock_tests/stporch_ut.cpp
-index 8a9aa9c..91ff56c 100644
+index 81ebf33..c54ec22 100644
 --- a/tests/mock_tests/stporch_ut.cpp
 +++ b/tests/mock_tests/stporch_ut.cpp
-@@ -642,4 +642,240 @@ namespace stporch_test
+@@ -633,4 +633,240 @@ namespace stporch_test
          ASSERT_TRUE(gStpOrch->removeVlanFromStpInstance("Vlan2000", 0));
          ASSERT_EQ(g_stpSets.back().second, kDefaultStp);
      }

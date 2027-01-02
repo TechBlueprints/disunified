@@ -117,16 +117,16 @@ built as packages for vs on trixie on 2026-12-29; the mock tests pass 1657 of 16
 | 0003 | kept, same code. New in the release: `withMatch()` leaves out a match field the SAI reports as not creatable. Whether the legacy-TH SAI reports `SRC_MAC` and `DST_MAC` as creatable is not known until the switch runs it |
 | 0004 | kept, same code. The counts are copied before the release's new "member already gone in the SAI" path in `removeVlanMember()`, so that path is covered |
 | 0005 | kept, **changed**: in the release a LAG member SET waits while the port is still in a VLAN, and the 202511 patch would have taken the LAG's group members out of the chip and made them again on every pass of that wait. It leaves them alone while the port waits (test `PortWaitingToJoinTheLagLeavesTheMembers`) |
-| 0006, 0007 | kept, same code: stporch did not change between the two bases |
+| 0006 | kept; since 2027-01-01 in the form posted upstream (below) |
+| 0007 | kept, same code: stporch did not change between the two bases |
 | 0008 | **new** (2026-12-31), in no image yet (below) |
 
-**0006, against the form posted upstream.** sonic-net/sonic-swss#5365 differs from
-this patch in one condition: in `removeVlanFromStpInstance()` it notes a VLAN as held
-when a hold exists (`m_holdStpId != SAI_NULL_OBJECT_ID`), where the patch compares
-the target with the hold instance, which is true for null and null when there is no
-hold and no default instance is known. It moves nothing wrongly and cannot happen
-with 0007 in place, so the patch and the built image keep the old line; take the
-posted form at the next rebuild. The posted test also does without an `L2mcOrch`.
+**0006 is the form posted upstream** (sonic-net/sonic-swss#5365) since 2027-01-01. Until
+then it differed in one condition: `removeVlanFromStpInstance()` noted a VLAN as held when
+the target was the hold instance, which is also true for null and null when there is no hold
+and no default instance is known; the posted form asks whether a hold exists. The image
+built on 2026-12-29 has the earlier line, which moves nothing wrongly and cannot be reached
+with 0007 in place. The posted test does without an `L2mcOrch`.
 
 **0008.** `addStpPort()` makes a bridge port for a port that has none, and a state that
 came after the port's last VLAN left one that nothing removed: the port could then not
