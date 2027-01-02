@@ -892,6 +892,12 @@ DX010 rig borrows the VS's `config-help.txt`/`zones.txt`).
     them: they stay as orphans. `config feature state l2mcd disabled` clears
     them.
   - `docker cp` into a container's `/tmp` lands under its tmpfs, unseen.
+- **l2mcd aborts when a port stops (STP block, link down, VLAN leave) that is
+  some groups' last member while a lower group stays, unless the image has
+  sonic-l2mcd 0020 (`docs/drivers/sonic.md` §8.19, 2027-01-02; no image yet).**
+  The abort is at the block; its `exited` line comes 2 s or 3 minutes later,
+  after the core handler's techsupport, so time it by the assertion line.
+  On the VS l2mcd skips an untagged frame (`no_tag`): test in a tagged VLAN.
 - **Port isolation, MAC filter, egress limit, LLDP-MED, Voice VLAN,
   router ports (`portfeat.go`, `docs/drivers/sonic.md` §11.12, built and
   verified live on the DX010 2026-11-07).** Isolation is one SAI isolation

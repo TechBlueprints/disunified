@@ -663,6 +663,94 @@ static int member_stop(int afi, int leave)
     return bad;
 }
 
+/* The *groups-* cases (sonic-l2mcd 0020, found on the DX010 2027-01-01: 36
+ * aborts in a night): a port that is the last member of several groups stops.
+ * mcgrp_stop_phy_port() walks the VLAN's group tree and deletes each group left
+ * without a member; the next step of the walk finds its place again in the
+ * changed tree (trav_refresh() in common/avl.c), which compared the entries'
+ * first bytes, not their group address, and so went left at every node. It
+ * found the next group only on the tree's left edge, where it always is while
+ * the lowest group is the one deleted, and aborted on "i != NULL" otherwise.
+ * So Ethernet4 and Ethernet8 both join the lowest `kept` groups, which stay, and
+ * Ethernet8 alone joins the ones above them, which go when Ethernet8 loses link
+ * (leave 0) or leaves Vlan100 (leave 1). With kept 0 (the -all control)
+ * every group goes, lowest first, which passed before the fix too.
+ * Returns 0, 1 when the state after is wrong, 2 when the setup failed. */
+#define WALK_GROUPS 24
+static MCGRP_ENTRY *walk_group(int afi, int i, uint8_t *pk, size_t *t)
+{
+    static uint8_t m[64];
+    MCGRP_CLASS *mcgrp = MCGRP_GET_INSTANCE_FROM_VRFINDEX(afi, L2MCD_DEFAULT_VRF_IDX);
+    IPV6_ADDRESS a6;
+    MADDR_ST g;
+    size_t n;
+
+    if (afi == L2MCD_IPV4_AFI) {
+        mcast_set_ipv4_addr(&g, 0xef010300 + i + 1);            /* 239.1.3.1, .2 ... */
+        n = igmpv3_hdr(m, 1);
+        n += igmpv3_rec(m + n, 4, 0, 0, 0, 0);
+        m[n - 2] = 3; m[n - 1] = i + 1;
+        if (pk)
+            *t = mk_ip4(pk, m, n, 0, v3_reports);
+    } else {
+        memset(&a6, 0, sizeof(a6));
+        a6.address.address8[0] = 0xff; a6.address.address8[1] = 0x3e;
+        a6.address.address8[14] = 3; a6.address.address8[15] = i + 1;
+        mcast_set_ipv6_addr(&g, &a6);                           /* ff3e::301, ::302 ... */
+        n = mldv2_hdr(m, 1);
+        n += mldv2_rec(m + n, 4, 0, 0, 0, 0);
+        m[n - 2] = 3; m[n - 1] = i + 1;
+        if (pk)
+            *t = mk_ip6(pk, m, n, 1, 0, 0x16);
+    }
+    return mcgrp_find_group_address_entry(mcgrp, (USHORT)vnode->ifindex, &g);
+}
+
+static int group_walk(int afi, int leave, int kept)
+{
+    static uint8_t pk[128];
+    char ln[L2MCD_IFNAME_SIZE];
+    MCGRP_ENTRY *e;
+    unsigned dels;
+    size_t t;
+    int i, p, in = 0, wrong = 0;
+
+    for (i = 0; i < WALK_GROUPS; i++)
+        for (p = i < kept ? 0 : 1; p < 2; p++) {
+            walk_group(afi, i, pk, &t);
+            if (afi == L2MCD_IPV4_AFI)
+                feed_ip4(p, pk, t);
+            else
+                feed_ip6(p, pk, t);
+        }
+    for (i = 0; i < WALK_GROUPS; i++) {
+        e = walk_group(afi, i, NULL, NULL);
+        in += e && e->num_mbr_ports == (i < kept ? 2 : 1) && mcgrp_find_mbrshp_entry(e, port_idx[1]);
+    }
+    fprintf(stderr, "  %d of %d groups joined, %d of them by Ethernet4 too\n", in, WALK_GROUPS, kept);
+    if (in != WALK_GROUPS) {
+        fprintf(stderr, "harness: setup failed: not every group has its members\n");
+        return 2;
+    }
+    dels = stub_l2mc_dels;
+    if (leave) {
+        port_msg_type(L2MCD_VLAN_MEM_TABLE_UPDATE, "Ethernet8", 0, 1);
+    } else {
+        snprintf(ln, sizeof(ln), "Ethernet8");
+        l2mcd_portstate_update(if_nametoindex("Ethernet8"), 0, ln);
+    }
+    for (i = 0; i < WALK_GROUPS; i++) {
+        e = walk_group(afi, i, NULL, NULL);
+        if (i < kept)
+            wrong += !e || e->num_mbr_ports != 1 || !mcgrp_find_mbrshp_entry(e, port_idx[0]);
+        else
+            wrong += e != NULL;
+    }
+    fprintf(stderr, "  after Ethernet8 %s: %d group(s) not as they should be; %u member deletion(s) sent (want %d)\n",
+            leave ? "left Vlan100" : "lost link", wrong, stub_l2mc_dels - dels, WALK_GROUPS);
+    return wrong || stub_l2mc_dels - dels != WALK_GROUPS;
+}
+
 /* ---- spanning tree: the stp-* cases (sonic-l2mcd 0019; found on the DX010
  * 2026-11-25: a blocking 25G lane to the gateway became a router port and a
  * group member, and the gateway's own queries and reports came back to it).
@@ -1637,6 +1725,28 @@ int main(int argc, char **argv)
                 continue;
             run(mc[i].name);
             if ((r = member_stop(mc[i].afi, mc[i].leave)) == 2)
+                return 2;
+            if (r)
+                abort();
+        }
+    }
+    /* a port that is the last member of several groups stops (group_walk above) */
+    {
+        static const struct { const char *name; int afi, leave, kept; } gc[] = {
+            { "groups-link-down", L2MCD_IPV4_AFI, 0, 3 },
+            { "mld-groups-link-down", L2MCD_IPV6_AFI, 0, 3 },
+            { "groups-vlan-leave", L2MCD_IPV4_AFI, 1, 3 },
+            { "groups-link-down-all", L2MCD_IPV4_AFI, 0, 0 },
+        };
+        unsigned i;
+        int r;
+
+        for (i = 0; i < sizeof(gc) / sizeof(gc[0]); i++) {
+            /* each changes Ethernet8 for good: only when named */
+            if (!only || strcmp(only, gc[i].name))
+                continue;
+            run(gc[i].name);
+            if ((r = group_walk(gc[i].afi, gc[i].leave, gc[i].kept)) == 2)
                 return 2;
             if (r)
                 abort();
