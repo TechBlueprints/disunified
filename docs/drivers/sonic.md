@@ -14416,6 +14416,71 @@ three times on the VS, twice with no late state; where the deletion arrived,
 0008 removed the late state's bridge port as well (12 of 12). The driver does not meet
 it: it refuses a cage that is in an aggregate (`breakoutBlocked`).
 
+#### 11.51.7 On the DX010 (2027-01-02)
+
+`igmp-202611.20270102-de3173f64` was installed over
+`igmp-202511.20261203-0d916cddb` in the order of §11.51.5, armed with a
+30-minute dead-man and the boot trace (`arm <image> <sha256> 30 trace`), and
+confirmed 8.5 minutes after the reboot command.
+
+**The first arm took the switch down.** The installer unpacks its payload into
+a tmpfs, 1223 MiB for this image, and `sonic-installer` added no swap file:
+available memory was 1238 MiB, 38 MiB over the line under which it adds one.
+Two minutes in, 114 MiB were available, syncd's SAI calls took 11 to 14 s, and
+the kernel panicked (the pstore record says `Panic#1`; its reason line is not
+in the part that was saved, so out of memory is a reading). The switch came
+back by itself on the running image, with the other slot's image already
+deleted and the new one half written. `arm` now brings its own swap
+(`contrib/sonic-image/README.md`); the second arm, 24 minutes later on the
+same switch, took 2 min 15 s with at least 511 MiB available and at most
+437 MiB in swap, and no SAI call over the log's threshold.
+
+**The reboot**, in seconds after the command:
+
+| | s |
+|---|---|
+| the switch stops answering | by 12 |
+| the new kernel's first line | 109 |
+| the first ports up | 222 |
+| the uplink aggregate up | 240 |
+| it answers from outside again | 248 |
+| the ports up a second time (a 202511 boot the same day did the same) | 253 to 257 |
+| the bridge's first inform answered 200 (a lane switch's 14 s earlier) | 389 |
+
+All 14 containers ran 167 s after the kernel's start, with the bridge and
+disunified-l2d active: the carried `.deb` was installed by the first boot.
+
+**`post-upgrade-check.sh after`: every check passed** (the 8 ports that had
+link, 35 ports' admin state, speed, MTU and FEC, the port channel and its
+members, 59 VLAN members, the ACL table and rule, 3 snooping VLANs with 21
+groups in the chip, 17 CPU traps, 4 split lanes counted). Its notes: the
+migration's rows (`TELEMETRY` gone, `GNMI`, `FEATURE|hft`, `FEATURE|p4rt`,
+`FLEX_COUNTER_TABLE|COPP_STATS` and `LOGGER` rows new), and the containers'
+rsyslog failing to reach the host's RELP listener for the first seconds of
+the boot, not after.
+
+**What the hardware showed** (§11.51.4), read in the first ten minutes:
+
+- syncd ran with `-G`. orchagent and syncd logged one kind of error line, the
+  capability count of `sai_query_switch_attribute_enum_values_capability` that
+  202511 logs as well; no failed create.
+- The platform modules loaded on 6.12.94: eight fan readings at 25 to 27 %,
+  `fancontrol` active, the die's reading in `show platform temperature`, both
+  power supplies OK, a module's EEPROM read.
+- `watchdogutil disarm` printed "Failed to disarm Watchdog" with exit status 0
+  after 34 s, as it did on 202511 (2026-11-02); `confirm` turned the CPLD
+  watchdog off and read the register back as 0.
+- Spanning tree: the switch is the root as before, its ports designated.
+  `COPP_TABLE:dui_dhcp` is in APPL_DB, `DUI_MAC_ACL` is Active, LLDP lists its
+  neighbours.
+
+Not looked at on the hardware under 202611: a breakout with real modules and
+25G lanes with link (the one split cage had none), mirroring, storm policers,
+the DHCP guard, 802.1X, sFlow, locate, the fan table under load, an IGMP
+traffic test, and the gate's, the join's and the leave's timing with real
+links. One figure seen and not compared with 202511: one member of the uplink
+aggregate counted about 20 receive discards a second.
+
 ## 12. The bridge on the switch itself (2026-11-02)
 
 Once the SONiC switch is the LAN's core, a bridge that reaches it over SSH

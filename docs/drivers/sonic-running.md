@@ -273,7 +273,10 @@ the CPLD watchdog, the trace that found it) is §8.14.
 
 ### 3.3 Status on the DX010
 
-- **Running on 2026-12-28: `igmp-202511.20261203-0d916cddb`**, with
+- **Running since 2027-01-02: `igmp-202611.20270102-de3173f64`** (the 202611
+  kit, `series-202611`), with `igmp-202511.20261203-0d916cddb` in the other
+  slot as the way back (`sonic.md` §11.51.7). What follows is older.
+- Running on 2026-12-28: `igmp-202511.20261203-0d916cddb`, with
   `igmp-202511.20261202-0d916cddb` in the other slot (`sonic.md` §11.45.5,
   §11.46-11.48). What follows is the state of 2026-11-16, kept for what each
   image brought.

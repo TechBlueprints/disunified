@@ -982,7 +982,7 @@ on by default). Verified live on the DX010 the same night:
 locate, a forced speed, a 4x25G breakout and its join, and the UI's Restart
 (§11.6); RSTP and loop protection by hand and then through the deployed driver
 (§11.5), with one fix after (a down port's BPDU guard, lost to a reload race).
-The DX010 has run this repo's own 202511 image since 2026-11 (`docs/drivers/sonic-running.md` §3.3).
+The DX010 ran this repo's own 202511 image from 2026-11 and runs its 202611 image since 2027-01-02 (`docs/drivers/sonic-running.md` §3.3, `docs/drivers/sonic.md` §11.51.7).
 
 **What has gone upstream, and the fact that none of it has been reviewed, is
 `docs/prior-art.md` §6** (issues #2 and #6–#9; PRs #3–#5, the stacked series
