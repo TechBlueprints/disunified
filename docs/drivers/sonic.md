@@ -14314,21 +14314,25 @@ The root is orchagent's. StpOrch is right to make a bridge port for a port in no
 VLAN, because a state may come before the membership. But when the state came
 after the port's last VLAN, nothing removed that bridge port. The kit's
 sonic-swss 0008 does (2026-12-31, 202611 only): orchagent removes a bridge port
-that no VLAN member holds when it removes the port, and with the port's last STP
-port. The port of a VLAN member is refused as before. Shown on the 202611 VS with
-orchagent alone replaced:
+that no VLAN member holds when it removes the port or the LAG, and with the last
+STP port. The port of a VLAN member is refused as before. Shown on the 202611 VS
+with orchagent alone replaced:
 
 | | image's orchagent | with 0008 |
 |---|---|---|
 | stock commands, no driver and no l2d: a port taken out of its only VLAN, a state row for it, its breakout | bail-out after 61 s, no `PORT` row | done in 2 s |
 | the same port, the state row deleted | the bridge port stays | gone |
+| a LAG in no VLAN, a state row for it, `config portchannel del` | the LAG stays in the ASIC, even once the row is deleted | gone with its own removal |
 | the harness's breakout steps with the driver's wait switched off, l2d running, a cage with link | the cage lost at the fifth breakout | 30 breakouts, none lost; five met the late state, the port gone 0.1 s later |
 
 **No image has it yet**: the one built on 2026-12-29 does not, and 202511's
-series does not carry it. The driver's wait stays. Not cured by it: a LAG in no
-VLAN whose bridge port a state made is kept until that state is deleted
-(`removeLag`), and a state for a port orchagent does not know still stops
-StpOrch's queue (§11.5).
+series does not carry it. The driver's wait stays. Not cured by it: a state for a
+port orchagent does not know still stops StpOrch's queue (§11.5). That includes
+the deletion of a state whose LAG has just gone: the rows that sort behind it
+wait until a LAG of that name exists again. An ordinary removal of a LAG does
+that on the image's orchagent too; with 0008 so does the removal of a LAG with a
+late state, which used to stay. l2d deletes the row of a port only while
+orchagent knows it (§11.34.3); sonic-net/sonic-swss#5298 drops such a deletion.
 
 #### 11.51.4 What only the hardware can show
 

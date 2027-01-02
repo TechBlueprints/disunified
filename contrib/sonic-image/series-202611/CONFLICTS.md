@@ -131,11 +131,11 @@ posted form at the next rebuild. The posted test also does without an `L2mcOrch`
 **0008.** `addStpPort()` makes a bridge port for a port that has none, and a state that
 came after the port's last VLAN left one that nothing removed: the port could then not
 be deleted, and `config interface breakout` gave up after 60 s. PortsOrch now removes a
-bridge port that no VLAN member holds when it removes the port, and StpOrch removes it
-with the port's last STP port. The code is that of the form written for upstream
+bridge port that no VLAN member holds when it removes the port or the LAG, and StpOrch
+removes it with the last STP port. The code is that of the form written for upstream
 (`pr/stp-stray-bridge-port-202611`, on `0c99048e648a`); only the test file met a
 conflict, beside 0006's tests. The fault is in 202511's code as well, whose series is
-left as it is. With 0008 the mock tests on this tree pass 1661 of 1661 (2026-12-31), and
+left as it is. With 0008 the mock tests on this tree pass 1662 of 1662 (2027-01-01), and
 the virtual switch's results are in `docs/drivers/sonic.md` §11.51.3. The driver's own
 wait before a breakout stays, for the images without it.
 

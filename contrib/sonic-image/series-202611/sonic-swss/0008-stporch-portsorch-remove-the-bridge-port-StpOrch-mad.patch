@@ -23,13 +23,17 @@ within a few milliseconds, so it can meet this. It gives up after 60 seconds
 ("Ports are not Deleted from ASIC DB, Bail Out") and leaves CONFIG_DB without
 the PORT rows of that cage.
 
+A LAG has the same fault. removeLag() returns false for as long as the LAG has a
+bridge port, without a log line.
+
 A bridge port whose reference count is zero is held by no VLAN member. That is
-the condition doVlanMemberTask() already uses to remove one. Use it in both
-places:
+the condition doVlanMemberTask() already uses to remove one. Use it in three
+more places:
 
 - doPortTask() removes such a bridge port and goes on with the port's removal.
   If the SAI keeps the bridge port, the DEL is retried as before. A port that
   is still a VLAN member is refused as before.
+- removeLag() does the same for a LAG.
 - removeStpPort() removes such a bridge port with the port's last STP port. It
   does so for physical ports and LAGs only: a tunnel or a next hop group has no
   reference count.
@@ -38,15 +42,16 @@ A state that comes before the membership is handled as before.
 
 Tests (stporch_ut.cpp, StpOrchBridgePortTest): a state after the last VLAN and
 then the port's removal; the removal retried while the SAI refuses the bridge
-port; the last state's DEL; a VLAN member keeps its bridge port through both.
+port; the same for a LAG; the last state's DEL; a VLAN member keeps its bridge
+port through both.
 ---
- orchagent/portsorch.cpp         |  15 ++-
+ orchagent/portsorch.cpp         |  21 ++-
  orchagent/stporch.cpp           |  12 ++
- tests/mock_tests/stporch_ut.cpp | 207 ++++++++++++++++++++++++++++++++
- 3 files changed, 231 insertions(+), 3 deletions(-)
+ tests/mock_tests/stporch_ut.cpp | 236 ++++++++++++++++++++++++++++++++
+ 3 files changed, 266 insertions(+), 3 deletions(-)
 
 diff --git a/orchagent/portsorch.cpp b/orchagent/portsorch.cpp
-index e439e90..ebc9aeb 100644
+index e439e90..2a0553a 100644
 --- a/orchagent/portsorch.cpp
 +++ b/orchagent/portsorch.cpp
 @@ -5811,15 +5811,24 @@ void PortsOrch::doPortTask(Consumer &consumer)
@@ -77,6 +82,19 @@ index e439e90..ebc9aeb 100644
                  it++;
                  continue;
              }
+@@ -8478,6 +8487,12 @@ bool PortsOrch::removeLag(Port lag)
+         return false;
+     }
+ 
++    if (lag.m_bridge_port_id != SAI_NULL_OBJECT_ID && getBridgePortReferenceCount(lag) == 0)
++    {
++        // No VLAN member holds this bridge port, see doPortTask()
++        removeBridgePort(lag);
++    }
++
+     if (lag.m_bridge_port_id != SAI_NULL_OBJECT_ID)
+     {
+         return false;
 diff --git a/orchagent/stporch.cpp b/orchagent/stporch.cpp
 index 9feecf0..1cac78d 100644
 --- a/orchagent/stporch.cpp
@@ -101,10 +119,10 @@ index 9feecf0..1cac78d 100644
  }
  
 diff --git a/tests/mock_tests/stporch_ut.cpp b/tests/mock_tests/stporch_ut.cpp
-index 8a9aa9c..cedbb3c 100644
+index 8a9aa9c..91ff56c 100644
 --- a/tests/mock_tests/stporch_ut.cpp
 +++ b/tests/mock_tests/stporch_ut.cpp
-@@ -642,4 +642,211 @@ namespace stporch_test
+@@ -642,4 +642,240 @@ namespace stporch_test
          ASSERT_TRUE(gStpOrch->removeVlanFromStpInstance("Vlan2000", 0));
          ASSERT_EQ(g_stpSets.back().second, kDefaultStp);
      }
@@ -261,6 +279,35 @@ index 8a9aa9c..cedbb3c 100644
 +        Port port;
 +        ASSERT_FALSE(gPortsOrch->getPort(ETHERNET4, port));
 +        ASSERT_EQ(pending(gPortsOrch, APP_PORT_TABLE_NAME), 0u);
++        ASSERT_FALSE(inSai(bridge_port_id));
++    }
++
++    /* The same for a LAG that is in no VLAN. */
++    TEST_F(StpOrchBridgePortTest, LagRemovalWaitsForBridgePortRemoval)
++    {
++        const string lag = "PortChannel1";
++        send(gPortsOrch, APP_LAG_TABLE_NAME, lag, SET_COMMAND, { { "admin_status", "up" }, { "mtu", "9100" } });
++        sendState(lag, 1, "0");
++        sendState(lag, 2, "0");
++        auto bridge_port_id = portOf(lag).m_bridge_port_id;
++        ASSERT_NE(bridge_port_id, SAI_NULL_OBJECT_ID);
++        ASSERT_EQ(portOf(lag).m_stp_port_ids.size(), 2u);
++
++        for (sai_status_t status : vector<sai_status_t>{ SAI_STATUS_OBJECT_IN_USE, SAI_STATUS_FAILURE })
++        {
++            remove_bridge_port_failure = status;
++            send(gPortsOrch, APP_LAG_TABLE_NAME, lag, DEL_COMMAND);
++
++            ASSERT_EQ(portOf(lag).m_bridge_port_id, bridge_port_id);
++            ASSERT_EQ(pending(gPortsOrch, APP_LAG_TABLE_NAME), 1u);
++        }
++
++        remove_bridge_port_failure = SAI_STATUS_SUCCESS;
++        static_cast<Orch *>(gPortsOrch)->doTask();
++
++        Port port;
++        ASSERT_FALSE(gPortsOrch->getPort(lag, port));
++        ASSERT_EQ(pending(gPortsOrch, APP_LAG_TABLE_NAME), 0u);
 +        ASSERT_FALSE(inSai(bridge_port_id));
 +    }
 +
