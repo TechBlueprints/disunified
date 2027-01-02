@@ -14474,12 +14474,39 @@ the boot, not after.
   `COPP_TABLE:dui_dhcp` is in APPL_DB, `DUI_MAC_ACL` is Active, LLDP lists its
   neighbours.
 
-Not looked at on the hardware under 202611: a breakout with real modules and
-25G lanes with link (the one split cage had none), mirroring, storm policers,
-the DHCP guard, 802.1X, sFlow, locate, the fan table under load, an IGMP
-traffic test, and the gate's, the join's and the leave's timing with real
-links. One figure seen and not compared with 202511: one member of the uplink
-aggregate counted about 20 receive discards a second.
+Not looked at on the hardware under 202611: mirroring, storm policers, the
+DHCP guard, 802.1X, sFlow, locate, the fan table under load, an IGMP traffic
+test, and the gate's, the join's and the leave's timing with real links.
+
+**A breakout with a real cable, the same afternoon.** A cage that had been
+joined to one port while its cable was out got its 4x25G breakout DAC back at
+12:30. xcvrd did not record the module: on the insert it logged `Failed to
+detect SfpEvent - AttributeError("'SfpOptoe' object has no attribute
+'port_num'")` (the platform's `event.py` reads `sfp.port_num`, its
+`sfp_optoe.py` sets `_port_num`), so `TRANSCEIVER_INFO` stayed empty while
+`sfputil show presence` said Present. The driver's own read (§11.36) found
+the module at its next pass, two minutes after the insert, read byte 113 and
+split the cage (`config interface breakout -f -y ... 4x25G[10G]`, 12:32:46).
+All four lanes had link, with FC FEC, by 12:34:43; the lane switch was started
+and adopted by itself (12:34:37 to 12:35:07). With the lanes' aggregate and
+tagged VLANs saved in UniFi, the push applied in 25 s: the port channel came
+up with its three members selected by LACP, every port designated and
+forwarding, no container restarted, no core file, no orchagent or syncd
+error line.
+
+**The uplink's receive discards were a VLAN with no other member.** While the
+cage was joined, one member of the uplink aggregate counted 30 to 60 receive
+discards a second (`SAI_PORT_STAT_IF_IN_DISCARDS`, the chip's `RDBGC0`). In
+10 s samples the discards tracked the multicast arriving on that member
+(multicast received was about discards plus the chip's `IMBP` count, unicast
+untouched):
+flood frames of a VLAN whose only member on this switch was the uplink
+itself, its other members having been the cage's lanes. The rate was 0 on
+both members within a minute of the lanes' return to that VLAN. The 202511
+image's support archives hold the same counter: about 0.02 a second over eight
+days of early December, about 4 a second later that month, so the figure
+moves with the VLANs' membership and is not the image's. Not split by VLAN:
+the chip's debug counters are the SAI's and were not rewritten for it.
 
 ## 12. The bridge on the switch itself (2026-11-02)
 
