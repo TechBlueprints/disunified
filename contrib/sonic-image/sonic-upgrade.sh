@@ -39,6 +39,47 @@ images()  { sudo sonic-installer list | sed -n '/^Available:/,$p' | tail -n +2 |
 say()     { echo "sonic-upgrade: $*" 2>/dev/null || true; logger -t sonic-upgrade "$*" 2>/dev/null || true; }
 inst()    { sudo sonic-installer "$@" 2>&1 | sudo tee -a "$LOG" > /dev/null; }   # set-default / set-next-boot, quietly
 
+# The installer unpacks its whole payload into a tmpfs (its size in memory), and
+# sonic-installer adds its own swap file only when available memory is under
+# 1200 MiB and /host has 4 GiB free. A switch a little above that line gets none,
+# runs out of memory while the install is under way and panics
+# (vm.panic_on_oom=2): seen on a 4 GB switch with 1238 MiB available. So arm
+# sets up its own swap file first, checks that it is on, and removes it after.
+SWAPF=/host/sonic-upgrade.swap
+SWAP_MB=2048
+mem_mb()   { awk '/^MemAvailable:/{a=$2} /^SwapFree:/{s=$2} END{print int((a+s)/1024)}' /proc/meminfo; }
+swap_off() {
+  [ -e "$SWAPF" ] || return 0
+  sudo /sbin/swapoff "$SWAPF" 2>/dev/null || true
+  if grep -q "^$SWAPF[[:space:]]" /proc/swaps; then
+    say "could not turn $SWAPF off (memory still in it): left in place, the next boot drops it; remove the file then"
+  else
+    sudo rm -f "$SWAPF"
+  fi
+}
+swap_on() {   # swap_on <installer file>: refuses (exit 2) before anything is changed
+  local bin=$1 bin_mb free_mb have_mb
+  swap_off
+  bin_mb=$(( ($(stat -c %s "$bin") + 1048575) / 1048576 ))
+  free_mb=$(( $(df -k --output=avail /host | tail -n 1) / 1024 ))
+  if [ "$free_mb" -lt $(( SWAP_MB + 2048 )) ]; then
+    echo "/host has $free_mb MiB free: not enough for a $SWAP_MB MiB swap file and room to install beside it."
+    echo "Free some space (old installer files, old dumps) and arm again: nothing was done"
+    exit 2
+  fi
+  sudo fallocate -l "${SWAP_MB}M" "$SWAPF" && sudo chmod 600 "$SWAPF" \
+    && sudo /sbin/mkswap "$SWAPF" > /dev/null && sudo /sbin/swapon "$SWAPF" \
+    || { sudo rm -f "$SWAPF"; echo "could not set up the swap file $SWAPF: nothing was done"; exit 2; }
+  grep -q "^$SWAPF[[:space:]]" /proc/swaps || { sudo rm -f "$SWAPF"; echo "$SWAPF is not in /proc/swaps: nothing was done"; exit 2; }
+  have_mb=$(mem_mb)
+  if [ "$have_mb" -lt $(( bin_mb + 1024 )) ]; then
+    swap_off
+    echo "memory available with swap is $have_mb MiB; the installer holds $bin_mb MiB in memory and needs 1024 MiB beside it: nothing was done"
+    exit 2
+  fi
+  say "swap on: $SWAPF $SWAP_MB MiB; available with swap $have_mb MiB for an installer of $bin_mb MiB; /host $free_mb MiB free before it"
+}
+
 # The DX010 trial pieces (`arm ... trace`): placed in the new image's overlay,
 # removed by confirm. They keep a hardware watchdog on the box through the first
 # boot and record, synced to /host so a hard reset cannot lose it, what the boot
@@ -313,12 +354,14 @@ arm() {
   local gone
   gone=$(echo "$before" | grep -vx "$old" || true)
   [ -z "$gone" ] || say "the install will delete: $(echo "$gone" | tr '\n' ' ')(install.sh keeps only $old and the new image)"
+  swap_on "$bin"
   say "installing $bin beside $old"
   # From here until the new image holds its dead-man, a stop (an error, a lost
   # session) must not leave it the default: the install makes it that.
   ARM_OLD=$old
-  trap 'rc=$?; if [ -n "$ARM_OLD" ]; then say "arm stopped halfway (exit $rc): $ARM_OLD stays the default, nothing boots the new image"; inst set-default "$ARM_OLD" || say "set-default FAILED: run: sudo sonic-installer set-default $ARM_OLD"; fi' EXIT
-  inst install -y "$bin"
+  trap 'rc=$?; if [ -n "$ARM_OLD" ]; then say "arm stopped halfway (exit $rc): $ARM_OLD stays the default, nothing boots the new image"; inst set-default "$ARM_OLD" || say "set-default FAILED: run: sudo sonic-installer set-default $ARM_OLD"; fi; swap_off' EXIT
+  inst install -y --skip-setup-swap "$bin"
+  swap_off
   sudo tail -n 3 "$LOG" 2>/dev/null || true
   new=$(comm -13 <(echo "$before" | sort) <(images | sort) | head -n 1)
   [ -n "$new" ] || { echo "could not find the newly installed image (sonic-installer list)"; images; exit 3; }

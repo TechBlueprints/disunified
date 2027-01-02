@@ -378,6 +378,20 @@ plan in `docs/drivers/sonic.md` §8 and its rules for live work (§11.3):
   it is installed, before the reboot. Don't pipe `confirm`/`rollback` into `head`
   (now harmless: SIGPIPE is ignored and sonic-installer logs to
   `/host/sonic-upgrade.log`).
+  **The install needs memory the size of the installer.** The installer unpacks its
+  whole payload into a tmpfs (1.2 GB for the 202611 image), and `sonic-installer`
+  adds its own 1 GiB swap file only when available memory is under 1200 MiB and
+  `/host` has 4 GiB free. A 4 GB switch with 1238 MiB available got none, ran out
+  of memory two minutes into the install and panicked (`vm.panic_on_oom=2`): it
+  rebooted into the running image with the old second image already deleted and
+  the new one half written (2027-01-02). So `arm` sets up its own 2 GiB swap file
+  (`/host/sonic-upgrade.swap`) before it installs, checks that it is on, passes
+  `--skip-setup-swap`, and removes it when the install ends or stops; it refuses,
+  before anything is deleted, when `/host` has less than 4 GiB free or memory
+  with the swap would not hold the installer and 1 GiB beside it. With it the
+  same install ran in 2.5 minutes with at least 500 MiB available throughout and
+  at most 437 MiB in swap. An arm after a cut-off install needs nothing by hand:
+  the image's `install.sh` clears the half-written directory.
   **Installing deletes every other image.** The image's own `install.sh`, run from
   a running SONiC (as `sonic-installer install` runs it), removes every
   `/host/image-*` except the running image and the new one -- on the DX010 the
