@@ -198,4 +198,4 @@ Base unchanged (`651a13bdf036`; the daemon's repository has nothing newer). 0001
 0019 are byte for byte the 202511 ones. **0020 is new**: `l2mcd_mld_port.c` set a
 record pointer from the address of the whole array, which GCC 14 on Debian 13
 refuses by default (`-Wincompatible-pointer-types`); the address is the same
-without the `&`.
+without the `&`. **0021** (2027-01-02) is the 202511 series' 0020, byte for byte.

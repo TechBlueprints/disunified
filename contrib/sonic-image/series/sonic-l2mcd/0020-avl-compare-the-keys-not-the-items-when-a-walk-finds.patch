@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Clint Goudie-Nice <clint-goudie-nice@example.net>
+Date: Sat, 2 Jan 2027 12:27:42 -0700
+Subject: [PATCH] avl: compare the keys, not the items, when a walk finds its
+ place again
+
+A tree's key lies avl_param bytes into an item, and avl_find(),
+avl_probe() and avl_delete() add that offset before they call the
+comparison function. trav_refresh() did not: it passed the items
+themselves. In a VLAN's group tree (key: MCGRP_ENTRY.group_address, at
+offset 4) it therefore compared the word before the key, which is zero
+in every group, took each comparison for "not greater" and went left at
+every node. A walk over the tree that deletes as it goes calls
+trav_refresh() for its next step, and when the group it stands on was not
+on the tree's left edge the search ran off the tree:
+
+  common/avl.c:417: trav_refresh: Assertion `i != NULL' failed.
+
+mcgrp_stop_phy_port() is such a walk: when a port stops (its link goes
+down, STP blocks it, it leaves the VLAN) it deletes each group the port
+was the last member of. l2mcd aborted there when a group with another
+member stayed in the tree below the deleted ones. With every group
+deleted in order the next one is always the lowest left, which the broken
+search still found, so a port that is the only member of everything, and
+the teardown of a VLAN, never showed it.
+
+Found on a Celestica DX010 (community SONiC 202511): a LAG that STP
+blocked and reopened through a night took l2mcd down 36 times, at the
+block. The l2mcd-fuzz cases groups-link-down, mld-groups-link-down and
+groups-vlan-leave abort without this change, and so does a SONiC virtual
+switch under mstpd; both pass with it.
+---
+ common/avl.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/common/avl.c b/common/avl.c
+index 72b9c92..faadc28 100644
+--- a/common/avl.c
++++ b/common/avl.c
+@@ -407,6 +407,9 @@ trav_refresh (struct avl_traverser *trav)
+     {
+       avl_comparison_func *cmp = trav->avl_table->avl_compare;
+       void *param = trav->avl_table->avl_param;
++      /* The key is at this offset in an item, as in avl_probe() and
++         avl_delete(). */
++      int offset = *(int *) param;
+       struct avl_node *node = trav->avl_node;
+       struct avl_node *i;
+ 
+@@ -417,7 +420,8 @@ trav_refresh (struct avl_traverser *trav)
+           assert (i != NULL);
+ 
+           trav->avl_stack[trav->avl_height++] = i;
+-          i = i->avl_link[cmp (node->avl_data, i->avl_data, param) > 0];
++          i = i->avl_link[cmp ((char *) node->avl_data + offset,
++                               (char *) i->avl_data + offset, param) > 0];
+         }
+     }
+ }

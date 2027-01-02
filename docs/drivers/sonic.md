@@ -3450,6 +3450,119 @@ an l2mcd restart clears the dead entries until the next link-down.
 - 0018 has no check of its own on the switch: no dump line there comes
   near 4000 bytes. The build record (18 sonic-l2mcd patches) says it is in.
 
+### 8.19 l2mcd aborts when a port that is some groups' last member stops (2027-01-02)
+
+**What was seen.** In the night of 2027-01-01 a fault elsewhere on the LAN
+made spanning tree block the DX010's second uplink LAG and reopen it 6 s
+later, about every 25 s for twelve hours. In the first five l2mcd
+(`igmp-202511.20261203-0d916cddb`, sonic-l2mcd 0001-0019) ended with SIGABRT
+36 times and was restarted each time, about 10 s after its exit was logged.
+The aborts ended when the devices behind that LAG went silent; probably it
+was then no group's last member any more (not checked).
+While it is down nothing maintains the groups. The log store has the same
+line on five earlier days (2026-12-03, 12-04, 12-16, 12-17, 12-30), one or two each:
+
+```
+l2mcd: common/avl.c:417: trav_refresh: Assertion `i != NULL' failed.
+```
+
+**The backtrace.** Five cores were left on the switch (four of that night,
+one of the reboot into 202611 the next day). All five are this stack (gdb
+with the image's dbgsym package; the same on the virtual switch below):
+
+```
+#5  trav_refresh                    common/avl.c:417      i = 0x0, param = <group_address_offset> (4)
+#6  avl_t_next                      common/avl.c:591
+#7  M_AVLL_NEXT                     include/l2mcd.h:121
+#8  mcgrp_stop_phy_port             src/igmp.c:633
+#10 mld_vport_state_notify          src/mld_main.c:140    up=FALSE
+#12 mld_protocol_port_state_notify  port/l2mcd_mld_port.c:1696
+#14 l2mcd_port_oper_set             port/l2mcd_utils.c:210  why="(spanning tree)"
+#16 l2mcd_nl_link_msg               port/l2mcd_system.c:1504
+```
+
+The reboot's core has `why="(link change)"`: a link that goes down does the
+same. In `src/`, `mld_` names serve IGMP too; `afi` is 1 here.
+
+**The cause.** l2mcd's AVL trees are GNU libavl changed to hold the key at an
+offset inside each item (`avl_param`). `avl_find()`, `avl_probe()` and
+`avl_delete()` add the offset before they compare. `trav_refresh()`, which a
+walk uses to find its place again after the tree changed under it, did not:
+
+```c
+i = i->avl_link[cmp (node->avl_data, i->avl_data, param) > 0];
+```
+
+In a VLAN's group tree the key is `MCGRP_ENTRY.group_address`, at offset 4.
+The word before it is zero in every group, so each comparison said "equal"
+and the search went left at every node. It found the group it stood on only
+on the tree's left edge, and ran off the tree otherwise.
+
+`mcgrp_stop_phy_port()` walks that tree when a port stops and deletes each
+group the port was the last member of; the delete is what makes the next
+step search. So the abort needs a group that stays (another port is a member)
+below one that goes. When every group goes, in order, the next one is always
+the leftmost, which is why a VLAN's teardown and a port that is the only
+member of everything never showed it. The switch had exactly the mix: the
+groups reported on both uplinks stayed, the ones only the second uplink
+reported went.
+
+**It is the block, not the reopening, and not the traffic.** In the log each
+assertion comes 20 to 45 ms after l2d's `forwarding -> blocking`, 1 to 11 ms
+after the last `Group-DEL` of that port. The `exited` line comes 2 s or about
+3 minutes later: the core handler runs a whole `show techsupport` before the
+process is reaped, and only when its rate limit allows one. Read by the
+`exited` lines alone, the aborts seem to follow the reopening.
+
+Of the 36, 31 are this assertion by evidence: 29 by its log line, two by
+their cores. The other five have neither (the log store has no l2mcd line
+around them, and their cores were cleaned up); their timing fits.
+
+**The bug is older than the series** (it is in `651a13b`), but 0019 (§11.43)
+made it frequent: since then an STP block stops a port in l2mcd, where
+before only a lost link or a VLAN leave did.
+
+**The fix: sonic-l2mcd 0020** (0021 in `series-202611`). `trav_refresh()`
+adds the offset like the other three. The other trees with a key that is not
+at offset 0 are walked with deletes only from the lowest up, which worked;
+they are right now whatever the order. `avl_t_find()` has the same omission
+and no caller; left alone.
+
+**Harness** (`l2mcd-fuzz`, each case by name, 24 groups, the lowest 3 joined
+on Ethernet4 too):
+
+| Case | 0001-0019 | with 0020 |
+|---|---|---|
+| `groups-link-down` | **aborts**, `avl.c:417` | clean |
+| `mld-groups-link-down` | **aborts** | clean |
+| `groups-vlan-leave` | **aborts** | clean |
+| `groups-link-down-all` (the control: no group stays) | clean | clean |
+| the other 61 | clean | clean |
+
+**Virtual switch** (`contrib/sonic-image/vs-group-walk-test.sh`, the DX010's
+202511 image under its own mstpd and disunified-l2d). Two hosts report 24
+groups, the lowest 3 of them from both ports. One host sends the switch its
+own BPDU back, so mstpd blocks that port and reopens it a few seconds later;
+on every second cycle 12 groups also move between the ports and the FDB is flushed.
+
+- The image's l2mcd aborted at the first block in each of four runs, with
+  the switch's assertion and stack, and left 18 of the port's 24 rows in
+  APPL_DB.
+- The package built with 0020 went through six blocks in two runs, its
+  process unchanged in each: the port's rows gone each time, the 3 shared groups still on
+  the other port.
+
+**Which image has it: none yet** (2027-01-02). Neither
+`igmp-202511.20261203-0d916cddb` nor the DX010's
+`igmp-202611.20270102-de3173f64` (l2mcd 0001-0020 of its own series) does, so
+the DX010 still loses l2mcd for some seconds when a port with such groups
+blocks or loses link. The next image built from either series carries it.
+On 202611 the abort itself has not been seen or tried; the code is the same.
+
+**What the next image's install must show on the DX010:** l2mcd's pid
+unchanged over a block or a link-down of a port in learned groups, and no
+`trav_refresh` line in the log store since the boot.
+
 ## 9. What Ubiquiti's own SONiC does, and what the driver takes from it (2026-10-28)
 
 The ECS Aggregation's CONFIG_DB (§8.5; read-only, one sample per table) is
